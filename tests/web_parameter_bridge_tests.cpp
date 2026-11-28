@@ -138,7 +138,9 @@ int main(){try{
     magicstompBridge();
     const std::array<Parameter,2> fields{{{stableId("gain"),"gain","Gain","dB",-60,12,0,.1},{stableId("private"),"private","Hidden","",0,1,0,1}}};
     PluginDescriptor descriptor{"cell.web.test","Web test","Cell","1",2,fields};Engine engine(descriptor,std::make_unique<Gain>());engine.prepare(48000,64);
-    const std::array allowed{stableId("gain")};web::ParameterBridge bridge(engine,allowed);
+    const std::array allowed{stableId("gain")};
+    ControlSession shared(engine);
+    web::ParameterBridge bridge(engine, allowed, true, {}, {}, &shared);
     const auto before=json::read(bridge.snapshot());check(before["parameters"].array()->size()==1,"bridge exported unlisted parameters");
     {
         const std::array watched{stableId("gain"), stableId("private")};
@@ -166,6 +168,39 @@ int main(){try{
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-9})")&&engine.parameters().get(stableId("gain"))==-9,"web plain value");
     for(auto text:{R"({"type":"parameter","key":"private","value":1})",R"({"type":"parameter","key":"gain","value":100})",R"({"type":"parameter","key":"gain","value":null})",R"({"type":"parameter","key":"gain","value":-8.1234})",R"({"type":"loadFile","key":"gain","value":0})","{bad}"})check(!bridge.apply(text)&&engine.parameters().get(stableId("gain"))==-9,"invalid/unlisted bridge request changed a value");
     check(bridge.apply(R"({"type":"end","key":"gain"})")&&bridge.activeGestures()==0,"web end gesture");
+    // A controller mixer and the Designer use the same gesture and history.
+    auto& controls = bridge.controls();
+    check(&controls == &shared, "Designer did not attach to the hardware session");
+    const auto view = controls.describe(allowed[0]);
+    check(view && view->presentation.field.unit == "dB" && view->value == -9 &&
+          !controls.describe(UINT32_MAX), "Controller metadata differed from Designer metadata");
+    check(controls.undo() && engine.parameters().get(allowed[0]) == 0,
+          "Controller could not undo a Designer gesture");
+    check(*json::read(bridge.snapshot())["controlHistory"]["redo"].boolean() &&
+          bridge.apply(R"({"type":"redo-parameter"})") && engine.parameters().get(allowed[0]) == -9,
+          "Designer could not redo the shared gesture");
+    check(controls.begin(allowed[0]) && controls.setNormalized(allowed[0], .5) &&
+          !bridge.apply(R"({"type":"undo-parameter"})") &&
+          !bridge.apply(R"({"type":"parameter","key":"gain","value":-2})") &&
+          controls.setPresented(allowed[0], -6) && controls.end(allowed[0]),
+          "Controller could not complete a continuous gesture");
+    check(bridge.apply(R"({"type":"undo-parameter"})") && engine.parameters().get(allowed[0]) == -9 &&
+          controls.canRedo(), "The continuous hardware gesture did not undo in one step");
+    check(engine.parameters().set(allowed[0], -8) && !controls.redo() &&
+          engine.parameters().get(allowed[0]) == -8, "Undo history overwrote a host edit");
+    controls.clearHistory();
+    check(!controls.canUndo() && !controls.canRedo(), "Clearing history retained stale edits");
+    const auto other = stableId("private");
+    check(controls.setNormalized(other, 0) && controls.canUndo() &&
+          !bridge.apply(R"({"type":"undo-parameter"})") && controls.undo(),
+          "The browser could undo a hardware edit outside its allow-list");
+    controls.clearHistory();
+    for (std::size_t index = 0; index < ControlSession::historyCapacity + 4; ++index)
+        check(controls.setPresented(allowed[0], index % 2 ? -5 : -3), "Bounded history could not accept a new edit");
+    for (std::size_t index = 0; index < ControlSession::historyCapacity; ++index)
+        check(controls.undo(), "Undo lost a retained edit");
+    check(!controls.canUndo(), "Undo exceeded its declared capacity");
+    check(controls.setPresented(allowed[0], -9) && !controls.canRedo(), "A new edit retained a stale redo branch");
     check(!bridge.apply(R"({"type":"end","key":"gain"})"),"unowned web end");
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-12.1})"),"fractional step rejected due to floating-point representation");
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-12})"),"one-shot gesture failed");

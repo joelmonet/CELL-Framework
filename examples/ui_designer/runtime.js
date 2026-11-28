@@ -1032,6 +1032,17 @@ const CellDesignerRuntime = (() => {
         window.addEventListener("pagehide", cancel);
         document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
         let pendingSnapshot, receivedSnapshot, receiving = false, requestedDeltas = false;
+        // Exported editors can add custom buttons without taking over the DAW's undo shortcut.
+        window.cellParameterHistory = Object.freeze({
+            get canUndo() { return receivedSnapshot?.controlHistory?.undo === true; },
+            get canRedo() { return receivedSnapshot?.controlHistory?.redo === true; },
+            undo() {
+                if (receivedSnapshot?.controlHistory?.undo === true) bridge.postMessage({type: "undo-parameter"});
+            },
+            redo() {
+                if (receivedSnapshot?.controlHistory?.redo === true) bridge.postMessage({type: "redo-parameter"});
+            }
+        });
         bridge.onMessage(message => {
             if (message?.type === "visual-values" && Array.isArray(message.controls)) {
                 if (!document.hidden) {

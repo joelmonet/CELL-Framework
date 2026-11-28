@@ -278,6 +278,21 @@ async function download(page, id, directory) {
         assert.deepEqual(messages.map(message => message.type), ["begin", "parameter", "end"]);
         assert.equal(messages[1].key, "gain");
         await fs.writeFile(path.join(temp, "gestures.jsonl"), messages.map(message => JSON.stringify(message)).join("\n") + "\n");
+        const controlHistory = await exportPage.evaluate(({parameters}) => {
+            const previous = window.sent;
+            window.sent = [];
+            window.cellParameterHistory.undo();
+            window.receive({type: "parameters", parameters, revision: 1, controlHistory: {undo: true, redo: false}});
+            window.cellParameterHistory.undo();
+            window.cellParameterHistory.redo();
+            window.receive({type: "parameter-delta", base: 1, revision: 2, parameters: [], removed: [],
+                controlHistory: {undo: false, redo: true}});
+            window.cellParameterHistory.redo();
+            const commands = window.sent.map(item => item.type);
+            window.sent = previous;
+            return commands;
+        }, project);
+        assert.deepEqual(controlHistory, ["undo-parameter", "redo-parameter"]);
         await exportPage.evaluate(() => { window.sent.length = 0; });
         await slider.scrollIntoViewIfNeeded();
         const drag = await slider.boundingBox();

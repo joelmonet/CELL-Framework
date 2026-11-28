@@ -470,8 +470,13 @@ public:
                     const auto& e = event.polyPressure;
                     if (e.channel < 0 || e.channel > 15 || e.pitch < 0 || e.pitch > 127 || !std::isfinite(e.pressure)) continue;
                     midi.data = {std::uint8_t(0xa0 | e.channel), std::uint8_t(e.pitch), std::uint8_t(std::lround(std::clamp(e.pressure, 0.f, 1.f) * 127))};
-                    if (descriptor.supportsUmp)
+                    if (descriptor.supportsUmp) {
+                        if (e.noteId != -1) {
+                            const auto* voice = inputNotes_.find(e.noteId);
+                            if (!voice || voice->channel != e.channel || voice->pitch != e.pitch) continue;
+                        }
                         midi = expressionPacket(midi.frame, e.channel, e.pitch, e.noteId, 0xa, 0, e.pressure);
+                    }
                 } else if (event.type == Event::kNoteExpressionValueEvent && descriptor.supportsUmp) {
                     const auto mapped = noteExpression(inputNotes_, midi.frame, event.noteExpressionValue);
                     if (!mapped) continue;

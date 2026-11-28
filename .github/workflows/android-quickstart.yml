@@ -47,7 +47,7 @@ jobs:
               "-DCMAKE_TOOLCHAIN_FILE=$ANDROID_HOME/ndk/28.2.13676358/build/cmake/android.toolchain.cmake" \
               "-DANDROID_ABI=$abi" -DANDROID_PLATFORM=android-28 \
               "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include" \
-              -DCELL_SDK_AUDIO_DEVICE=ON "-DCELL_MINIAUDIO_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-miniaudio"
+              -DCELL_SDK_EXPRESSIVE_MIDI_PROBE=ON -DCELL_SDK_AUDIO_DEVICE=ON "-DCELL_MINIAUDIO_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-miniaudio"
             "$cmake" --build "$build" --parallel 4
             "$cmake" --install "$build" --prefix "$RUNNER_TEMP/android-cell-sdk/$abi"
           done
@@ -64,6 +64,9 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
+            adb push "$RUNNER_TEMP/sdk-build-x86_64/cell_android_expression_tests" /data/local/tmp/cell_android_expression_tests
+            adb shell chmod 755 /data/local/tmp/cell_android_expression_tests
+            adb shell /data/local/tmp/cell_android_expression_tests
             "$RUNNER_TEMP/android-cell-sdk/x86_64/bin/cell" new PocketTrim --template mobile --id org.cell.quickstart.pockettrim --output "$RUNNER_TEMP/PocketTrim"
             "$RUNNER_TEMP/android-cell-sdk/x86_64/bin/cell" run "$RUNNER_TEMP/PocketTrim" --android-cell-sdk "$RUNNER_TEMP/android-cell-sdk"
             timeout 60 bash -c 'until pid=$(adb shell pidof org.cell.quickstart.pockettrim) && adb logcat -d --pid="$pid" -s CellDesigner:I | grep -F "Editor bridge connected"; do sleep 2; done'
