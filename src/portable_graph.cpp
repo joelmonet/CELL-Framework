@@ -19,12 +19,13 @@ void require(bool condition, const char* message) {
 }
 
 void fields(const Value& value, std::initializer_list<std::string_view> names,
-            std::initializer_list<std::string_view> optional = {}) {
+            std::initializer_list<std::string_view> optional = {}, std::string_view extra = {}) {
     const auto* object = value.object();
     require(object, "Expected a graph object");
     const auto present = std::count_if(optional.begin(), optional.end(),
                                        [&](auto key) { return object->contains(key); });
-    require(object->size() == names.size() + present, "Unexpected graph fields");
+    require(object->size() == names.size() + present + (!extra.empty() && object->contains(extra)),
+            "Unexpected graph fields");
     for (const auto name : names)
         require(object->contains(name), "Missing graph field");
 }
@@ -111,6 +112,31 @@ std::string_view Document::Node::controlKey() const noexcept {
     return {};
 }
 
+std::pair<std::string_view, unsigned> Document::Node::capability() const noexcept {
+    switch (kind) {
+    case Kind::gain: return {"gain", 1};
+    case Kind::lowpass: return {"lowpass", 1};
+    case Kind::delay: return {"delay", 1};
+    case Kind::saturator: return {"saturator", 1};
+    case Kind::channelMap: return {"channelMap", 1};
+    case Kind::pan: return {"pan", 1};
+    case Kind::azimuth: return {"azimuth", 1};
+    case Kind::tremolo: return {"tremolo", 1};
+    }
+    return {};
+}
+
+std::vector<NodeCapability> Document::nodeCapabilities() const {
+    std::vector<NodeCapability> result;
+    result.reserve(nodes_.size());
+    for (const auto& node : nodes_) {
+        const auto [type, version] = node.capability();
+        result.push_back({node.id, type, version});
+    }
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return result;
+}
+
 std::uint32_t Document::Node::latency() const noexcept {
     switch (oversampling) {
     case 2: return dsp::Oversampler<1>::latency;
@@ -167,12 +193,17 @@ Document Document::parse(std::string_view text) {
         require(!id.empty() && id.size() <= 64 && id != "input" && id != "output",
                 "Invalid graph node ID");
         const auto type = node["type"].text();
+        constexpr std::string_view versionField = "capabilityVersion";
+        const auto nodeFields = [&](std::initializer_list<std::string_view> keys,
+                                    std::initializer_list<std::string_view> optional = {}) {
+            fields(node, keys, optional, versionField);
+        };
         Node definition{};
         if (type == "gain") {
-            fields(node, {"id", "type", "gainDb"});
+            nodeFields({"id", "type", "gainDb"});
             definition = {std::string(id), Kind::gain, number(node["gainDb"], -60, 12), -60, 12};
         } else if (parallel && type == "channelMap") {
-            fields(node, {"id", "type", "sources"});
+            nodeFields({"id", "type", "sources"});
             const auto& sources = array(node["sources"], 64);
             require(!sources.empty(), "Channel map needs at least one output");
             setWidth(static_cast<unsigned>(sources.size()));
@@ -185,9 +216,9 @@ Document Document::parse(std::string_view text) {
             }
         } else if (parallel && type == "azimuth") {
             if (hasIntents)
-                fields(node, {"id", "type", "source", "azimuth"}, {"speakers", "distanceMeters", "azimuthCurve", "distanceCurve"});
+                nodeFields({"id", "type", "source", "azimuth"}, {"speakers", "distanceMeters", "azimuthCurve", "distanceCurve"});
             else
-                fields(node, {"id", "type", "source", "azimuth", "speakers"});
+                nodeFields({"id", "type", "source", "azimuth", "speakers"});
             const bool inheritsLayout = !node.object()->contains("speakers");
             require(!inheritsLayout || hasLayout, "Azimuth needs speakers or a shared speaker layout");
             usesLayout |= inheritsLayout;
@@ -222,36 +253,39 @@ Document Document::parse(std::string_view text) {
                 require(gap > 0 && gap <= 180, "Azimuth speakers must be distinct with gaps no greater than 180 degrees");
             }
         } else if (parallel && type == "pan") {
-            fields(node, {"id", "type", "source", "pan"});
+            nodeFields({"id", "type", "source", "pan"});
             const auto source = integer(node["source"]);
             require(source < 2, "Stereo pan source must be channel 0 or 1");
             setWidth(2);
             definition = {std::string(id), Kind::pan, number(node["pan"], -1, 1), -1, 1};
             definition.panSource = static_cast<unsigned>(source);
         } else if (parallel && type == "tremolo") {
-            fields(node, {"id", "type", "rateHz", "depth"});
+            nodeFields({"id", "type", "rateHz", "depth"});
             definition = {std::string(id), Kind::tremolo, number(node["depth"], 0, 1), 0, 1};
             definition.rateHz = number(node["rateHz"], .01, 100);
         } else if (parallel && type == "saturator") {
-            fields(node, {"id", "type", "driveDb", "oversampling"});
+            nodeFields({"id", "type", "driveDb", "oversampling"});
             const auto factor = integer(node["oversampling"]);
             require(factor == 1 || factor == 2 || factor == 4 || factor == 8 || factor == 16,
                     "Saturator oversampling must be 1, 2, 4, 8 or 16");
             definition = {std::string(id), Kind::saturator, number(node["driveDb"], 0, 36),
                           0, 36, 0, static_cast<unsigned>(factor)};
         } else if (parallel && type == "delay") {
-            fields(node, {"id", "type", "frames"});
+            nodeFields({"id", "type", "frames"});
             const auto frames = integer(node["frames"]);
             require(frames > 0 && frames <= 1048576, "Delay node frames must be in [1, 1048576]");
             definition = {std::string(id), Kind::delay, 0, 0, 0, static_cast<std::uint32_t>(frames)};
         } else {
             require(type == "lowpass", "Unsupported graph node type");
-            fields(node, {"id", "type", "brightness", "minHz", "maxHz"});
+            nodeFields({"id", "type", "brightness", "minHz", "maxHz"});
             const auto minimum = number(node["minHz"], 20, rate * .49);
             const auto maximum = number(node["maxHz"], minimum, rate * .49);
             require(maximum > minimum, "Brightness range must increase");
             definition = {std::string(id), Kind::lowpass, number(node["brightness"], 0, 1), minimum, maximum};
         }
+        const auto version = node.object()->contains(versionField) ? integer(node[versionField]) : 1u;
+        if (version != definition.capability().second)
+            throw std::invalid_argument("Unsupported graph node capability version for " + std::string(id));
         require(byId.emplace(id, definition).second, "Duplicate graph node ID");
     }
 

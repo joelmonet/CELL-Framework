@@ -1,4 +1,4 @@
-# Portable processing graph prototype
+# Portable processing graph
 
 A graph document stores stable node IDs, planar audio connections, initial
 settings and automation. The same JSON feeds the headless player and an
@@ -169,68 +169,157 @@ Existing V1 and V2 documents remain readable.
 
 ## Preserve a graph and its source audio
 
-A `.cellgraph` project stores the editable graph and the original bytes of
-one native PCM/float WAVE source with 1–64 channels at the graph sample rate. The
-source name and path are unnecessary when reopening the project. Graph
-routing, automation, and musical intent bindings stay editable.
+A `.cellgraph` archive carries an editable graph, the original source WAVE,
+and optional supporting files. It opens without the original paths, audio
+hardware, or a DAW. The renderer uses the archive's sample rate and channel
+order. A host can open the same project for editing or playback through
+`Cell::AudioFiles` and `Cell::Core`.
+
+Every built-in graph node has a capability identified by its `type` and
+integer `capabilityVersion`. An omitted version means **1**, including in
+older documents. The archive records the resolved version for every node
+ID. Unsupported versions fail during graph parsing. DSP or state changes
+that break the meaning of a saved node require a new capability version and
+continued support for the old implementation to reopen past projects. The
+current v1 contracts cover gain, low-pass, delay, saturation, channel
+mapping, stereo pan, azimuth and tremolo. These versions are independent
+of the graph document schema. Use `Document::nodeCapabilities()` to
+inspect the resolved requirements of an opened graph.
 
 ```sh
-build-graph/cell_graph_demo pack examples/portable_graph/intent.json input.wav song.cellgraph
+build-graph/cell_graph_demo headless graph.json input.wav reference.wav
+build-graph/cell_graph_demo pack graph.json input.wav song.cellgraph \
+  --revision v1.2.3 --asset reference=reference.wav --asset notes=session-notes.txt \
+  --tolerance 0.000001 --rms-tolerance 0.0000001
 build-graph/cell_graph_demo verify-project song.cellgraph
-build-graph/cell_graph_demo describe-project song.cellgraph
+build-graph/cell_graph_demo manifest song.cellgraph
 build-graph/cell_graph_demo render-project song.cellgraph restored.wav
+build-graph/cell_graph_demo check-reference song.cellgraph
 build-graph/cell_graph_demo extract-graph song.cellgraph editable.json
 build-graph/cell_graph_demo extract-wave song.cellgraph original.wav
+build-graph/cell_graph_demo extract-asset song.cellgraph SHA256 extracted-file
 build-graph/cell_graph_demo replace-graph song.cellgraph edited.json revised.cellgraph
 ```
 
-`describe-project` verifies the archive and emits the same
-`cell.graph-controls.v1` JSON report as `describe`, with a `source` object
-for the embedded WAVE. The report includes source frames, sample rate,
-channel count, channel mask, sample format, and Broadcast WAVE time
-reference. A zero channel mask means the file does not specify speaker
-assignments. A missing time reference appears as JSON `null`. The command
-reads the project in place without extracting or rendering the audio.
+Each asset is addressed by the lowercase SHA-256 of its original bytes.
+Aliases are case-sensitive logical names. Identical bytes are stored once
+per archive, even when several aliases use the asset. The reserved
+`source` alias identifies the PCM or float WAVE consumed by the graph. Use
+`reference` for a native WAVE with the render's sample rate, channel count,
+and frame count. Other aliases preserve arbitrary bytes for future
+reconstruction and leave the signal path alone. Keep the source revision
+and a copy of that SDK's source with the archive for long-term reconstruction.
 
+`Project::manifest()` exposes the verified manifest. Resolve an alias with
+`Project::assetDigest(name)` and open the original bytes with
+`Project::openAsset(digest)`. Files are streamed and assets are never
+automatically extracted. Keep input files stable during packing and the
+archive stable while open. These are control-thread or worker operations.
+Save and extraction publish exclusively and discard partial output on
+error or cancellation.
+
+`describe-project` still reports the graph's controls and source WAVE
+metadata, including the channel mask and Broadcast WAVE time reference.
 `replace-graph` and `graph::saveProjectWithGraph` publish a new archive
-from an edited graph and the original project's embedded WAVE bytes. The
-SDK verifies the input archive and checks the new graph's sample rate and
-channel requirements before publishing. The destination must be new.
+with the replacement graph, preserving the original source and supporting
+assets by digest. An edit detaches the embedded `reference` because it
+describes the prior graph. A shared blob survives if another alias uses it.
 
-The SDK functions are `graph::saveProject` and `graph::openProject` in
-`<cell/graph_project.hpp>` from `Cell::AudioFiles`. They run on a worker
-or control thread. Save publishes exclusively and discards partial output
-on error or cancellation. Open verifies SHA-256 before returning the graph
-and audio reader. The reader seeks directly into the embedded audio.
-Source files should stay stable during packing and the project file should
-stay stable while open.
+### File format
 
-The byte format starts with ASCII `CELLGP01`, followed by two unsigned
-64-bit little-endian lengths for the UTF-8 graph JSON and native WAVE.
-Those payloads follow in that order. The last 32 bytes are the raw SHA-256
-digest of the header and both payloads. Readers reject trailing bytes,
-invalid lengths, corrupt content, and unsupported graph schemas.
+The v2 container starts with the eight ASCII bytes `CELLGP02` and three
+unsigned 64-bit little-endian lengths. They give the graph JSON size, total
+size of the unique asset blobs, and manifest JSON size, in that order.
+The payload is UTF-8 graph JSON, UTF-8 manifest JSON, then raw asset blobs
+in ascending digest order. The last 32 bytes are the raw SHA-256 of every
+preceding byte. To recover the asset table independently, take the keys of
+the manifest's `assets` object in lexical order and use their integer values
+as the exact byte lengths. Values under `aliases` point into this table.
 
-### Check a saved render
+The canonical `cell.graph-project.v2` manifest records the graph's SHA-256,
+node capability versions sorted by ID, the asset table, and the optional
+producer revision (empty when omitted). Its `render` object records the recipe,
+format, block size, sample rate, channel count and mask, source and output
+frame counts, latency, tail, time reference, and peak and RMS limits. It
+records the reference SHA-256 when a reference is embedded. Readers verify
+every asset digest and check the manifest
+against the graph, asset table and source format. The graph limit is 8 MiB,
+the manifest limit is 128 KiB, and there are up to 64 aliases in addition to
+`source`. An alias is 1–64 ASCII letters, digits, periods, underscores or
+hyphens, excluding `.` and `..`.
 
-Keep a reference WAV with the project. The checker renders into bounded
-working memory and compares the decoded float32 samples with the reference.
+Older `CELLGP01` files still open. Their eight-byte magic is followed by
+two unsigned 64-bit little-endian lengths for the graph JSON and native
+WAVE, then those payloads and the same 32-byte checksum. The reader derives
+a manifest and source digest for v1 archives. Earlier v2 manifests
+without render limits still open and use exact comparison. Saving a graph
+replacement writes a v2 manifest with explicit limits.
+
+### Reproduce and compare a saved render
+
+`cell.graph.offline.v1` starts a fresh player at sample zero and uses
+512-frame blocks. The last source block ends at the final input frame.
+Zero-filled blocks then flush the declared latency and finite tail, and
+the output retains leading latency. The DSP uses round-to-nearest and
+suppresses denormals on supported processors. Output is a float32 WAVE at
+the source sample rate in the source channel order, with its speaker mask
+and time reference preserved. An offline render uses the graph's saved
+automation and the offline player's tempo behavior, independent of an
+active host transport.
 
 ```sh
-build-graph/cell_graph_demo check-render song.cellgraph reference.wav
-build-graph/cell_graph_demo check-render song.cellgraph reference.wav 0.000001
+python3 examples/portable_graph/make_archive.py build-graph/cell_graph_demo \
+  one-project.cellgraph --revision v1.2.3
+build-graph/cell_graph_demo check-reference one-project.cellgraph
+build-graph/cell_graph_demo check-reference one-project.cellgraph 0.000001
+build-graph/cell_graph_demo check-render one-project.cellgraph external.wav 0.000001
 ```
 
-The default is bit-exact, including the sign of zero. An explicit positive
-tolerance allows a bounded absolute difference per sample. The JSON report
-includes maximum and RMS error and the first bit difference, with zero-based
-frame and channel indexes. A mismatch exits unsuccessfully. The reference
-must have the render's sample rate, channel count, and frame count, including
-the graph's flushed latency. The comparison is over audio samples. Container
-metadata and encoding can differ.
+Without an override, `check-reference` enforces both archived limits in
+linear full-scale amplitude. The peak limit applies to every decoded
+sample. The RMS limit applies across all frames and channels and cannot
+exceed the peak limit. A peak limit of zero requires bit-exact float32
+samples, including the sign of zero. If only `--tolerance` is set during
+packing, it supplies both limits. An explicit numeric argument to
+`check-reference` or `check-render` applies only that per-sample limit
+for the current run.
 
-SDK clients can use `graph::renderProject()` and
-`graph::compareProjectRender()` from `<cell/graph_project.hpp>`.
+The JSON result reports both applied limits, maximum and RMS error, and
+the first bit difference with zero-based frame and channel indexes.
+Sample rate, frame count and channel count must agree. A failed check
+returns a nonzero exit status. Math libraries and floating-point
+instructions can produce small differences across compiler and CPU
+combinations.
+
+SDK clients use `graph::renderProject()`, `graph::compareProjectReference()`
+or `graph::compareProjectRender()`.
+The Android `GraphRenderer` JNI example calls the same `openProject()` and
+`renderProject()` APIs. A headless embedded build can use those APIs or the
+same `cell_graph_demo` commands without linking an audio-device backend.
+
+### Cross-target qualification
+
+The `make_archive.py` fixture uses 24,579 stereo source frames, an automated
+4× oversampled saturation branch, a latency-aligned dry branch, and an
+embedded desktop reference. The archived limits are `1e-6` maximum
+absolute error and `1e-7` RMS error. Each tested target reopened the same
+archive and rendered 24,675 stereo frames at 48 kHz.
+
+| Runtime | Maximum sample error | RMS error |
+| --- | ---: | ---: |
+| Native Linux x86-64, GCC 14.2 | 0 | 0 |
+| Android 14 x86-64 emulator, NDK r28c CLI | 0 | 0 |
+| Android NDK r28c x86-64, static Bionic on the Linux host | 0 | 0 |
+| Android NDK r28c ARM64, static Bionic under Cortex-A76 QEMU | 0 | 0 |
+| Raspberry Pi 4-class Linux ARM64 under Cortex-A72 QEMU, GCC 13.3 | 0 | 0 |
+
+The table applies to this fixture and the listed environments. It does not
+qualify physical phones or Raspberry Pi boards. To reproduce the comparison,
+copy the same `one-project.cellgraph` to each system, verify the file's
+SHA-256 with the original, and run `cell_graph_demo check-reference
+one-project.cellgraph` with that system's build. The CLI needs no audio
+hardware. On Android, the matching native executable can run from
+`/data/local/tmp` over ADB.
 
 ### Profile DSP by block size
 

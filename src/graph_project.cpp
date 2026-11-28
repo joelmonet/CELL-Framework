@@ -2,17 +2,23 @@
 #include <cell/graph_project.hpp>
 #include <cell/files.hpp>
 #include <cell/hash.hpp>
+#include <cell/json.hpp>
+#include <cell/realtime.hpp>
 #include <cell/uuid.hpp>
 #include <bit>
 #include <chrono>
+#include <cfenv>
 #include <cstring>
+#include <mutex>
 
 namespace cell::graph {
 namespace {
 
-constexpr std::string_view magic = "CELLGP01";
-constexpr std::size_t headerSize = 24, digestSize = 32, graphLimit = 8u * 1024 * 1024;
-using Header = std::array<std::byte, headerSize>;
+using json::Value;
+constexpr std::string_view legacyMagic = "CELLGP01", projectMagic = "CELLGP02";
+constexpr std::size_t legacyHeaderSize = 24, headerSize = 32, digestSize = 32;
+constexpr std::size_t graphLimit = 8u * 1024 * 1024, manifestLimit = 128u * 1024, aliasLimit = 65;
+constexpr std::uint32_t renderBlockFrames = 512;
 
 void require(bool condition, const char* message) {
     if (!condition)
@@ -33,36 +39,51 @@ std::uint64_t getSize(std::span<const std::byte, 8> field) {
     return value;
 }
 
-// A WAVE decoder sees just its byte range and can seek within it on the
-// same open file handle used to verify the archive.
-class WaveSlice final : public InputStream {
+struct AssetFile {
+    explicit AssetFile(std::unique_ptr<FileInputStream> input) : stream(std::move(input)) {}
+    std::unique_ptr<FileInputStream> stream;
+    std::mutex mutex;
+};
+
+struct AssetRange {
+    std::shared_ptr<AssetFile> file;
+    std::int64_t offset, length;
+};
+
+// Verified ranges retain the original open handle. A decoder and attachment
+// readers can seek independently, even when reading on different workers.
+class AssetSlice final : public InputStream {
 public:
-    WaveSlice(std::shared_ptr<FileInputStream> stream, std::int64_t offset, std::int64_t length)
-        : stream_(std::move(stream)), offset_(offset), length_(length) {}
+    explicit AssetSlice(AssetRange range) : range_(std::move(range)) {}
     int read(void* data, int count) override {
-        if (count <= 0 || position_ == length_)
+        if (count <= 0 || position_ == range_.length)
             return 0;
-        const auto size = static_cast<int>(std::min<std::int64_t>(count, length_ - position_));
-        if (!stream_->setPosition(offset_ + position_))
+        const auto size = static_cast<int>(std::min<std::int64_t>(count, range_.length - position_));
+        std::lock_guard lock(range_.file->mutex);
+        auto& stream = *range_.file->stream;
+        if (!stream.setPosition(range_.offset + position_))
             return 0;
-        const auto actual = stream_->read(data, size);
+        const auto actual = stream.read(data, size);
         if (actual > 0)
             position_ += actual;
         return actual;
     }
     std::int64_t getPosition() const override { return position_; }
-    std::int64_t getTotalLength() const override { return length_; }
+    std::int64_t getTotalLength() const override { return range_.length; }
     bool setPosition(std::int64_t position) override {
-        if (position < 0 || position > length_)
+        if (position < 0 || position > range_.length)
             return false;
         position_ = position;
         return true;
     }
-    bool isExhausted() const override { return position_ == length_; }
+    bool isExhausted() const override { return position_ == range_.length; }
 private:
-    std::shared_ptr<FileInputStream> stream_;
-    std::int64_t offset_, length_, position_{};
+    AssetRange range_;
+    std::int64_t position_{};
 };
+
+using Aliases = std::map<std::string, std::string, std::less<>>;
+using Blobs = std::map<std::string, AssetRange, std::less<>>;
 
 void checkSource(const Document& graph, const audio::AudioFileInfo& info) {
     require(info.sampleRate == graph.sampleRate() && info.channels >= 1 && info.channels <= 64,
@@ -71,131 +92,353 @@ void checkSource(const Document& graph, const audio::AudioFileInfo& info) {
             "WAVE channel count does not match the graph width");
 }
 
-void transfer(FileInputStream& stream, std::uint64_t remaining, Sha256& hash,
-              files::AtomicWriter* destination, const audio::FileWorkCheck& check, Sha256* outputHash = nullptr) {
+std::string transfer(InputStream& stream, std::uint64_t remaining, const audio::FileWorkCheck& check,
+                     Sha256* archiveHash = nullptr, files::AtomicWriter* destination = nullptr) {
+    Sha256 assetHash;
     std::array<std::byte, 65536> buffer{};
     while (remaining) {
         if (check)
             check();
         const auto bytes = std::span(buffer).first(
             static_cast<std::size_t>(std::min<std::uint64_t>(remaining, buffer.size())));
-        require(stream.readFully(bytes), "Graph project audio ended early");
-        hash.update(bytes);
-        if (outputHash)
-            outputHash->update(bytes);
+        require(stream.readFully(bytes), "Graph project asset ended early");
+        assetHash.update(bytes);
+        if (archiveHash)
+            archiveHash->update(bytes);
         if (destination)
             destination->write(bytes);
         remaining -= bytes.size();
     }
+    return assetHash.hex();
 }
 
-void writeProjectHeader(files::AtomicWriter& output, Sha256& hash,
-                        std::string_view text, std::uint64_t waveBytes) {
-    require(!text.empty() && text.size() <= graphLimit, "Invalid graph project document size");
-    require(waveBytes <= static_cast<std::uint64_t>(INT64_MAX) - headerSize - digestSize - text.size(),
-            "Graph project exceeds signed file addressing");
-    Header header{};
-    std::memcpy(header.data(), magic.data(), magic.size());
-    putSize(std::span(header).subspan<8, 8>(), text.size());
-    putSize(std::span(header).subspan<16, 8>(), waveBytes);
-    const auto graphBytes = std::as_bytes(std::span(text.data(), text.size()));
-    hash.update(header);
-    hash.update(graphBytes);
-    output.write(header);
-    output.write(graphBytes);
-}
-
-} // namespace
-
-void saveProject(const File& destination, const Document& graph, const File& wave,
-                 const audio::FileWorkCheck& check) {
-    const auto& text = graph.serialize();
-    std::shared_ptr<FileInputStream> stream = wave.createInputStream();
-    require(stream && stream->getTotalLength() >= 12, "Cannot open graph project source WAVE");
-    const auto waveBytes = static_cast<std::uint64_t>(stream->getTotalLength());
-    const auto waveReader = audio::openWaveStream(
-        std::make_unique<WaveSlice>(stream, 0, stream->getTotalLength()), check);
-    checkSource(graph, waveReader->info());
-    require(stream->setPosition(0), "Cannot rewind graph project source WAVE");
-
+std::string hashText(std::string_view text) {
     Sha256 hash;
+    hash.update(std::as_bytes(std::span(text.data(), text.size())));
+    return hash.hex();
+}
+
+bool validAlias(std::string_view name) {
+    return !name.empty() && name.size() <= 64 && name != "." && name != ".." &&
+           name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == name.npos;
+}
+
+bool validDigest(std::string_view digest) {
+    return digest.size() == 64 && digest.find_first_not_of("0123456789abcdef") == digest.npos;
+}
+
+bool validRevision(std::string_view revision) {
+    return revision.size() <= 128 && revision.find_first_not_of(
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-+/") == revision.npos;
+}
+
+bool validTolerance(RenderTolerance tolerance) noexcept {
+    return std::isfinite(tolerance.maximumAbsolute) && tolerance.maximumAbsolute >= 0 &&
+           std::isfinite(tolerance.maximumRms) && tolerance.maximumRms >= 0 &&
+           tolerance.maximumRms <= tolerance.maximumAbsolute;
+}
+
+std::string buildManifest(const Document& graph, std::string_view graphText, const audio::AudioFileInfo& info,
+                          const Aliases& aliases, const Blobs& blobs, const std::string& producerRevision,
+                          std::optional<RenderTolerance> tolerance) {
+    Value::Array nodes;
+    for (const auto& capability : graph.nodeCapabilities())
+        nodes.emplace_back(Value::Object{{"id", Value(capability.id)},
+            {"type", Value(std::string(capability.type))}, {"version", Value(capability.version)}});
+    Value::Object assetNames;
+    for (const auto& [name, digest] : aliases)
+        assetNames.emplace(name, Value(digest));
+    Value::Object assetSizes;
+    for (const auto& [digest, asset] : blobs)
+        assetSizes.emplace(digest, Value(asset.length));
+    require(info.frames >= 0 && info.frames <= INT64_MAX - graph.renderFlushFrames(),
+            "Graph project render length exceeds signed file addressing");
+    Value::Object render{
+        {"recipe", Value("cell.graph.offline.v1")}, {"format", Value("wave-float32")},
+        {"blockFrames", Value(renderBlockFrames)}, {"sampleRate", Value(graph.sampleRate())},
+        {"sourceFrames", Value(info.frames)}, {"channels", Value(info.channels)},
+        {"channelMask", Value(info.channelMask)}, {"latencyFrames", Value(graph.latency())},
+        {"tailFrames", Value(graph.tail())}, {"frames", Value(info.frames + graph.renderFlushFrames())}};
+    if (tolerance) {
+        render.emplace("tolerance", Value(Value::Object{
+            {"maximumAbsolute", Value(tolerance->maximumAbsolute)}, {"maximumRms", Value(tolerance->maximumRms)}}));
+        render.emplace("timeReferenceSamples", info.timeReferenceSamples ? Value(*info.timeReferenceSamples) : Value{});
+        if (const auto reference = aliases.find("reference"); reference != aliases.end())
+            render.emplace("referenceSha256", Value(reference->second));
+    }
+    return json::write(Value(Value::Object{
+        {"schema", Value("cell.graph-project.v2")},
+        {"producerRevision", Value(producerRevision)},
+        {"graphSha256", Value(hashText(graphText))},
+        {"nodeCapabilities", Value(std::move(nodes))},
+        {"aliases", Value(std::move(assetNames))},
+        {"assets", Value(std::move(assetSizes))},
+        {"render", Value(std::move(render))}
+    }));
+}
+
+std::shared_ptr<audio::AudioFileReader> openSource(const Document& graph, const Aliases& aliases,
+                                                  const Blobs& blobs, const audio::FileWorkCheck& check) {
+    const auto& bytes = blobs.at(aliases.at("source"));
+    require(bytes.length >= 12, "Cannot open graph project source WAVE");
+    auto wave = audio::openWaveStream(std::make_unique<AssetSlice>(bytes), check);
+    checkSource(graph, wave->info());
+    return wave;
+}
+
+void checkReference(const Document& graph, const audio::AudioFileInfo& source, const Aliases& aliases,
+                    const Blobs& blobs, const audio::FileWorkCheck& check) {
+    const auto entry = aliases.find("reference");
+    if (entry == aliases.end())
+        return;
+    const auto reference = audio::openWaveStream(std::make_unique<AssetSlice>(blobs.at(entry->second)), check);
+    const auto& info = reference->info();
+    require(info.sampleRate == source.sampleRate && info.channels == source.channels &&
+            source.frames >= 0 && source.frames <= INT64_MAX - graph.renderFlushFrames() &&
+            info.frames == source.frames + graph.renderFlushFrames(),
+            "Embedded reference sample rate, channels or frame count differs from the project render");
+}
+
+void writeArchive(const File& destination, const Document& graph, const Aliases& aliases,
+                  const Blobs& blobs, const std::string& producerRevision, RenderTolerance tolerance,
+                  const audio::FileWorkCheck& check) {
+    require(validTolerance(tolerance), "Invalid graph project render tolerance");
+    const auto& graphText = graph.serialize();
+    require(!graphText.empty() && graphText.size() <= graphLimit, "Invalid graph project document size");
+    const auto source = openSource(graph, aliases, blobs, check);
+    checkReference(graph, source->info(), aliases, blobs, check);
+    const auto manifest = buildManifest(graph, graphText, source->info(), aliases, blobs, producerRevision, tolerance);
+    require(manifest.size() <= manifestLimit, "Graph project manifest is too large");
+
+    std::uint64_t assetBytes{};
+    const auto budget = static_cast<std::uint64_t>(INT64_MAX) -
+                        headerSize - digestSize - graphText.size() - manifest.size();
+    for (const auto& [digest, asset] : blobs) {
+        require(static_cast<std::uint64_t>(asset.length) <= budget - assetBytes,
+                "Graph project exceeds signed file addressing");
+        assetBytes += static_cast<std::uint64_t>(asset.length);
+    }
+    std::array<std::byte, headerSize> header{};
+    std::memcpy(header.data(), projectMagic.data(), projectMagic.size());
+    putSize(std::span(header).subspan<8, 8>(), graphText.size());
+    putSize(std::span(header).subspan<16, 8>(), assetBytes);
+    putSize(std::span(header).subspan<24, 8>(), manifest.size());
     files::AtomicWriter output(destination.nativePath());
-    writeProjectHeader(output, hash, text, waveBytes);
-    transfer(*stream, waveBytes, hash, &output, check);
+    Sha256 hash;
+    const auto write = [&](std::span<const std::byte> bytes) {
+        hash.update(bytes);
+        output.write(bytes);
+    };
+    write(header);
+    write(std::as_bytes(std::span(graphText.data(), graphText.size())));
+    write(std::as_bytes(std::span(manifest.data(), manifest.size())));
+    for (const auto& [digest, asset] : blobs) {
+        AssetSlice stream(asset);
+        require(transfer(stream, asset.length, check, &hash, &output) == digest,
+                "Graph project asset changed while packing");
+    }
     output.write(hash.finish());
     if (check)
         check();
     output.commit();
 }
 
+} // namespace
+
+class ProjectArchive {
+public:
+    std::string manifest, producerRevision;
+    std::optional<RenderTolerance> tolerance;
+    Aliases aliases;
+    Blobs blobs;
+};
+
+Project::Project(Document document, std::shared_ptr<audio::AudioFileReader> input,
+                 std::shared_ptr<const ProjectArchive> archive)
+    : graph(std::move(document)), source(std::move(input)), archive_(std::move(archive)) {}
+
+std::string_view Project::manifest() const noexcept {
+    return archive_ ? std::string_view(archive_->manifest) : std::string_view{};
+}
+
+RenderTolerance Project::renderTolerance() const noexcept {
+    return archive_ ? archive_->tolerance.value_or(RenderTolerance{}) : RenderTolerance{};
+}
+
+std::string_view Project::assetDigest(std::string_view name) const noexcept {
+    if (!archive_)
+        return {};
+    const auto it = archive_->aliases.find(name);
+    return it == archive_->aliases.end() ? std::string_view{} : std::string_view(it->second);
+}
+
+std::unique_ptr<InputStream> Project::openAsset(std::string_view sha256) const {
+    if (!archive_)
+        return {};
+    const auto it = archive_->blobs.find(sha256);
+    return it == archive_->blobs.end() ? nullptr : std::make_unique<AssetSlice>(it->second);
+}
+
+void saveProject(const File& destination, const Document& graph, const File& wave,
+                 const audio::FileWorkCheck& check) {
+    saveProjectWithAssets(destination, graph, wave, {}, check);
+}
+
+void saveProjectWithAssets(const File& destination, const Document& graph, const File& wave,
+                           const ProjectOptions& options, const audio::FileWorkCheck& check) {
+    require(options.assets.size() < aliasLimit, "Too many graph project asset names");
+    require(validTolerance(options.tolerance), "Invalid graph project render tolerance");
+    require(validRevision(options.producerRevision), "Invalid graph project producer revision");
+    Aliases aliases;
+    Blobs blobs;
+    const auto add = [&](const std::string& name, const File& path) {
+        require(validAlias(name) && !aliases.contains(name), "Invalid or duplicate graph project asset name");
+        auto input = path.createInputStream();
+        require(input && input->getTotalLength() >= 0, "Cannot open graph project asset");
+        const auto length = input->getTotalLength();
+        const auto digest = transfer(*input, length, check);
+        if (!blobs.contains(digest))
+            blobs.emplace(digest, AssetRange{std::make_shared<AssetFile>(std::move(input)), 0, length});
+        aliases.emplace(name, digest);
+    };
+    add("source", wave);
+    for (const auto& asset : options.assets)
+        add(asset.name, asset.file);
+    writeArchive(destination, graph, aliases, blobs, options.producerRevision, options.tolerance, check);
+}
+
+Project openProject(const File& file, const audio::FileWorkCheck& check) {
+    auto input = file.createInputStream();
+    require(input && input->getTotalLength() >= static_cast<std::int64_t>(legacyHeaderSize + digestSize),
+            "Cannot read graph project header");
+    auto backing = std::make_shared<AssetFile>(std::move(input));
+    auto& stream = *backing->stream;
+    std::array<std::byte, headerSize> header{};
+    require(stream.readFully(std::span(header).first(legacyHeaderSize)), "Cannot read graph project header");
+    const std::string_view version(reinterpret_cast<const char*>(header.data()), projectMagic.size());
+    const bool legacy = version == legacyMagic;
+    require(legacy || version == projectMagic, "Unsupported graph project header");
+    const auto headerBytes = legacy ? legacyHeaderSize : headerSize;
+    if (!legacy)
+        require(stream.readFully(std::span(header).subspan(legacyHeaderSize)), "Cannot read graph project header");
+    const auto graphBytes = getSize(std::span(header).subspan<8, 8>());
+    const auto assetBytes = getSize(std::span(header).subspan<16, 8>());
+    const auto manifestBytes = getSize(std::span(header).subspan<24, 8>());
+    require(stream.getTotalLength() >= static_cast<std::int64_t>(headerBytes + digestSize),
+            "Cannot read graph project header");
+    const auto payload = static_cast<std::uint64_t>(stream.getTotalLength()) - headerBytes - digestSize;
+    require(graphBytes > 0 && graphBytes <= graphLimit && graphBytes <= payload &&
+            manifestBytes <= manifestLimit && manifestBytes <= payload - graphBytes &&
+            (legacy || manifestBytes > 0) && assetBytes >= 12 &&
+            assetBytes == payload - graphBytes - manifestBytes, "Invalid graph project payload sizes");
+
+    Sha256 hash;
+    hash.update(std::span(header).first(headerBytes));
+    const auto readText = [&](std::size_t length) {
+        std::string text(length, '\0');
+        const auto data = std::as_writable_bytes(std::span(text.data(), text.size()));
+        require(stream.readFully(data), "Graph project metadata ended early");
+        hash.update(data);
+        return text;
+    };
+    const auto graphText = readText(static_cast<std::size_t>(graphBytes));
+    const auto manifest = readText(static_cast<std::size_t>(manifestBytes));
+    auto archive = std::make_shared<ProjectArchive>();
+    if (legacy) {
+        const auto start = stream.getPosition();
+        const auto digest = transfer(stream, assetBytes, check, &hash);
+        archive->aliases.emplace("source", digest);
+        archive->blobs.emplace(digest, AssetRange{backing, start, static_cast<std::int64_t>(assetBytes)});
+    } else {
+        const auto metadata = json::read(manifest, {manifestLimit, 1024, manifestLimit, 8});
+        require(metadata["schema"].text() == "cell.graph-project.v2", "Unsupported graph project manifest");
+        require(metadata["render"]["recipe"].text() == "cell.graph.offline.v1", "Unsupported graph render recipe");
+        const auto* revision = metadata["producerRevision"].string();
+        require(revision && validRevision(*revision), "Invalid graph project producer revision");
+        archive->producerRevision = *revision;
+        if (metadata["render"].object()->contains("tolerance")) {
+            const auto& saved = metadata["render"]["tolerance"];
+            const auto* peak = saved["maximumAbsolute"].number();
+            const auto* rms = saved["maximumRms"].number();
+            require(peak && rms && validTolerance({*peak, *rms}), "Invalid graph project render tolerance");
+            archive->tolerance = RenderTolerance{*peak, *rms};
+        }
+        const auto* aliases = metadata["aliases"].object();
+        const auto* blobs = metadata["assets"].object();
+        require(aliases && aliases->size() <= aliasLimit && aliases->contains("source") &&
+                blobs && blobs->size() <= aliases->size(), "Invalid graph project asset index");
+        for (const auto& [name, digest] : *aliases) {
+            require(validAlias(name) && validDigest(digest.text()) && blobs->contains(digest.text()),
+                    "Invalid graph project asset alias");
+            archive->aliases.emplace(name, digest.text());
+        }
+        std::uint64_t remaining = assetBytes;
+        for (const auto& [digest, value] : *blobs) {
+            const auto* length = value.unsignedInteger();
+            require(length && *length <= remaining && std::any_of(archive->aliases.begin(), archive->aliases.end(),
+                [&](const auto& alias) { return alias.second == digest; }), "Invalid graph project asset size or digest");
+            const auto start = stream.getPosition();
+            require(transfer(stream, *length, check, &hash) == digest, "Graph project asset SHA-256 mismatch");
+            archive->blobs.emplace(digest, AssetRange{backing, start, static_cast<std::int64_t>(*length)});
+            remaining -= *length;
+        }
+        require(remaining == 0, "Graph project asset sizes do not exhaust the payload");
+    }
+    std::array<std::byte, digestSize> storedDigest{};
+    require(stream.readFully(storedDigest) && storedDigest == hash.finish(), "Graph project SHA-256 mismatch");
+
+    auto graph = Document::parse(graphText);
+    auto source = openSource(graph, archive->aliases, archive->blobs, check);
+    checkReference(graph, source->info(), archive->aliases, archive->blobs, check);
+    archive->manifest = buildManifest(graph, graphText, source->info(), archive->aliases,
+                                      archive->blobs, archive->producerRevision, archive->tolerance);
+    require(legacy || manifest == archive->manifest, "Graph project manifest does not match verified content");
+    return {std::move(graph), std::move(source), std::move(archive)};
+}
+
 namespace {
 
-Project readProject(const File& file, const audio::FileWorkCheck& check,
-                    files::AtomicWriter* output, const Document* replacement = nullptr) {
-    std::shared_ptr<FileInputStream> stream = file.createInputStream();
-    require(stream && stream->getTotalLength() >= static_cast<std::int64_t>(headerSize + digestSize),
-            "Cannot read graph project header");
-    Header header{};
-    require(stream->readFully(header) && std::memcmp(header.data(), magic.data(), magic.size()) == 0,
-            "Unsupported graph project header");
-    const auto graphBytes = getSize(std::span(header).subspan<8, 8>());
-    const auto waveBytes = getSize(std::span(header).subspan<16, 8>());
-    const auto payload = static_cast<std::uint64_t>(stream->getTotalLength()) - headerSize - digestSize;
-    require(graphBytes > 0 && graphBytes <= graphLimit && graphBytes <= payload &&
-            waveBytes >= 12 && waveBytes == payload - graphBytes,
-            "Invalid graph project payload sizes");
-
-    std::string text(static_cast<std::size_t>(graphBytes), '\0');
-    const auto bytes = std::as_writable_bytes(std::span(text.data(), text.size()));
-    require(stream->readFully(bytes), "Graph project document ended early");
-    Sha256 hash;
-    hash.update(header);
-    hash.update(bytes);
-    Sha256 replacementHash;
-    if (replacement)
-        writeProjectHeader(*output, replacementHash, replacement->serialize(), waveBytes);
-    transfer(*stream, waveBytes, hash, output, check, replacement ? &replacementHash : nullptr);
-    std::array<std::byte, digestSize> savedDigest{};
-    require(stream->readFully(savedDigest) && savedDigest == hash.finish(), "Graph project SHA-256 mismatch");
-
-    auto graph = Document::parse(text);
-    auto source = audio::openWaveStream(std::make_unique<WaveSlice>(stream,
-        static_cast<std::int64_t>(headerSize + graphBytes), static_cast<std::int64_t>(waveBytes)), check);
-    checkSource(graph, source->info());
-    if (replacement) {
-        checkSource(*replacement, source->info());
-        output->write(replacementHash.finish());
-    }
-    return {std::move(graph), std::move(source)};
+void extractAsset(const Project& project, std::string_view digest, const File& destination,
+                  const audio::FileWorkCheck& check) {
+    auto asset = project.openAsset(digest);
+    require(bool(asset), "Graph project asset digest not found");
+    files::AtomicWriter output(destination.nativePath());
+    require(transfer(*asset, asset->getTotalLength(), check, nullptr, &output) == digest,
+            "Graph project asset changed while extracting");
+    if (check)
+        check();
+    output.commit();
 }
 
 } // namespace
 
-Project openProject(const File& file, const audio::FileWorkCheck& check) {
-    return readProject(file, check, nullptr);
+void extractProjectAsset(const File& file, std::string_view digest, const File& destination,
+                         const audio::FileWorkCheck& check) {
+    extractAsset(openProject(file, check), digest, destination, check);
 }
 
-void extractProjectWave(const File& project, const File& destination,
-                        const audio::FileWorkCheck& check) {
-    files::AtomicWriter output(destination.nativePath());
-    (void)readProject(project, check, &output);
-    if (check)
-        check();
-    output.commit();
+void extractProjectWave(const File& file, const File& destination, const audio::FileWorkCheck& check) {
+    const auto project = openProject(file, check);
+    extractAsset(project, project.assetDigest("source"), destination, check);
 }
 
-void saveProjectWithGraph(const File& destination, const File& project, const Document& replacement,
+void saveProjectWithGraph(const File& destination, const File& file, const Document& replacement,
                           const audio::FileWorkCheck& check) {
-    files::AtomicWriter output(destination.nativePath());
-    (void)readProject(project, check, &output, &replacement);
-    if (check)
-        check();
-    output.commit();
+    const auto project = openProject(file, check);
+    const auto& archive = *project.archive_;
+    auto aliases = archive.aliases;
+    auto blobs = archive.blobs;
+    if (replacement.serialize() != project.graph.serialize()) {
+        if (auto reference = aliases.extract("reference"); reference &&
+            std::none_of(aliases.begin(), aliases.end(), [&](const auto& alias) {
+                return alias.second == reference.mapped();
+            }))
+            blobs.erase(reference.mapped());
+    }
+    writeArchive(destination, replacement, aliases, blobs, archive.producerRevision, project.renderTolerance(), check);
 }
 
 namespace {
-
-constexpr std::uint32_t renderBlockFrames = 512;
 
 const audio::AudioFileInfo& sourceInfo(const Project& project) {
     require(bool(project.source), "Graph project source is missing");
@@ -210,10 +453,28 @@ std::int64_t renderLength(const Project& project, const audio::AudioFileInfo& in
     return info.frames + project.graph.renderFlushFrames();
 }
 
+class OfflineFloatEnvironment {
+public:
+    OfflineFloatEnvironment() {
+        require(std::feholdexcept(&caller_) == 0, "Cannot save offline floating-point environment");
+        if (std::fesetround(FE_TONEAREST) != 0) {
+            std::fesetenv(&caller_);
+            throw std::runtime_error("Cannot set offline round-to-nearest");
+        }
+    }
+    ~OfflineFloatEnvironment() { std::fesetenv(&caller_); }
+    OfflineFloatEnvironment(const OfflineFloatEnvironment&) = delete;
+    OfflineFloatEnvironment& operator=(const OfflineFloatEnvironment&) = delete;
+private:
+    std::fenv_t caller_{};
+};
+
 template<bool Measure = false, class Sink>
 void renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
                   const audio::FileWorkCheck& check, Sink sink,
                   std::uint32_t blockFrames = renderBlockFrames) {
+    const OfflineFloatEnvironment floatEnvironment;
+    const ScopedNoDenormals noDenormals;
     const ProcessSpec spec{info.sampleRate, blockFrames, info.channels};
     Player player(project.graph, spec);
     AudioBuffer<float> buffer(spec.channels, spec.maxFrames);
@@ -310,6 +571,16 @@ RenderComparison compareProjectRender(const Project& project, audio::AudioFileRe
     if (frames)
         result.rmsError = std::sqrt(squaredError / (double(frames) * info.channels));
     result.matches = tolerance == 0 ? !result.firstDifference : result.maximumError <= tolerance;
+    return result;
+}
+
+RenderComparison compareProjectReference(const Project& project, const audio::FileWorkCheck& check) {
+    auto asset = project.openAsset(project.assetDigest("reference"));
+    require(bool(asset), "Graph project has no embedded render reference");
+    const auto reference = audio::openWaveStream(std::move(asset), check);
+    const auto tolerance = project.renderTolerance();
+    auto result = compareProjectRender(project, *reference, tolerance.maximumAbsolute, check);
+    result.matches = result.matches && result.rmsError <= tolerance.maximumRms;
     return result;
 }
 

@@ -146,10 +146,9 @@ void render(const cell::graph::Project& project, const char* destination) {
               << info.sampleRate << " Hz\n";
 }
 
-int checkRender(const cell::graph::Project& project, const char* reference, double tolerance) {
+int reportComparison(const cell::graph::RenderComparison& result, double tolerance,
+                     std::optional<double> rmsTolerance = {}) {
     using cell::json::Value;
-    const auto wave = cell::audio::openWaveStream(cell::File(reference).createInputStream());
-    const auto result = cell::graph::compareProjectRender(project, *wave, tolerance);
     Value first;
     if (result.firstDifference)
         first = Value(Value::Object{
@@ -160,11 +159,20 @@ int checkRender(const cell::graph::Project& project, const char* reference, doub
         {"matches", Value(result.matches)}, {"bitExact", Value(!result.firstDifference)},
         {"frames", Value(result.frames)}, {"channels", Value(result.channels)},
         {"tolerance", Value(tolerance)}, {"maximumError", Value(result.maximumError)},
-        {"rmsError", Value(result.rmsError)}, {"firstDifference", std::move(first)}});
+        {"rmsError", Value(result.rmsError)}, {"maximumRmsTolerance", rmsTolerance ? Value(*rmsTolerance) : Value{}},
+        {"firstDifference", std::move(first)}});
     std::cout << cell::json::write(summary) << '\n';
     return result.matches ? 0 : 1;
 }
 
+
+int checkRender(const cell::graph::Project& project, std::unique_ptr<cell::InputStream> reference,
+                double tolerance) {
+    if (!reference)
+        throw std::runtime_error("Could not open render reference");
+    const auto wave = cell::audio::openWaveStream(std::move(reference));
+    return reportComparison(cell::graph::compareProjectRender(project, *wave, tolerance), tolerance);
+}
 
 void profile(const cell::graph::Project& project, int argc, char** argv) {
     using cell::json::Value;
@@ -236,8 +244,30 @@ int main(int argc, char** argv) {
                 sampleArgument(argv[5])), argv[3]);
             return 0;
         }
-        if (mode == "pack" && argc == 5) {
-            graph::saveProject(File(argv[4]), readGraph(argv[2]), File(argv[3]));
+        if (mode == "pack" && argc >= 5 && (argc - 5) % 2 == 0) {
+            std::vector<graph::NamedAsset> assets;
+            std::string revision;
+            std::optional<double> peak, rms;
+            for (int i = 5; i < argc; i += 2) {
+                const std::string_view flag(argv[i]);
+                const std::string_view value(argv[i + 1]);
+                if (flag == "--revision" && revision.empty() && !value.empty()) {
+                    revision = value;
+                } else if (flag == "--tolerance" && !peak) {
+                    peak = valueArgument(argv[i + 1]);
+                } else if (flag == "--rms-tolerance" && !rms) {
+                    rms = valueArgument(argv[i + 1]);
+                } else if (flag == "--asset") {
+                    const auto equal = value.find('=');
+                    if (equal == value.npos || equal + 1 == value.size())
+                        throw std::invalid_argument("Use --asset name=path");
+                    assets.push_back({std::string(value.substr(0, equal)), File(argv[i + 1] + equal + 1)});
+                } else {
+                    throw std::invalid_argument("Use --asset name=path, --revision tag, --tolerance peak or --rms-tolerance rms");
+                }
+            }
+            graph::saveProjectWithAssets(File(argv[4]), readGraph(argv[2]), File(argv[3]),
+                                         {revision, assets, {peak.value_or(0), rms.value_or(peak.value_or(0))}});
             return 0;
         }
         if (mode == "retarget" && argc == 5) {
@@ -265,6 +295,15 @@ int main(int argc, char** argv) {
             saveGraph(graph::openProject(File(argv[2])).graph, argv[3]);
             return 0;
         }
+        if (mode == "manifest" && argc == 3) {
+            const auto project = graph::openProject(File(argv[2]));
+            std::cout << project.manifest() << '\n';
+            return 0;
+        }
+        if (mode == "extract-asset" && argc == 5) {
+            graph::extractProjectAsset(File(argv[2]), argv[3], File(argv[4]));
+            return 0;
+        }
         if (mode == "extract-wave" && argc == 4) {
             graph::extractProjectWave(File(argv[2]), File(argv[3]));
             return 0;
@@ -274,7 +313,16 @@ int main(int argc, char** argv) {
             return 0;
         }
         if (mode == "check-render" && (argc == 4 || argc == 5))
-            return checkRender(graph::openProject(File(argv[2])), argv[3], argc == 5 ? valueArgument(argv[4]) : 0);
+            return checkRender(graph::openProject(File(argv[2])), File(argv[3]).createInputStream(),
+                               argc == 5 ? valueArgument(argv[4]) : 0);
+        if (mode == "check-reference" && (argc == 3 || argc == 4)) {
+            const auto project = graph::openProject(File(argv[2]));
+            if (argc == 4)
+                return checkRender(project, project.openAsset(project.assetDigest("reference")), valueArgument(argv[3]));
+            const auto tolerance = project.renderTolerance();
+            return reportComparison(graph::compareProjectReference(project),
+                                    tolerance.maximumAbsolute, tolerance.maximumRms);
+        }
 
         if (mode == "profile-project" && argc >= 3) {
             profile(graph::openProject(File(argv[2])), argc, argv);
@@ -284,7 +332,10 @@ int main(int argc, char** argv) {
         if (!live && (argc != 5 || (mode != "headless" && mode != "engine")))
             throw std::invalid_argument(
                 "Usage: cell_graph_demo describe graph.json\n"
-                "       cell_graph_demo pack graph.json input.wav project.cellgraph\n"
+                "       cell_graph_demo pack graph.json input.wav project.cellgraph [--revision tag] [--asset name=path ...] [--tolerance peak] [--rms-tolerance rms]\n"
+                "       cell_graph_demo manifest project.cellgraph\n"
+                "       cell_graph_demo extract-asset project.cellgraph sha256 output-file\n"
+                "       cell_graph_demo check-reference project.cellgraph [tolerance]\n"
                 "       cell_graph_demo describe-project project.cellgraph\n"
                 "       cell_graph_demo verify-project project.cellgraph\n"
                 "       cell_graph_demo retarget scene.json speakers.json output.json\n"

@@ -67,12 +67,19 @@ struct Intent {
     std::vector<IntentBinding> bindings;
 };
 
+struct NodeCapability {
+    std::string id;
+    std::string_view type;
+    unsigned version;
+};
+
 // Versioned graph data. Parsing and serialization are control-thread operations.
 class Document {
 public:
     static Document parse(std::string_view json);
     const std::string& serialize() const noexcept { return json_; }
     std::vector<Control> controls() const;
+    std::vector<NodeCapability> nodeCapabilities() const;
     std::vector<AzimuthLayout> azimuthLayouts() const;
     std::optional<float> listenerYaw() const noexcept { return listenerYaw_; }
     std::span<const Intent> intents() const noexcept { return intents_; }
@@ -115,6 +122,7 @@ private:
         bool distanceControl{};
         bool interpolatesAzimuth{}, interpolatesDistance{};
         std::uint32_t latency() const noexcept;
+        std::pair<std::string_view, unsigned> capability() const noexcept;
         std::string_view controlKey() const noexcept;
         double controlMin() const noexcept { return kind == Kind::lowpass ? 0 : minimum; }
         double controlMax() const noexcept { return kind == Kind::lowpass ? 1 : maximum; }

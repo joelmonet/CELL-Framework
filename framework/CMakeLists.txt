@@ -312,6 +312,11 @@ if(CELL_SDK_TESTS)
         endif()
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            if(TARGET cell_graph_demo)
+                add_test(NAME cell_portable_archive_cli COMMAND "${Python3_EXECUTABLE}"
+                    "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_portable_archive_cli.py" "$<TARGET_FILE:cell_graph_demo>")
+                set_tests_properties(cell_portable_archive_cli PROPERTIES TIMEOUT 30)
+            endif()
             if(TARGET cell_network_audio_wave)
                 add_test(NAME cell_network_audio_wave COMMAND "${Python3_EXECUTABLE}"
                     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_network_audio_wave.py"
