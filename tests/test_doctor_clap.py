@@ -37,7 +37,7 @@ def test(cell, build, instrumented):
         profiled, _ = run(cell, "doctor", root, "--plugin", bundle, "--replay", trace, "--realtime")
         rt = profiled["replay"]["realtime"]
         assert rt["callback_count"] == rt["paced_callback_count"] == 2, rt
-        assert 0 < rt["p99_9_callback_ns"] <= rt["worst_callback_ns"], rt
+        assert 0 < rt["p50_callback_ns"] <= rt["p99_callback_ns"] <= rt["p99_9_callback_ns"] <= rt["worst_callback_ns"], rt
         assert rt["allocations"] == (0 if instrumented else None), rt
         assert isinstance(rt["underruns"], int) and rt["device_underruns"] is None, rt
         assert isinstance(rt["deadline_misses"], int), rt
