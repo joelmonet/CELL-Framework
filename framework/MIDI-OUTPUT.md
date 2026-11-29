@@ -190,6 +190,38 @@ Exported Designer editors can bind their own buttons to
 The history API leaves DAW shortcuts with the host. The Designer bridge
 applies its allow-list to history operations.
 
+### Map hardware knobs and encoders
+
+`<cell/parameter_controller.hpp>` binds a single control to a stable
+parameter ID on the shared session. Dispatch device messages on the control
+thread. A pickup fader waits until its movement crosses or reaches the
+current value. A change from the host, Designer or another controller
+re-arms pickup. Reset the binding on disconnect or preset changes that
+retain the same parameter value.
+
+```cpp
+using Controller = cell::midi::ParameterController;
+Controller fader(controls, gainId, {.mode = Controller::Mode::pickup});
+Controller encoder(controls, modeId, {.mode = Controller::Mode::relative});
+
+fader.beginTouch();
+fader.receiveCc(faderEvent, {.channel = 0, .number = 7});
+fader.endTouch();
+encoder.receiveCc(encoderEvent, {.channel = 0, .number = 16,
+    .encoding = Controller::EncoderEncoding::binaryOffset});
+if (auto value = fader.takeFeedback())
+    sendControllerFeedback(*value);
+```
+
+Keep the touch gesture open across the movement messages to record one
+undo step. A pending pickup leaves the parameter available to the Designer.
+`receiveCc` accepts MIDI 1 bytes and UMP CC, including full 32-bit MIDI 2
+absolute values. Relative 7-bit encoders support two's complement, binary
+offset and sign magnitude. Pass signed ticks to `move` for other device
+conventions. Relative controls advance a native parameter step when it
+has detents. Feedback is a deduplicated 7-bit value. The device adapter routes feedback to its output
+and filters device echoes from its input.
+
 ## Clock availability and MPE event lifetimes (r38 source guidance)
 
 `Transport::samplePosition` is meaningful as a running sample clock only when

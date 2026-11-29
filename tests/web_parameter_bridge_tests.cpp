@@ -1,4 +1,5 @@
 #include <cell/web_parameter_bridge.hpp>
+#include <cell/parameter_controller.hpp>
 #include <cell/web_meter.hpp>
 #include <iostream>
 #include <thread>
@@ -6,6 +7,70 @@ using namespace cell;
 namespace {
 void check(bool v,const char* text){if(!v)throw std::runtime_error(text);}
 class Gain final:public Processor{void prepare(const ProcessSpec&)override{}void reset()noexcept override{}void process(AudioBlock<float>,const ParameterBank&,const Transport&,std::span<const MidiEvent>)noexcept override{}};
+
+void hardwareController() {
+    using Controller = midi::ParameterController;
+    using Mode = Controller::Mode;
+    using Result = Controller::Result;
+    constexpr auto gain = stableId("gain"), mode = stableId("mode");
+    const std::array<Parameter, 2> fields{{
+        {gain, "gain", "Gain", "", 0, 1, .5},
+        {mode, "mode", "Mode", "", 0, 3, 1, 1}
+    }};
+    PluginDescriptor descriptor{"cell.controller.test", "Controller test", "Cell", "1", 2, fields};
+    Engine engine(descriptor, std::make_unique<Gain>());
+    engine.prepare(48000, 64);
+    ControlSession controls(engine);
+    const std::array allowed{gain};
+    web::ParameterBridge editor(engine, allowed, true, {}, {}, &controls);
+    Controller fader(controls, gain, {.mode = Mode::pickup});
+    check(fader.takeFeedback() == 64 && !fader.takeFeedback(), "Controller feedback did not deduplicate");
+    fader.beginTouch();
+    check(fader.move(.1) == Result::waitingForPickup && fader.move(.25) == Result::waitingForPickup &&
+          !controls.isEditing(gain) && engine.parameters().get(gain) == .5,
+          "Pickup moved a recalled value before crossing it");
+    check(fader.move(.6) == Result::applied && fader.move(.8) == Result::applied &&
+          controls.isEditing(gain) && fader.endTouch(), "Hardware gesture did not follow the fader");
+    check(fader.takeFeedback() == 102 && editor.apply(R"({"type":"undo-parameter"})") &&
+          engine.parameters().get(gain) == .5 && fader.takeFeedback() == 64,
+          "Designer could not undo the whole fader gesture or refresh feedback");
+
+    check(fader.move(.4) == Result::waitingForPickup && engine.parameters().set(gain, .7) &&
+          fader.move(.9) == Result::waitingForPickup && fader.move(.69) == Result::applied,
+          "Automation allowed pickup to cross using a stale input position");
+    fader.beginTouch();
+    check(fader.move(.75) == Result::applied && engine.parameters().set(gain, .3) &&
+          fader.takeFeedback() == 38 && !controls.isEditing(gain) && fader.move(.9) == Result::waitingForPickup &&
+          fader.reset() && !controls.canUndo(), "Automation did not interrupt the controller's held gesture");
+
+    Controller absolute(controls, gain, {.minimum = .25, .maximum = .75});
+    check(editor.apply(R"({"type":"begin","key":"gain"})") && absolute.move(1) == Result::busy &&
+          editor.apply(R"({"type":"end","key":"gain"})") && absolute.move(1) == Result::applied &&
+          engine.parameters().get(gain) == .75 && absolute.takeFeedback() == 127,
+          "Hardware write stole a Designer gesture or ignored the mapped range");
+
+    Controller encoder(controls, mode, {.mode = Mode::relative});
+    check(encoder.move(1) == Result::applied && engine.parameters().get(mode) == 2 &&
+          encoder.move(-1) == Result::applied && engine.parameters().get(mode) == 1 &&
+          encoder.move(0) == Result::unchanged && encoder.move(.5) == Result::invalid &&
+          encoder.move(127) == Result::applied && engine.parameters().get(mode) == 3 &&
+          encoder.move(1) == Result::unchanged, "Relative controller did not advance and clamp detents");
+
+    const auto midi1 = MidiEvent{0, {0xb2, 7, 64}, 3};
+    check(!absolute.receiveCc(midi1, {1, 7}) && !absolute.receiveCc(midi1, {2, 8}) &&
+          absolute.receiveCc(midi1, {2, 7}) == Result::applied, "MIDI 1 CC was routed to the wrong control");
+    const auto ump = MidiEvent::universalPacket(0, std::array{0x43b20700u, 0x87654321u});
+    check(!absolute.receiveCc(ump, {2, 7, 0}) && absolute.receiveCc(ump, {2, 7, 3}) == Result::applied &&
+          engine.parameters().get(gain) == std::lerp(.25, .75, 0x87654321u / 4294967295.0),
+          "MIDI 2 hardware control lost its group or full resolution");
+    check(encoder.receiveCc({0, {0xb2, 7, 127}, 3}, {2, 7}) == Result::applied &&
+          encoder.receiveCc({0, {0xb2, 7, 63}, 3}, {2, 7, 0, Controller::EncoderEncoding::binaryOffset}) == Result::applied &&
+          encoder.receiveCc({0, {0xb2, 7, 65}, 3}, {2, 7, 0, Controller::EncoderEncoding::signMagnitude}) == Result::applied &&
+          engine.parameters().get(mode) == 0, "Relative CC conventions did not move by one detent");
+
+    Controller missing(controls, UINT32_MAX, {});
+    check(missing.move(.4) == Result::unavailable && !missing.takeFeedback(), "Missing control was exposed");
+}
 
 class Librarian final : public Processor, public ParameterPresentationSource, public EditorStatusSource,
                          public WritableProgramMemory, public StateExtension, public web::ActionTarget {
@@ -135,6 +200,7 @@ void magicstompBridge() {
 }
 }
 int main(){try{
+    hardwareController();
     magicstompBridge();
     const std::array<Parameter,2> fields{{{stableId("gain"),"gain","Gain","dB",-60,12,0,.1},{stableId("private"),"private","Hidden","",0,1,0,1}}};
     PluginDescriptor descriptor{"cell.web.test","Web test","Cell","1",2,fields};Engine engine(descriptor,std::make_unique<Gain>());engine.prepare(48000,64);
