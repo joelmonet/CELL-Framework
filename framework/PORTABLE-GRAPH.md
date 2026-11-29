@@ -297,6 +297,25 @@ The Android `GraphRenderer` JNI example calls the same `openProject()` and
 `renderProject()` APIs. A headless embedded build can use those APIs or the
 same `cell_graph_demo` commands without linking an audio-device backend.
 
+### Verify against a separately retained manifest
+
+Save a trusted copy of the archive's native manifest outside the project.
+On recovery, compare it before accepting the embedded reference and its
+tolerances.
+
+```sh
+build-graph/cell_graph_demo manifest song.cellgraph > trusted.json
+build-graph/cell_graph_demo verify-project song.cellgraph --manifest trusted.json
+build-graph/cell_graph_demo check-reference song.cellgraph --manifest trusted.json
+```
+
+The check compares graph identity, node versions, asset hashes and render
+settings, including the saved acceptance limits. It accepts JSON
+whitespace and key-order changes. It relies on the external manifest
+being retained in a trusted location. SDK clients call
+`graph::verifyProjectManifest()` with a verified project and the retained
+JSON.
+
 ### Cross-target qualification
 
 The `make_archive.py` fixture uses 24,579 stereo source frames, an automated

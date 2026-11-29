@@ -146,6 +146,12 @@ void render(const cell::graph::Project& project, const char* destination) {
               << info.sampleRate << " Hz\n";
 }
 
+void verifyManifest(const cell::graph::Project& project, const char* path) {
+    const auto bytes = cell::files::readBounded(std::filesystem::path(path), 128u * 1024u + 1);
+    if (bytes.empty()) throw std::invalid_argument("Trusted graph manifest is empty");
+    cell::graph::verifyProjectManifest(project, {reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+}
+
 int reportComparison(const cell::graph::RenderComparison& result, double tolerance,
                      std::optional<double> rmsTolerance = {}) {
     using cell::json::Value;
@@ -284,8 +290,9 @@ int main(int argc, char** argv) {
             describe(project.graph, &project.source->info());
             return 0;
         }
-        if (mode == "verify-project" && argc == 3) {
+        if (mode == "verify-project" && (argc == 3 || (argc == 5 && std::string_view(argv[3]) == "--manifest"))) {
             const auto project = graph::openProject(File(argv[2]));
+            if (argc == 5) verifyManifest(project, argv[4]);
             const auto& info = project.source->info();
             std::cout << "Verified graph project: " << info.frames << " frames at "
                       << info.sampleRate << " Hz, " << info.channels << " channel(s)\n";
@@ -315,8 +322,10 @@ int main(int argc, char** argv) {
         if (mode == "check-render" && (argc == 4 || argc == 5))
             return checkRender(graph::openProject(File(argv[2])), File(argv[3]).createInputStream(),
                                argc == 5 ? valueArgument(argv[4]) : 0);
-        if (mode == "check-reference" && (argc == 3 || argc == 4)) {
+        if (mode == "check-reference" &&
+            (argc == 3 || argc == 4 || (argc == 5 && std::string_view(argv[3]) == "--manifest"))) {
             const auto project = graph::openProject(File(argv[2]));
+            if (argc == 5) verifyManifest(project, argv[4]);
             if (argc == 4)
                 return checkRender(project, project.openAsset(project.assetDigest("reference")), valueArgument(argv[3]));
             const auto tolerance = project.renderTolerance();
@@ -335,9 +344,9 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo pack graph.json input.wav project.cellgraph [--revision tag] [--asset name=path ...] [--tolerance peak] [--rms-tolerance rms]\n"
                 "       cell_graph_demo manifest project.cellgraph\n"
                 "       cell_graph_demo extract-asset project.cellgraph sha256 output-file\n"
-                "       cell_graph_demo check-reference project.cellgraph [tolerance]\n"
+                "       cell_graph_demo check-reference project.cellgraph [tolerance | --manifest trusted.json]\n"
                 "       cell_graph_demo describe-project project.cellgraph\n"
-                "       cell_graph_demo verify-project project.cellgraph\n"
+                "       cell_graph_demo verify-project project.cellgraph [--manifest trusted.json]\n"
                 "       cell_graph_demo retarget scene.json speakers.json output.json\n"
                 "       cell_graph_demo replace-graph project.cellgraph edited.json revised.cellgraph\n"
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"

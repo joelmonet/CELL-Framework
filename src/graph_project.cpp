@@ -396,6 +396,13 @@ Project openProject(const File& file, const audio::FileWorkCheck& check) {
     return {std::move(graph), std::move(source), std::move(archive)};
 }
 
+void verifyProjectManifest(const Project& project, std::string_view trustedManifest) {
+    constexpr json::Limits limits{manifestLimit + 1, 1024, manifestLimit, 8};
+    require(!project.manifest().empty(), "Graph project has no verified manifest");
+    require(json::read(trustedManifest, limits) == json::read(project.manifest(), limits),
+            "Graph project differs from the trusted manifest");
+}
+
 namespace {
 
 void extractAsset(const Project& project, std::string_view digest, const File& destination,

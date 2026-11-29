@@ -55,6 +55,9 @@ void saveProjectWithAssets(const File& destination, const Document&, const File&
 void saveProjectWithGraph(const File& destination, const File& project, const Document& replacement,
                           const audio::FileWorkCheck& = {});
 Project openProject(const File&, const audio::FileWorkCheck& = {});
+// Verify the archive's graph, asset and render identities against a separately
+// retained trusted manifest. Throws if either document is invalid or differs.
+void verifyProjectManifest(const Project&, std::string_view trustedManifest);
 void extractProjectAsset(const File& project, std::string_view sha256, const File& destination,
                          const audio::FileWorkCheck& = {});
 void extractProjectWave(const File& project, const File& destination,
