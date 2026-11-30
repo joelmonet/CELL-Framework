@@ -156,7 +156,7 @@ Document Document::parse(std::string_view text) {
     require(parallel || schema == "cell.graph.v1", "Unsupported graph schema");
     if (hasModulation)
         fields(root, {"schema", "sampleRate", "nodes", "connections", "automation", "intents", "lfos", "modulation"},
-               {"listenerYaw", "listenerYawCurve", "speakerLayout", "tempoMap"});
+               {"listenerYaw", "listenerYawCurve", "speakerLayout", "tempoMap", "musicalTimeline"});
     else if (hasIntents)
         fields(root, {"schema", "sampleRate", "nodes", "connections", "automation", "intents"},
                {"listenerYaw", "listenerYawCurve", "speakerLayout"});
@@ -388,6 +388,10 @@ Document Document::parse(std::string_view text) {
     };
 
     if (hasModulation) {
+        if (root.object()->contains("musicalTimeline")) {
+            require(!root.object()->contains("tempoMap"), "Choose either musicalTimeline or tempoMap");
+            document.musicalTimeline_ = MusicalTimeline::parse(document.sampleRate_, json::write(root["musicalTimeline"]));
+        }
         if (root.object()->contains("tempoMap")) {
             const auto& points = array(root["tempoMap"], 1024);
             require(!points.empty(), "Tempo map must start at sample zero");
@@ -404,7 +408,8 @@ Document Document::parse(std::string_view text) {
             fields(source, {"id"}, {"rateHz", "beatsPerCycle", "waveform", "phase", "clock"});
             const bool beatSynced = source.object()->contains("beatsPerCycle");
             require(beatSynced != source.object()->contains("rateHz"), "LFO needs exactly one rate mode");
-            require(!beatSynced || !document.tempoMap_.empty(), "Beat-synced LFO requires a tempo map");
+            require(!beatSynced || !document.tempoMap_.empty() || document.musicalTimeline_,
+                    "Beat-synced LFO requires a tempo lane");
             const auto id = source["id"].text();
             require(!id.empty() && id.size() <= 64 &&
                     lfoIds.emplace(id, document.lfos_.size()).second, "Invalid or duplicate LFO ID");
@@ -650,6 +655,15 @@ Document Document::withBrightness(std::string_view node, double value, std::uint
     return withAutomation({&point, 1});
 }
 
+Document Document::withMusicalTimeline(const MusicalTimeline& timeline) const {
+    auto root = *json::read(serialize()).object();
+    require(root.at("schema").text() == "cell.graph.v4", "Musical timeline attachment requires a v4 graph");
+    require(timeline.sampleRate() == sampleRate_, "Musical timeline sample rate differs from its graph");
+    root.erase("tempoMap");
+    root.insert_or_assign("musicalTimeline", json::read(timeline.serialize()));
+    return Document::parse(json::write(Value(std::move(root))));
+}
+
 Player::Player(const Document& document, const ProcessSpec& spec)
     : spec_(spec), routing_(document.routing_), latency_(document.latency_) {
     require(!document.nodes_.empty() && spec.sampleRate == document.sampleRate_ && spec.channels > 0 &&
@@ -690,6 +704,24 @@ Player::Player(const Document& document, const ProcessSpec& spec)
             auto phase = static_cast<std::uint64_t>(std::ldexp(lfo.phase, 64));
             if (!lfo.beatSynced) {
                 prepared.segments.push_back({0, phase, phaseStep(lfo.rate)});
+                continue;
+            }
+            if (const auto* timeline = document.musicalTimeline()) {
+                const auto tempos = timeline->tempos();
+                prepared.segments.reserve(tempos.size());
+                const double scale = 1.0 / (60 * lfo.rate * spec.sampleRate);
+                for (std::size_t i = 0; i < tempos.size(); ++i) {
+                    const auto& point = tempos[i];
+                    if (!prepared.segments.empty()) {
+                        const auto& previous = prepared.segments.back();
+                        const auto offset = point.sample - previous.sample;
+                        phase = previous.slope ? previous.rampPhase(offset) : previous.phase + offset * previous.step;
+                    }
+                    const double slope = point.rampToNext ?
+                        (tempos[i + 1].bpm - point.bpm) * scale / static_cast<double>(tempos[i + 1].sample - point.sample) : 0;
+                    prepared.segments.push_back({point.sample, phase, phaseStep(point.bpm / (60 * lfo.rate)),
+                                                 point.bpm * scale, slope});
+                }
                 continue;
             }
             prepared.segments.reserve(document.tempoMap_.size());
@@ -1101,6 +1133,13 @@ float Player::Lfo::value(std::uint64_t phase) const noexcept {
     return static_cast<float>(std::sin(2 * std::numbers::pi * cycle));
 }
 
+std::uint64_t Player::Lfo::Segment::rampPhase(std::uint64_t offset) const noexcept {
+    const auto frames = static_cast<long double>(offset);
+    const auto cycles = frames * (velocity + static_cast<long double>(slope) * frames / 2);
+    const auto fractional = cycles - std::floor(cycles);
+    return phase + static_cast<std::uint64_t>(std::ldexp(fractional, 64));
+}
+
 void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noexcept {
     auto next = std::upper_bound(segments.begin(), segments.end(), sample,
         [](std::uint64_t frame, const Segment& segment) { return frame < segment.sample; });
@@ -1108,12 +1147,32 @@ void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noex
         const auto& segment = *std::prev(next);
         // Unsigned phase wraps modulo one cycle. Each segment starts with the
         // exact accumulated phase of the preceding tempo.
-        auto phase = segment.phase + (sample - segment.sample) * segment.step;
-        const auto count = next == segments.end() ? output.size() :
+        const auto offset = sample - segment.sample;
+        auto phase = segment.phase + offset * segment.step;
+        auto step = segment.step;
+        std::uint64_t stepDelta{};
+        auto count = next == segments.end() ? output.size() :
             static_cast<std::size_t>(std::min<std::uint64_t>(output.size(), next->sample - sample));
+        if (segment.slope) {
+            // Reanchor on a fixed grid so a host's block size cannot change
+            // the rounded phase or accumulate long-term ramp quantization.
+            constexpr std::uint64_t interval = 256;
+            const auto within = offset % interval;
+            const auto anchor = offset - within;
+            phase = segment.rampPhase(anchor);
+            const auto velocity = segment.velocity + static_cast<long double>(segment.slope) * (anchor + .5L);
+            step = static_cast<std::uint64_t>(std::ldexp(velocity, 64));
+            stepDelta = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(std::ldexp(static_cast<long double>(segment.slope), 64)));
+            if (within)
+                phase += within * step + (within * (within - 1) / 2) * stepDelta;
+            step += within * stepDelta;
+            count = std::min(count, static_cast<std::size_t>(interval - within));
+        }
         for (auto& frame : output.first(count)) {
             frame = value(phase);
-            phase += segment.step;
+            phase += step;
+            step += stepDelta;
         }
         output = output.subspan(count);
         sample += count;

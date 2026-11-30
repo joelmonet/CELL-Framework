@@ -32,6 +32,7 @@ add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/musical_timeline.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/jobs.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/read_ahead.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/history.cpp"
@@ -532,6 +533,10 @@ if(CELL_SDK_TESTS)
     add_executable(cell_portable_graph_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/portable_graph_tests.cpp")
     target_link_libraries(cell_portable_graph_tests PRIVATE Cell::DSP)
     add_test(NAME cell_portable_graph COMMAND cell_portable_graph_tests)
+    add_executable(cell_musical_timeline_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/musical_timeline_tests.cpp")
+    target_link_libraries(cell_musical_timeline_tests PRIVATE Cell::AudioFiles)
+    add_test(NAME cell_musical_timeline COMMAND cell_musical_timeline_tests
+        "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/portable_graph/musical-timeline.json")
     add_executable(cell_graph_project_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/graph_project_tests.cpp")
     target_link_libraries(cell_graph_project_tests PRIVATE Cell::AudioFiles)
     add_test(NAME cell_graph_project COMMAND cell_graph_project_tests)

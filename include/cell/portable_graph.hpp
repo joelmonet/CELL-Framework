@@ -4,6 +4,7 @@
 #include <cell/audio.hpp>
 #include <cell/dsp.hpp>
 #include <cell/oversampling.hpp>
+#include <cell/musical_timeline.hpp>
 #include <cell/prepared_exchange.hpp>
 #include <optional>
 #include <string>
@@ -80,6 +81,8 @@ public:
     const std::string& serialize() const noexcept { return json_; }
     std::vector<Control> controls() const;
     std::vector<NodeCapability> nodeCapabilities() const;
+    const MusicalTimeline* musicalTimeline() const noexcept { return musicalTimeline_ ? &*musicalTimeline_ : nullptr; }
+    Document withMusicalTimeline(const MusicalTimeline&) const;
     std::vector<AzimuthLayout> azimuthLayouts() const;
     std::optional<float> listenerYaw() const noexcept { return listenerYaw_; }
     std::span<const Intent> intents() const noexcept { return intents_; }
@@ -144,6 +147,7 @@ private:
         double bpm;
     };
     std::vector<TempoPoint> tempoMap_;
+    std::optional<MusicalTimeline> musicalTimeline_;
     std::vector<LfoDefinition> lfos_;
     std::vector<ModulationRoute> modulation_;
     struct Event {
@@ -257,6 +261,8 @@ private:
     struct Lfo {
         struct Segment {
             std::uint64_t sample, phase, step;
+            double velocity{}, slope{};
+            std::uint64_t rampPhase(std::uint64_t offset) const noexcept;
             bool operator==(const Segment&) const = default;
         };
         Document::LfoWaveform waveform;

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <map>
 #include <stdexcept>
 
 namespace cell::midi {
@@ -244,5 +245,65 @@ double SmfTimeMap::secondsAtTick(std::uint64_t tick) const {
         [](auto value, const auto& segment) { return value < segment.tick; });
     const auto& segment = *std::prev(found);
     return double(segment.seconds + (tick - segment.tick) * (static_cast<long double>(segment.micros) / (1000000.L * ppq_)));
+}
+
+MusicalTimeline importMusicalTimeline(const SmfFile& file, unsigned rate, std::optional<std::size_t> sequence) {
+    require(!(file.division & 0x8000), "Musical timeline import requires a PPQ MIDI file");
+    const SmfTimeMap time(file, sequence);
+    std::map<std::uint64_t, std::array<const Message*, 3>> changes;
+    for (std::size_t track = 0; track < file.tracks.size(); ++track) {
+        if (sequence && *sequence != track) continue;
+        for (const auto& event : file.tracks[track]) {
+            const auto type = event.message.getMetaEventType();
+            const int lane = type == 0x51 ? 0 : type == 0x58 ? 1 : type == 0x59 ? 2 : -1;
+            if (lane < 0) continue;
+            changes[event.tick][lane] = &event.message;
+            require(changes.size() <= 3072, "Too many MIDI timeline change positions");
+        }
+    }
+
+    std::vector<MusicalTimeline::Tempo> tempos{{0, 120}};
+    std::vector<MusicalTimeline::Meter> meters;
+    std::vector<MusicalTimeline::Key> keys;
+    std::uint64_t lastMeterTick{};
+    const auto append = []<class Point>(std::vector<Point>& lane, Point point) {
+        if (!lane.empty() && lane.back().sample == point.sample) lane.back() = std::move(point);
+        else lane.push_back(std::move(point));
+    };
+
+    for (const auto& [tick, lanes] : changes) {
+        const auto rounded = std::round(static_cast<long double>(time.secondsAtTick(tick)) * rate);
+        require(std::isfinite(rounded) && rounded >= 0 && rounded < std::ldexp(1.L, 64),
+                "MIDI timeline sample overflow");
+        const auto sample = static_cast<std::uint64_t>(rounded);
+        if (lanes[0]) append(tempos, MusicalTimeline::Tempo{sample, 60000000. / micros(*lanes[0])});
+        if (lanes[1]) {
+            const auto* data = lanes[1]->getMetaEventData();
+            require(lanes[1]->getMetaEventLength() == 4 && data[0] && data[0] <= 64 && data[1] <= 6,
+                    "Malformed or unsupported MIDI meter");
+            auto bar = std::uint64_t{1};
+            if (!meters.empty()) {
+                const auto& prior = meters.back();
+                bar = prior.bar;
+                if (sample > prior.sample) {
+                    const auto elapsed = static_cast<long double>(tick - lastMeterTick) * prior.denominator;
+                    const auto bars = std::ceil(elapsed / (4.L * file.division * prior.numerator));
+                    require(bars <= (std::uint64_t{1} << 48) - bar, "MIDI bar anchor overflow");
+                    bar += static_cast<std::uint64_t>(bars);
+                }
+            }
+            append(meters, MusicalTimeline::Meter{sample, bar, data[0], 1u << data[1]});
+            lastMeterTick = tick;
+        }
+        if (lanes[2]) {
+            const auto* data = lanes[2]->getMetaEventData();
+            require(lanes[2]->getMetaEventLength() == 2 && data[1] <= 1, "Malformed MIDI key signature");
+            const auto fifths = data[0] < 128 ? int(data[0]) : int(data[0]) - 256;
+            require(fifths >= -7 && fifths <= 7, "Malformed MIDI key signature");
+            const auto tonic = static_cast<unsigned>((60 + 7 * fifths + (data[1] ? 9 : 0)) % 12);
+            append(keys, MusicalTimeline::Key{sample, tonic, static_cast<std::uint16_t>(data[1] ? 0x5ad : 0xab5)});
+        }
+    }
+    return MusicalTimeline(rate, std::move(tempos), std::move(meters), std::move(keys));
 }
 }

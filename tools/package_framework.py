@@ -85,7 +85,7 @@ FILES = {
     "examples/auv3_gain/instrument_check.mm",
     "src/portable_graph.cpp", "examples/portable_graph/processor.hpp",
     "examples/portable_graph/main.cpp", "examples/portable_graph/example.json", "examples/portable_graph/reordered.json",
-    "tests/portable_graph_tests.cpp", "framework/PORTABLE-GRAPH.md",
+    "tests/portable_graph_tests.cpp", "src/musical_timeline.cpp", "tests/musical_timeline_tests.cpp", "examples/portable_graph/musical-timeline.json", "framework/PORTABLE-GRAPH.md",
     "framework/VALIDATION.md", "framework/FEATURES.md", "framework/IMPLEMENTATIONS.md", "framework/FRAMEWORK-COMPARISON.md", "framework/WEBVIEW.md",
     "framework/cmake/CellWebView.cmake", "src/webview/internal.hpp", "src/webview/webview.cpp", "src/webview/linux.cpp", "src/webview/windows.cpp", "src/webview/macos.mm", "src/webview/compat/EventToken.h",
     "framework/cmake/CellPluginBundleInfo.plist.in",

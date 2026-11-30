@@ -638,6 +638,45 @@ The map is stored in the graph and used in both live and offline playback.
 includes a tempo change partway through an LFO cycle. Both inspector
 commands report the saved map.
 
+### Save tempo, meter, and key together
+
+A v4 graph can carry a `musicalTimeline` object with schema
+`cell.musical-timeline.v1`. Use either this object or the original
+`tempoMap`. Existing tempo maps keep their step timing and render behavior.
+The archive stores the musical timeline inside its hashed graph document.
+
+- **Tempo** starts at sample zero. Each point holds its BPM or uses
+  `"curve":"linear"` to ramp to the next point. The last point holds.
+  Beat-synced LFOs integrate the ramp without resetting phase.
+- **Meter** points give a sample, bar number, numerator and denominator.
+  Each point anchors a new bar. Optional `groups` add up to the numerator
+  and describe accents such as `[2,2,3]` in 7/8. Use `pickupUnits` to
+  start with a short bar measured in units of the denominator.
+- **Key** points give a sample, tonic pitch class from 0 (C) to 11 (B),
+  and a twelve-bit scale mask relative to the tonic. Bit zero includes the
+  tonic. A timeline can omit meter or key, and either lane can begin later.
+
+`MusicalTimeline` prepares on the control thread. It offers allocation-free
+sample-to-quarter-note and quarter-note-to-nearest-sample queries, plus
+current bar, meter grouping, and key lookup. Pass it to
+`midi::Tools::processInKey` to map new MIDI 1 notes by the key at their
+sample. Their releases still use the routing stored at note-on. Explicit
+host transport continues to control host-following LFOs where available.
+
+Open [the example](../examples/portable_graph/musical-timeline.json) in
+the Graph Editor to edit the tempo points and ramp curves. The graph keeps
+the meter and key lanes on save. You can also replace the saved timeline
+with explicit PPQ MIDI tempo, time-signature, and key-signature events.
+
+```sh
+build-graph/cell_graph_demo describe examples/portable_graph/musical-timeline.json
+build-graph/cell_graph_demo import-midi-timeline graph.json conductor.mid edited.json
+```
+
+The import command writes a new v4 graph and leaves existing sample-based
+automation at its original samples. For a type-2 MIDI file, supply the
+zero-based sequence number as the final argument.
+
 ### Host transport
 
 A beat-synced LFO can set `"clock": "host"`. Pass a `Transport` to

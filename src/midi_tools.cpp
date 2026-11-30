@@ -40,18 +40,20 @@ std::uint16_t Tools::destinations(unsigned ch)const noexcept{
     for(unsigned out=0;out<16;++out)if(channelOwners_[ch][out])mask|=std::uint16_t(1u<<out);
     return mask;
 }
-int Tools::pitch(int note)const noexcept{
+int Tools::pitch(int note,const MusicalTimeline::Key* key)const noexcept{
     if(note<0||note>127)return -1;
-    const auto allowed=[&](int value){return value>=0&&value<=127&&(config_.scale&(1u<<((value-int(config_.root)+120)%12)));};
+    const auto root = key ? key->tonic : config_.root;
+    const auto scale = key ? key->scale : config_.scale;
+    const auto allowed=[&](int value){return value>=0&&value<=127&&(scale&(1u<<((value-int(root)+120)%12)));};
     if(allowed(note))return note;
     for(int d=1;d<12;++d){if(allowed(note-d))return note-d;if(allowed(note+d))return note+d;}
     return -1;
 }
-bool Tools::noteOn(const MidiEvent& event,Output& output)noexcept{
+bool Tools::noteOn(const MidiEvent& event,Output& output,const MusicalTimeline::Key* harmony)noexcept{
     const unsigned ch=event.data[0]&15,key=ch*128+event.data[1],velocity=event.data[2];
     const bool filtered=!config_.bypass&&(!config_.notes||(config_.inputChannel&&config_.inputChannel!=ch+1)||event.data[1]<config_.keyLow||event.data[1]>config_.keyHigh||velocity<config_.velocityLow||velocity>config_.velocityHigh);
     if(free_==none){panic_=true;return false;}
-    const int base=filtered?-1:config_.bypass?event.data[1]:pitch(int(event.data[1])+config_.transpose);
+    const int base=filtered?-1:config_.bypass?event.data[1]:pitch(int(event.data[1])+config_.transpose,harmony);
     std::array<std::uint16_t,8> destinations{};unsigned count{};
     if(base>=0)for(unsigned n=0;n<(config_.bypass?1:config_.chordVoices);++n){const int note=base+(config_.bypass?0:config_.chord[n]);if(note<0||note>127)continue;const auto out=std::uint16_t(destination(ch)*128+unsigned(note));if(std::find(destinations.begin(),destinations.begin()+count,out)==destinations.begin()+count)destinations[count++]=out;}
     // Silent ownership entries retain FIFO pairing for filtered/repeated keys.
@@ -72,10 +74,10 @@ bool Tools::noteOff(unsigned key,unsigned velocity,std::uint32_t frame,Output& o
 bool Tools::releaseChannel(unsigned ch,std::uint32_t frame,Output& output)noexcept{
     bool result=true;for(unsigned key=ch*128;key<(ch+1)*128;++key)while(heads_[key]!=none)result=noteOff(key,0,frame,output)&&result;return result;
 }
-bool Tools::message(const MidiEvent& event,Output& output)noexcept{
+bool Tools::message(const MidiEvent& event,Output& output,const MusicalTimeline* timeline,std::uint64_t sample)noexcept{
     const unsigned status=event.data[0],kind=status&0xf0,ch=status&15,a=event.data[1],b=event.data[2];
     if(kind==0x80||(kind==0x90&&b==0))return noteOff(ch*128+a,b,event.frame,output);
-    if(kind==0x90)return noteOn(event,output);
+    if(kind==0x90)return noteOn(event,output,timeline ? timeline->keyAt(sample + event.frame) : nullptr);
     if(kind==0xb0&&(a==120||a==123)){if(!releaseChannel(ch,event.frame,output))return false;if(a==123)return true;auto mask=sustain_[ch];sustain_[ch]=0;sustainDown_[ch]=false;for(unsigned out=0;out<16;++out)if(mask&(1u<<out))if(!send(output,event.frame,0xb0|out,64,0))return false;return true;}
     if(kind==0xb0&&(a==121||(a==64&&b<64&&config_.inputChannel&&config_.inputChannel!=ch+1))){
         auto mask=sustain_[ch];sustain_[ch]=0;sustainDown_[ch]=false;
@@ -117,6 +119,15 @@ bool Tools::message(const MidiEvent& event,Output& output)noexcept{
     return true;
 }
 bool Tools::process(std::uint32_t frames,std::span<const MidiEvent> input,Output& output,const Transport& transport)noexcept{
+    return processBlock(frames,input,output,transport,nullptr,0);
+}
+bool Tools::processInKey(std::uint32_t frames, std::span<const MidiEvent> input, Output& output,
+                         const MusicalTimeline& timeline, std::uint64_t sample, const Transport& transport) noexcept {
+    if (frames && frames - 1 > UINT64_MAX - sample) return false;
+    return processBlock(frames,input,output,transport,&timeline,sample);
+}
+bool Tools::processBlock(std::uint32_t frames,std::span<const MidiEvent> input,Output& output,const Transport& transport,
+                         const MusicalTimeline* timeline,std::uint64_t sample)noexcept{
     const bool discontinuity=(playing_&&!transport.playing)||(playing_&&transport.playing&&clock_&&transport.samplePositionValid&&transport.samplePosition!=expected_);
     if(discontinuity&&(stats_.held||std::any_of(sustain_.begin(),sustain_.end(),[](auto x){return x!=0;})))panic_=true;
     playing_=transport.playing;clock_=transport.samplePositionValid;expected_=transport.samplePosition>std::numeric_limits<std::int64_t>::max()-frames?std::numeric_limits<std::int64_t>::max():transport.samplePosition+frames;
@@ -132,7 +143,7 @@ bool Tools::process(std::uint32_t frames,std::span<const MidiEvent> input,Output
             else{++stats_.overflows;accepted=false;}
             continue;
         }
-        if(!message(event,output)){++stats_.overflows;panic_=true;return false;}}
+        if(!message(event,output,timeline,sample)){++stats_.overflows;panic_=true;return false;}}
     return accepted;
 }
 }

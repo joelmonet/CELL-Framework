@@ -3,6 +3,7 @@
 #include <cell/audio_file.hpp>
 #include <cell/files.hpp>
 #include <cell/graph_project.hpp>
+#include <cell/smf.hpp>
 #include <cell/json.hpp>
 #include <charconv>
 #include <cmath>
@@ -69,6 +70,8 @@ void describe(const cell::graph::Document& document,
         {"controls", Value(std::move(controls))}, {"automation", graph["automation"]},
         {"intents", graph["intents"].array() ? graph["intents"] : Value(Value::Array{})}};
 
+    if (graph["musicalTimeline"].object())
+        result.emplace("musicalTimeline", graph["musicalTimeline"]);
     if (graph["tempoMap"].array())
         result.emplace("tempoMap", graph["tempoMap"]);
     if (graph["lfos"].array())
@@ -225,6 +228,21 @@ int main(int argc, char** argv) {
             describe(readGraph(argv[2]));
             return 0;
         }
+        if (mode == "import-midi-timeline" && (argc == 5 || argc == 6)) {
+            const auto document = readGraph(argv[2]);
+            const auto midiFile = File(argv[3]).createInputStream();
+            if (!midiFile) throw std::runtime_error("Could not open MIDI file");
+            std::optional<std::size_t> sequence;
+            if (argc == 6) {
+                const auto index = sampleArgument(argv[5]);
+                if (index > std::numeric_limits<std::size_t>::max())
+                    throw std::invalid_argument("MIDI sequence index is out of range");
+                sequence = static_cast<std::size_t>(index);
+            }
+            const auto timeline = midi::importMusicalTimeline(midi::readSmfFile(*midiFile), document.sampleRate(), sequence);
+            saveGraph(document.withMusicalTimeline(timeline), argv[4]);
+            return 0;
+        }
         if (mode == "automate" && argc >= 8 && (argc - 4) % 4 == 0) {
             automate(argc, argv);
             return 0;
@@ -341,6 +359,7 @@ int main(int argc, char** argv) {
         if (!live && (argc != 5 || (mode != "headless" && mode != "engine")))
             throw std::invalid_argument(
                 "Usage: cell_graph_demo describe graph.json\n"
+                "       cell_graph_demo import-midi-timeline graph.json input.mid output.json [sequence]\n"
                 "       cell_graph_demo pack graph.json input.wav project.cellgraph [--revision tag] [--asset name=path ...] [--tolerance peak] [--rms-tolerance rms]\n"
                 "       cell_graph_demo manifest project.cellgraph\n"
                 "       cell_graph_demo extract-asset project.cellgraph sha256 output-file\n"
