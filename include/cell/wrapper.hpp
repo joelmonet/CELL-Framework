@@ -19,6 +19,7 @@ struct Limits {
     static constexpr std::uint32_t hostFrames = 1u << 20;
     static constexpr std::uint32_t renderFrames = 8192;
     static constexpr std::size_t parameters = 4096;
+    static constexpr std::size_t transportEvents = 4096;
     // Leave space for all-sound-off/all-notes-off on all 16 channels after a
     // rejected MIDI block. Engine's prepared MIDI capacity is 2048.
     static constexpr std::size_t midi = 2016;
@@ -36,6 +37,7 @@ struct Block {
     Transport transport;
     ParameterTimeline* timeline{};
     std::uint64_t timelineToken{};
+    std::span<const TransportEvent> transportEvents{};
 };
 
 class Runtime {

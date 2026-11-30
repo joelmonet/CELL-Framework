@@ -262,6 +262,67 @@ void run(const char *path, const char *dumpPath) {
           "CLAP did not pass a valid negative beat position");
     process.transport = nullptr;
   }
+  {
+    clap_event_transport_t opening{};
+    opening.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE |
+                    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE |
+                    CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+    opening.tempo = 120;
+    opening.tempo_inc = .25;
+    opening.song_pos_beats = 5 * CLAP_BEATTIME_FACTOR;
+    opening.song_pos_seconds = static_cast<clap_sectime>(-.01 * CLAP_SECTIME_FACTOR);
+    opening.bar_start = 4 * CLAP_BEATTIME_FACTOR;
+    opening.bar_number = 1;
+    opening.loop_start_beats = 2 * CLAP_BEATTIME_FACTOR;
+    opening.loop_end_beats = 6 * CLAP_BEATTIME_FACTOR;
+    opening.tsig_num = opening.tsig_denom = 4;
+    auto change = opening;
+    change.header = {sizeof(change), 31, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
+    change.tempo = 90;
+    change.tempo_inc = -.125;
+    change.song_pos_beats = change.bar_start = 2 * CLAP_BEATTIME_FACTOR;
+    change.song_pos_seconds = 0;
+    change.bar_number = 0;
+    change.tsig_num = 7;
+    change.tsig_denom = 8;
+    auto superseded = change;
+    superseded.tempo = 101;
+    auto truncated = change;
+    truncated.header.time = 24;
+    truncated.header.size = sizeof(clap_event_header_t);
+    auto automation = event;
+    automation.value = .625;
+    auto atBoundary = automation;
+    atBoundary.header.time = 31;
+    auto afterBoundary = automation;
+    afterBoundary.header.time = 47;
+    auto end = event;
+    end.header.time = process.frames_count;
+    using Entries = std::array<const clap_event_header_t*, 7>;
+    Entries entries{&automation.header, &truncated.header, &atBoundary.header,
+                    &superseded.header, &change.header, &afterBoundary.header, &end.header};
+    const clap_input_events_t timed{
+        &entries, [](const clap_input_events_t*) -> std::uint32_t { return Entries{}.size(); },
+        [](const clap_input_events_t* e, std::uint32_t n) { return (*static_cast<const Entries*>(e->ctx))[n]; }};
+    process.transport = &opening;
+    process.in_events = &timed;
+    check(plugin->process(plugin, &process) != CLAP_PROCESS_ERROR, "Timed CLAP transport render failed");
+    const auto rampBeat = [](double anchor, double bpm, double slope, unsigned frames) {
+      return float(anchor + frames * (bpm + slope * frames / 2) / (48000 * 60));
+    };
+    check(values[0][16] == 120.f && std::abs(values[0][17] - rampBeat(5, 120, .25, 17)) < 1e-6f &&
+          values[0][18] == 124.25f && values[0][24] == 124.25f &&
+          values[1][17] == 404.f && values[1][18] == -463.f &&
+          values[1][19] == 1.f && values[1][20] == 4.f,
+          "CLAP did not advance the ramp and pre-roll start through automation");
+    check(values[0][31] == 2.f && values[0][32] == 90.f &&
+          values[1][31] == 708.f && values[1][32] == 0.f &&
+          values[1][33] == 0.f && values[1][34] == 4.f &&
+          std::abs(values[0][47] - rampBeat(2, 90, -.125, 16)) < 1e-6f && values[0][48] == 88.f,
+          "CLAP did not apply the last timed loop and meter update at the shared frame");
+    process.transport = nullptr;
+    process.in_events = &events;
+  }
   const auto *notePorts = static_cast<const clap_plugin_note_ports_t *>(
       plugin->get_extension(plugin, CLAP_EXT_NOTE_PORTS));
   clap_note_port_info_t midiPort{};
@@ -845,6 +906,16 @@ void run(const char *path, const char *dumpPath) {
       beat.state |= ProcessContext::kProjectTimeMusicValid;
       check(processor->process(data) == kResultOk && values[0][0] == -.25f,
             "VST3 did not pass a valid negative beat position");
+      beat.state |= ProcessContext::kTimeSigValid;
+      beat.timeSigNumerator = 7;
+      beat.timeSigDenominator = 8;
+      check(queue->addPoint(0, .625, point) == kResultOk &&
+                processor->process(data) == kResultOk && values[1][0] == 708.f,
+            "VST3 did not pass a reported time signature");
+      beat.state &= ~ProcessContext::kTimeSigValid;
+      check(processor->process(data) == kResultOk && values[1][0] == -1.f,
+            "VST3 used a time signature without the host availability flag");
+      check(queue->addPoint(0, .5, point) == kResultOk, "Could not restore VST3 probe automation");
       data.processContext = nullptr;
       check(processor->process(data) == kResultOk,
             "Transport VST3 missing context render failed");

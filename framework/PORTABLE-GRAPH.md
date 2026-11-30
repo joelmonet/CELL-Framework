@@ -681,7 +681,7 @@ zero-based sequence number as the final argument.
 
 A beat-synced LFO can set `"clock": "host"`. Pass a `Transport` to
 `Player::process` or `LiveSession::process` to follow the host's
-quarter-note position and block-start tempo. Play advances phase, stop
+quarter-note position, tempo and tempo ramp. Play advances phase, stop
 holds the reported beat, and a seek or loop reanchors phase. The graph
 uses the saved map when host beat position or tempo is unavailable.
 The host clock applies to opted-in LFOs. Graph automation still uses

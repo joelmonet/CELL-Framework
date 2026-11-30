@@ -6,6 +6,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -50,6 +52,11 @@ template<class Sample=float>class AudioBuffer:public OwnedAudio<Sample>{
 };
 
 struct Transport {
+    struct Key {
+        unsigned tonic;
+        std::uint16_t scale; // Pitch-class mask relative to the tonic.
+    };
+
     bool playing{};
     bool recording{};
     bool looping{};
@@ -69,7 +76,50 @@ struct Transport {
     double loopStartBeat{},loopEndBeat{};
     // A supplied quarter-note position, including zero or negative pre-roll.
     bool beatPositionValid{};
+    double tempoIncrement{}; // BPM per sample until the next transport anchor.
+    bool timeSignatureValid{};
+    // Most recent supplied bar anchor. Offset calculations leave it intact.
+    bool barPositionValid{};
+    double barStartBeat{};
+    std::int64_t barNumber{};
+    std::optional<Key> key;
 };
+
+struct TransportEvent {
+    std::uint32_t frame;
+    Transport transport;
+};
+
+// Advance within a continuous segment. A host supplies a fresh anchor for
+// seeks, loop wraps and changes to the slopes or discrete musical fields.
+inline Transport advanceTransport(Transport transport, double sampleRate, std::uint32_t frames) noexcept {
+    if (!frames) return transport;
+    constexpr auto lastSample = std::numeric_limits<std::int64_t>::max();
+    if (transport.samplePosition > lastSample - frames) {
+        transport.samplePosition = lastSample;
+        transport.samplePositionValid = false;
+    } else {
+        transport.samplePosition += frames;
+    }
+
+    const auto tempo = transport.tempo;
+    const auto endTempo = tempo + frames * transport.tempoIncrement;
+    if (!(endTempo > 0) || !std::isfinite(endTempo)) {
+        transport.tempo = 120;
+        transport.tempoIncrement = 0;
+        transport.tempoValid = transport.beatPositionValid = false;
+        return transport;
+    }
+    transport.tempo = endTempo;
+    if (transport.playing && sampleRate > 0 && std::isfinite(sampleRate)) {
+        // Integrate linear BPM over the elapsed sample intervals.
+        const auto beat = transport.beatPosition + (double(frames) / sampleRate) *
+            (tempo + (endTempo - tempo) * .5) / 60;
+        if (std::isfinite(beat)) transport.beatPosition = beat;
+        else transport.beatPositionValid = false;
+    }
+    return transport;
+}
 
 constexpr std::uint8_t umpWordCount(std::uint32_t firstWord) noexcept {
     switch (firstWord >> 28) {

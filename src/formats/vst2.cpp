@@ -127,6 +127,7 @@ struct Instance {
             if ((time->flags & kVstTimeSigValid) && time->timeSigNumerator > 0 && time->timeSigNumerator <= 65535 &&
                 time->timeSigDenominator > 0 && time->timeSigDenominator <= 65535) {
                 result.numerator = std::uint16_t(time->timeSigNumerator); result.denominator = std::uint16_t(time->timeSigDenominator);
+                result.timeSignatureValid = true;
             }
         }
         result.offline = call(audioMasterGetCurrentProcessLevel) == kVstProcessLevelOffline;

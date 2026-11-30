@@ -208,6 +208,12 @@ void Engine::applyParameterEvents(std::span<const ParameterEdit> events) noexcep
 
 void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> events,
                      const Transport& transport, std::span<const MidiEvent> midi,AudioBlock<float> sidechain,midi::Output* output) noexcept {
+    process(block, events, transport, midi, sidechain, output, {});
+}
+
+void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> events,
+                     const Transport& transport, std::span<const MidiEvent> midi, AudioBlock<float> sidechain,
+                     midi::Output* output, std::span<const TransportEvent> transportEvents) noexcept {
     ScopedNoDenormals denormals;
     if (!prepared_ || block.frames > spec_.maxFrames || block.channelCount != spec_.channels) {
         block.clear();
@@ -233,6 +239,8 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
     }
     if (output && queuedMidi_ && block.frames) queuedMidi_->drain(*output);
     if(output&&!routed)midi::forward(midi,*output,block.frames);
+    const auto* anchor = &transport;
+    std::uint32_t anchorFrame{};
     auto render = [&](std::uint32_t begin, std::uint32_t end) noexcept {
         if (begin == end) return;
         std::span<const MidiEvent> segmentMidi;
@@ -249,9 +257,7 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
             }
             segmentMidi={midiScratch_.data(),count};
         }
-        auto segmentTransport = transport;
-        segmentTransport.samplePosition += begin;
-        if(transport.playing)segmentTransport.beatPosition += double(begin) / spec_.sampleRate * transport.tempo / 60.0;
+        const auto segmentTransport = advanceTransport(*anchor, spec_.sampleRate, begin - anchorFrame);
         auto side=sidechain.channelCount&&sidechain.frames>=block.frames?sidechain.slice(begin,end-begin):AudioBlock<float>{};
         if(output&&routed){
             struct OffsetOutput final:midi::Output{
@@ -265,15 +271,26 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
                             segmentMidi,side);
     };
     std::uint32_t cursor{};
+    const auto renderThrough = [&](std::uint32_t end) noexcept {
+        while (!transportEvents.empty() && transportEvents.front().frame <= end) {
+            const auto& event = transportEvents.front();
+            transportEvents = transportEvents.subspan(1);
+            if (event.frame < cursor || event.frame >= block.frames) continue;
+            render(cursor, event.frame);
+            cursor = anchorFrame = event.frame;
+            anchor = &event.transport;
+        }
+        render(cursor, end);
+        cursor = end;
+    };
     for (const auto& event : events) {
         if (event.frame < cursor || event.frame > block.frames ||
             (event.type == EditType::value && !std::isfinite(event.value)) ||
             !parameters_.find(event.id)) continue;
-        render(cursor, event.frame);
+        renderThrough(event.frame);
         applyParameterEvent({event.type, event.id, event.value});
-        cursor = event.frame;
     }
-    render(cursor, block.frames);
+    renderThrough(block.frames);
 }
 
 bool Engine::publishUiEdits(std::span<const ParameterEdit> edits) noexcept {

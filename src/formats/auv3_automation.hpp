@@ -70,9 +70,7 @@ public:
 
             auto next = events.empty() ? audio.frames : events.front().frame;
             if (!active_.empty()) next = frame + 1;
-            auto segment = transport;
-            segment.samplePosition += frame;
-            if (segment.playing) segment.beatPosition += double(frame) / sampleRate * segment.tempo / 60.0;
+            const auto segment = advanceTransport(transport, sampleRate, frame);
             const auto side = sidechain.channelCount ? sidechain.slice(frame, next - frame) : AudioBlock<float>{};
             SegmentOutput output{midiOutput, frame, next - frame};
             engine.process(audio.slice(frame, next - frame), points_, segment, takeMidi(midiInput, frame, next), side,

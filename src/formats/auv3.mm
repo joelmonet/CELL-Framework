@@ -583,6 +583,7 @@ private:
                 denominator >= 1 && denominator <= maxMeter) {
                 transport.numerator = static_cast<std::uint16_t>(numerator);
                 transport.denominator = static_cast<std::uint16_t>(denominator);
+                transport.timeSignatureValid = true;
             }
         }
 

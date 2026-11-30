@@ -1,10 +1,11 @@
 // Original Cell Framework implementation; see LICENSE.
 #pragma once
 
-#include <cell/core.hpp>
+#include <cell/audio.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace cell {
 
@@ -49,6 +50,9 @@ public:
     const Meter* meterAt(std::uint64_t sample) const noexcept;
     std::optional<MeterPosition> meterPositionAt(std::uint64_t sample) const noexcept;
     const Key* keyAt(std::uint64_t sample) const noexcept;
+    // Use a new snapshot at each authored change and after a seek or wrap.
+    Transport transportAt(std::uint64_t sample, bool playing) const noexcept;
+    std::optional<std::uint64_t> nextChangeAfter(std::uint64_t sample) const noexcept;
 
 private:
     struct TempoIndex {

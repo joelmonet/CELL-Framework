@@ -22,9 +22,14 @@ void checkOrder(const std::vector<Point>& points) {
 }
 
 template<class Point>
-const Point* at(const std::vector<Point>& points, std::uint64_t sample) noexcept {
-    const auto found = std::upper_bound(points.begin(), points.end(), sample,
+auto after(const std::vector<Point>& points, std::uint64_t sample) noexcept {
+    return std::upper_bound(points.begin(), points.end(), sample,
         [](auto frame, const auto& point) { return frame < point.sample; });
+}
+
+template<class Point>
+const Point* at(const std::vector<Point>& points, std::uint64_t sample) noexcept {
+    const auto found = after(points, sample);
     return found == points.begin() ? nullptr : &*std::prev(found);
 }
 
@@ -206,6 +211,41 @@ std::optional<MusicalTimeline::MeterPosition> MusicalTimeline::meterPositionAt(s
 
 const MusicalTimeline::Key* MusicalTimeline::keyAt(std::uint64_t sample) const noexcept {
     return at(keys_, sample);
+}
+
+Transport MusicalTimeline::transportAt(std::uint64_t sample, bool playing) const noexcept {
+    Transport transport;
+    transport.playing = playing;
+    transport.samplePositionValid = std::in_range<std::int64_t>(sample);
+    transport.samplePosition = static_cast<std::int64_t>(
+        std::min(sample, std::uint64_t{std::numeric_limits<std::int64_t>::max()}));
+    transport.tempo = bpmAt(sample);
+    transport.tempoIncrement = static_cast<double>(index_[tempoIndex(sample)].slope);
+    transport.beatPosition = quarterAt(sample);
+    transport.beatPositionValid = true;
+    if (const auto* meter = meterAt(sample)) {
+        transport.numerator = static_cast<std::uint16_t>(meter->numerator);
+        transport.denominator = static_cast<std::uint16_t>(meter->denominator);
+        transport.timeSignatureValid = true;
+        const auto position = *meterPositionAt(sample);
+        transport.barStartBeat = transport.beatPosition - position.unitInBar * 4 / meter->denominator;
+        transport.barNumber = static_cast<std::int64_t>(position.bar);
+        transport.barPositionValid = true;
+    }
+    if (const auto* key = keyAt(sample)) transport.key = Transport::Key{key->tonic, key->scale};
+    return transport;
+}
+
+std::optional<std::uint64_t> MusicalTimeline::nextChangeAfter(std::uint64_t sample) const noexcept {
+    std::optional<std::uint64_t> next;
+    const auto visit = [&](const auto& lane) {
+        const auto point = after(lane, sample);
+        if (point != lane.end() && (!next || point->sample < *next)) next = point->sample;
+    };
+    visit(tempos_);
+    visit(meters_);
+    visit(keys_);
+    return next;
 }
 
 } // namespace cell

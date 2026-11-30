@@ -29,12 +29,29 @@ void timelineContract(const MusicalTimeline& timeline) {
           timeline.meterAt(boundary)->denominator == 8 && atChange->bar == 2 && atChange->unitInBar == 0 &&
           nextGroup->accentGroup == 1 && finalGroup->accentGroup == 2 && nextBar->bar == 3,
           "The 2+2+3 accent grouping or bar anchor moved");
+    const auto start = timeline.transportAt(0, true);
+    const auto mid = advanceTransport(start, timeline.sampleRate(), 38400);
+    const auto change = timeline.transportAt(boundary, true);
+    check(timeline.nextChangeAfter(0) == boundary && !timeline.nextChangeAfter(boundary) &&
+          start.playing && start.tempoValid && start.beatPositionValid && start.samplePositionValid &&
+          start.timeSignatureValid && start.numerator == 4 && start.key && start.key->scale == 2741 &&
+          mid.samplePosition == 38400 && mid.tempo == 150 && std::abs(mid.beatPosition - 1.8) < 1e-12 &&
+          change.barPositionValid && change.barNumber == 2 && change.barStartBeat == 4 &&
+          change.numerator == 7 && change.denominator == 8 && change.key && change.key->scale == 1453,
+          "A DAW transport snapshot disagrees with the authored tempo, meter or key");
     const MusicalTimeline pickup(48000, {{0, 120}}, {{0, 0, 4, 4, {2, 2}, 1}});
     check(pickup.meterPositionAt(0)->unitInBar == 3 && pickup.meterPositionAt(24000)->bar == 1,
           "Pickup did not lead to the next downbeat");
     const MusicalTimeline slowing(48000, {{0, 180, true}, {boundary, 120}});
     check(slowing.bpmAt(38400) == 150 && slowing.sampleAtQuarter(slowing.quarterAt(63991)) == 63991,
           "Inverse conversion failed on a falling tempo ramp");
+    const MusicalTimeline lanes(48000, {{0, 120}, {96, 180}}, {{64, 0, 7, 8}}, {{32, 3, 1453}});
+    const auto stopped = lanes.transportAt(32, false);
+    check(lanes.nextChangeAfter(0) == 32 && lanes.nextChangeAfter(32) == 64 &&
+          lanes.nextChangeAfter(64) == 96 && !lanes.nextChangeAfter(96) &&
+          !lanes.transportAt(0, false).key && !lanes.transportAt(0, false).timeSignatureValid &&
+          !stopped.playing && stopped.key && stopped.key->tonic == 3,
+          "The host scheduler did not find independent meter and tonal changes");
     try {
         (void)MusicalTimeline(48000, {{0, 120}}, {{0, 1, 7, 8, {2, 2, 2}}});
         throw std::runtime_error("Invalid accent grouping was accepted");
@@ -43,15 +60,24 @@ void timelineContract(const MusicalTimeline& timeline) {
 
 void graphClock(const graph::Document& document) {
     constexpr unsigned count = boundary + 500;
-    const auto render = [&](unsigned size) {
+    const auto render = [&](unsigned size, bool useHost = false) {
         graph::Player player(document, {48000, size, 1});
         std::vector<float> audio(count, 1.f);
+        const auto& timeline = *document.musicalTimeline();
         cell_test::allocations = cell_test::deletions = 0;
         cell_test::audio = true;
         bool ok = true;
-        for (unsigned offset = 0; offset < count; offset += size) {
+        for (unsigned offset = 0; offset < count;) {
             float* channel[]{audio.data() + offset};
-            ok &= player.process({channel, 1, std::min(size, count - offset)});
+            auto frames = std::min(size, count - offset);
+            if (useHost) {
+                if (const auto next = timeline.nextChangeAfter(offset); next && *next - offset < frames)
+                    frames = static_cast<unsigned>(*next - offset);
+                ok &= player.process({channel, 1, frames}, timeline.transportAt(offset, true));
+            } else {
+                ok &= player.process({channel, 1, frames});
+            }
+            offset += frames;
         }
         cell_test::audio = false;
         check(ok && cell_test::allocations == 0 && cell_test::deletions == 0, "Ramp allocated on the audio thread");
@@ -59,6 +85,11 @@ void graphClock(const graph::Document& document) {
     };
     const auto a = render(257);
     check(a == render(113), "Block partitioning changed the ramp phase");
+    const auto hostRender = render(257, true);
+    const auto reblockedHost = render(113, true);
+    for (std::size_t n = 0; n < a.size(); ++n)
+        check(std::abs(hostRender[n] - a[n]) < 1e-6f && std::abs(reblockedHost[n] - hostRender[n]) < 1e-6f,
+              "The host-driven modulation disagrees with the authored ramp or changes with block size");
     check(std::abs(a[38400] - dbToGain(-4.8f)) < 1e-6f && std::abs(a[boundary] - 1) < 1e-6f &&
           a[boundary - 1] < a[boundary] && a[boundary] < a[boundary + 1],
           "LFO phase did not integrate the ramp through its boundary");

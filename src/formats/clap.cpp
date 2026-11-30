@@ -226,6 +226,7 @@ struct Instance {
     bool active{};std::atomic<bool> processing{};
     std::uint32_t channels=portWidths().front();
     std::array<ParameterEvent,4096> events{},eventScratch{};std::array<MidiEvent,2048> midi{},midiScratch{};
+    std::vector<TransportEvent> transportEvents;
     midi::Delivery midiDelivery;
     ParameterEdit pendingEdit{};
     bool hasPendingEdit{};
@@ -461,6 +462,7 @@ bool CLAP_ABI activate(const clap_plugin_t* p,double sampleRate,std::uint32_t mi
     try {
         i.engine.prepare(sampleRate,maxFrames,i.channels);
         i.sampleRate=sampleRate;
+        i.transportEvents.resize(std::min(maxFrames, std::uint32_t{4096}));
         if(i.channels>1)i.mainInputScratch.resize(std::size_t(maxFrames)*(i.channels-1));
         if(cell::plugin::descriptor().supportsSidechain)
             i.sidechainScratch.resize(std::size_t(maxFrames)*2);
@@ -618,6 +620,45 @@ struct MidiOutput final:midi::Output {
         return destination->try_push(destination,&event.header);
     }
 };
+Transport readTransport(const clap_event_transport_t* input, double sampleRate, bool offline) noexcept {
+    Transport transport;
+    transport.offline = offline;
+    transport.tempoValid = false;
+    if (!input) return transport;
+
+    const auto flags = input->flags;
+    transport.playing = (flags & CLAP_TRANSPORT_IS_PLAYING) != 0;
+    transport.recording = (flags & CLAP_TRANSPORT_IS_RECORDING) != 0;
+    transport.looping = (flags & CLAP_TRANSPORT_IS_LOOP_ACTIVE) != 0;
+    if ((flags & CLAP_TRANSPORT_HAS_TEMPO) && std::isfinite(input->tempo) && input->tempo > 0) {
+        transport.tempo = input->tempo;
+        transport.tempoValid = true;
+        if (std::isfinite(input->tempo_inc)) transport.tempoIncrement = input->tempo_inc;
+    }
+    if (flags & CLAP_TRANSPORT_HAS_BEATS_TIMELINE) {
+        transport.beatPosition = double(input->song_pos_beats) / CLAP_BEATTIME_FACTOR;
+        transport.beatPositionValid = true;
+        transport.barStartBeat = double(input->bar_start) / CLAP_BEATTIME_FACTOR;
+        transport.barNumber = input->bar_number;
+        transport.barPositionValid = true;
+        if (input->loop_end_beats > input->loop_start_beats) {
+            transport.loopStartBeat = double(input->loop_start_beats) / CLAP_BEATTIME_FACTOR;
+            transport.loopEndBeat = double(input->loop_end_beats) / CLAP_BEATTIME_FACTOR;
+            transport.loopPointsValid = true;
+        }
+    }
+    if (flags & CLAP_TRANSPORT_HAS_SECONDS_TIMELINE) {
+        transport.samplePosition = std::llround(double(input->song_pos_seconds) / CLAP_SECTIME_FACTOR * sampleRate);
+        transport.samplePositionValid = true;
+    }
+    if ((flags & CLAP_TRANSPORT_HAS_TIME_SIGNATURE) && input->tsig_num && input->tsig_denom) {
+        transport.numerator = input->tsig_num;
+        transport.denominator = input->tsig_denom;
+        transport.timeSignatureValid = true;
+    }
+    return transport;
+}
+
 clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* block) {
     auto& i=Instance::get(p);
     if(!i.processing||!block||block->frames_count>i.maxFrames||block->audio_outputs_count!=1||!block->audio_outputs||block->audio_outputs[0].channel_count!=i.channels||!block->audio_outputs[0].data32)
@@ -629,24 +670,26 @@ clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* bl
             return overlapsAudio(output[c],earlier,block->frames_count);
         }))return CLAP_PROCESS_ERROR;
     }
-    Transport transport;transport.offline=i.offline;transport.tempoValid=false;
-    if(const auto* t=block->transport) {
-        transport.playing=(t->flags&CLAP_TRANSPORT_IS_PLAYING)!=0;
-        transport.recording=(t->flags&CLAP_TRANSPORT_IS_RECORDING)!=0;
-        transport.looping=(t->flags&CLAP_TRANSPORT_IS_LOOP_ACTIVE)!=0;
-        if((t->flags&CLAP_TRANSPORT_HAS_TEMPO)&&std::isfinite(t->tempo)&&t->tempo>0){transport.tempo=t->tempo;transport.tempoValid=true;}
-        if(t->flags&CLAP_TRANSPORT_HAS_BEATS_TIMELINE){transport.beatPosition=double(t->song_pos_beats)/CLAP_BEATTIME_FACTOR;transport.beatPositionValid=true;}
-        if(t->flags&CLAP_TRANSPORT_HAS_SECONDS_TIMELINE){transport.samplePosition=std::int64_t(double(t->song_pos_seconds)/CLAP_SECTIME_FACTOR*i.sampleRate);transport.samplePositionValid=true;}
-        if(t->flags&CLAP_TRANSPORT_HAS_TIME_SIGNATURE){transport.numerator=t->tsig_num;transport.denominator=t->tsig_denom;}
-    }
+    const auto transport = readTransport(block->transport, i.sampleRate, i.offline);
     AudioBlock<float> audio{output,i.channels,block->frames_count,0};
     midi::SysExBudget sysEx;
     const auto& descriptor = cell::plugin::descriptor();
-    std::size_t eventCount=0,midiCount=0;const auto count=block->in_events?block->in_events->size(block->in_events):0;
+    std::size_t eventCount=0,midiCount=0,transportCount=0;
+    const auto count=block->in_events?block->in_events->size(block->in_events):0;
     for(std::uint32_t n=0;n<count;++n){const auto* h=block->in_events->get(block->in_events,n);if(!h||h->time>block->frames_count)continue;
         if (const auto edit = hostParameterEdit(i, h)) {
             if (eventCount == i.events.size()) return CLAP_PROCESS_ERROR;
             i.events[eventCount++] = {h->time, edit->id, edit->value, edit->type};
+        }
+        else if (h->space_id == CLAP_CORE_EVENT_SPACE_ID && h->type == CLAP_EVENT_TRANSPORT &&
+                 h->size >= sizeof(clap_event_transport_t) && h->time < block->frames_count) {
+            if (transportCount && h->time < i.transportEvents[transportCount - 1].frame)
+                return CLAP_PROCESS_ERROR;
+            if (transportCount && h->time == i.transportEvents[transportCount - 1].frame)
+                --transportCount;
+            if (transportCount == i.transportEvents.size()) return CLAP_PROCESS_ERROR;
+            i.transportEvents[transportCount++] = {h->time,
+                readTransport(reinterpret_cast<const clap_event_transport_t*>(h), i.sampleRate, i.offline)};
         }
         else if(cell::plugin::descriptor().acceptsMidi&&h->space_id==CLAP_CORE_EVENT_SPACE_ID&&h->type==CLAP_EVENT_MIDI&&h->size>=sizeof(clap_event_midi_t)&&h->time<block->frames_count){auto* e=reinterpret_cast<const clap_event_midi_t*>(h);if(e->port_index!=0||e->data[0]<0x80||e->data[0]>=0xf0)continue;if(midiCount==i.midi.size())return CLAP_PROCESS_ERROR;i.midi[midiCount++]={h->time,{e->data[0],e->data[1],e->data[2]},3};}
         else if (descriptor.acceptsMidi && descriptor.supportsSysEx && h->space_id == CLAP_CORE_EVENT_SPACE_ID &&
@@ -680,7 +723,7 @@ clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* bl
         i.midiDelivery.begin(midiOutput.destination?&midiOutput:nullptr,block->frames_count);
     }
     i.engine.process(audio,{i.events.data(),eventCount},transport,{i.midi.data(),midiCount},side,
-                     sendsMidi?&i.midiDelivery:nullptr);
+                     sendsMidi?&i.midiDelivery:nullptr,{i.transportEvents.data(),transportCount});
 #if defined(CELL_CLAP_WEB_EDITOR)
     i.editorMeter.publish(audio);
     if (i.gainReduction && i.editorMetersEnabled.load(std::memory_order_relaxed))

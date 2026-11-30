@@ -1183,16 +1183,22 @@ void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noex
 
 void Player::Lfo::fillFromHost(std::span<float> output, const Transport& host,
                                double rate, std::uint64_t offset) const noexcept {
-    auto cycle = std::fmod(host.beatPosition, hostBeatsPerCycle) / hostBeatsPerCycle;
+    const bool ramping = host.playing && host.tempoIncrement != 0;
+    const auto position = ramping ? advanceTransport(host, rate, static_cast<std::uint32_t>(offset)) : host;
+    auto cycle = std::fmod(position.beatPosition, hostBeatsPerCycle) / hostBeatsPerCycle;
     if (cycle < 0)
         cycle += 1;
     const auto anchor = cycle < 1 ? static_cast<std::uint64_t>(std::ldexp(cycle, 64)) : 0;
-    const auto step = host.playing ? static_cast<std::uint64_t>(
-        std::ldexp(host.tempo / (60 * hostBeatsPerCycle * rate), 64)) : 0;
-    auto phase = segments.front().phase + anchor + offset * step;
+    const auto scale = 1 / (60 * hostBeatsPerCycle * rate);
+    auto step = host.playing ? static_cast<std::uint64_t>(
+        std::ldexp((position.tempo + (ramping ? host.tempoIncrement * .5 : 0)) * scale, 64)) : 0;
+    const auto delta = ramping ? static_cast<std::uint64_t>(
+        static_cast<std::int64_t>(std::ldexp(host.tempoIncrement * scale, 64))) : 0;
+    auto phase = segments.front().phase + anchor + (ramping ? 0 : offset * step);
     for (auto& frame : output) {
         frame = value(phase);
         phase += step;
+        step += delta;
     }
 }
 
@@ -1252,8 +1258,10 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         block.frames > std::numeric_limits<std::uint32_t>::max() - block.offset)
         return false;
     ScopedNoDenormals denormals;
+    const auto finalTempo = transport.tempo + block.frames * transport.tempoIncrement;
     const auto* host = transport.tempoValid && transport.beatPositionValid &&
-        std::isfinite(transport.beatPosition) && transport.tempo >= 1 && transport.tempo <= 1000 ?
+        std::isfinite(transport.beatPosition) && transport.tempo >= 1 && transport.tempo <= 1000 &&
+        (!transport.playing || (finalTempo >= 1 && finalTempo <= 1000)) ?
         &transport : nullptr;
     std::uint32_t offset = 0;
     const auto end = position_ + block.frames;

@@ -138,12 +138,27 @@ Result Runtime::process(const Block& block) noexcept {
     };
     if (!validateAliases(block.inputs, true) || !validateAliases(block.sidechain, false))
         return reject(block, Result::invalidBuffer, true);
-    if (block.parameters.size() > Limits::parameters || block.midi.size() > Limits::midi)
+    if (block.parameters.size() > Limits::parameters || block.midi.size() > Limits::midi ||
+        block.transportEvents.size() > Limits::transportEvents)
         return reject(block, Result::eventOverflow, true);
-    if (!std::isfinite(block.transport.tempo) || block.transport.tempo <= 0 ||
-        !std::isfinite(block.transport.beatPosition) || !block.transport.numerator || !block.transport.denominator ||
-        block.transport.samplePosition > std::numeric_limits<std::int64_t>::max() - block.frames ||
-        !std::isfinite(block.transport.beatPosition + double(block.frames) / spec_.sampleRate * block.transport.tempo / 60.))
+    const auto validTransport = [&](const Transport& t, std::uint32_t length) {
+        const auto endTempo = t.tempo + length * t.tempoIncrement;
+        return std::isfinite(t.tempo) && t.tempo > 0 && std::isfinite(t.tempoIncrement) &&
+            std::isfinite(endTempo) && endTempo > 0 && t.numerator && t.denominator &&
+            t.samplePosition <= std::numeric_limits<std::int64_t>::max() - length &&
+            std::isfinite(t.beatPosition + (t.playing ? double(length) / spec_.sampleRate *
+                (t.tempo + (endTempo - t.tempo) * .5) / 60 : 0));
+    };
+    const auto* anchor = &block.transport;
+    std::uint32_t anchorFrame{};
+    for (const auto& event : block.transportEvents) {
+        if (event.frame < anchorFrame || event.frame >= block.frames ||
+            !validTransport(*anchor, event.frame - anchorFrame))
+            return reject(block, Result::invalidEvent, true);
+        anchor = &event.transport;
+        anchorFrame = event.frame;
+    }
+    if (!validTransport(*anchor, block.frames - anchorFrame))
         return reject(block, Result::invalidEvent, true);
     for (const auto& event : block.parameters)
         if (event.frame > block.frames || !std::isfinite(event.value) || !engine_.parameters().find(event.id))
@@ -187,8 +202,17 @@ Result Runtime::process(const Block& block) noexcept {
     midiCount += block.midi.size();
     stableFrameSort<MidiEvent>({midi_.data(), midiCount}, midiScratch_);
     std::size_t parameterCursor{}, midiCursor{};
+    auto transportEvents = block.transportEvents;
+    anchor = &block.transport;
+    anchorFrame = 0;
     for (std::uint32_t offset = 0; offset < block.frames;) {
-        const auto frames = std::min(spec_.maxFrames, block.frames - offset);
+        while (!transportEvents.empty() && transportEvents.front().frame == offset) {
+            anchor = &transportEvents.front().transport;
+            anchorFrame = offset;
+            transportEvents = transportEvents.subspan(1);
+        }
+        const auto boundary = transportEvents.empty() ? block.frames : transportEvents.front().frame;
+        const auto frames = std::min(spec_.maxFrames, boundary - offset);
         const auto end = offset + frames;
         auto audio = needsScratch ? audio_.block().slice(0, frames)
             : AudioBlock<float>{block.outputs.data(), spec_.channels, frames, offset};
@@ -216,9 +240,7 @@ Result Runtime::process(const Block& block) noexcept {
             (events_[parameterCursor].frame < end || (end == block.frames && events_[parameterCursor].frame == end)))
             events_[parameterCursor++].frame -= offset;
         while (midiCursor < midiCount && midi_[midiCursor].frame < end) midi_[midiCursor++].frame -= offset;
-        auto transport = block.transport;
-        transport.samplePosition += offset;
-        transport.beatPosition += double(offset) / spec_.sampleRate * transport.tempo / 60.;
+        const auto transport = advanceTransport(*anchor, spec_.sampleRate, offset - anchorFrame);
         engine_.process(audio, {events_.data() + parameterBegin, parameterCursor - parameterBegin}, transport,
             {midi_.data() + midiBegin, midiCursor - midiBegin}, side);
         if (needsScratch) for (std::size_t channel = 0; channel < block.outputs.size(); ++channel)
