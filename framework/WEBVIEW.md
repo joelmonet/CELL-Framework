@@ -602,8 +602,21 @@ thread. The collector uses fixed storage and performs no allocation in
 rendering. `web::OutputMeter` publishes readings to editor threads and
 skips measurement while disabled.
 
-A processor implementing `GainReductionSource` also
-publishes `gain-reduction` in positive dB. In the Designer, select a knob
+Choose **VU meter** in the Designer to add a needle with a −20 to +3 VU
+scale. It uses the full-wave rectified signal and a damped response that
+reaches about 99% of steady deflection in 300 ms. By default a reference
+sine at −18 dBFS RMS reads 0 VU. CLAP supplies `input-vu` and
+`output-vu`. The VST3, AU and AUv3 Designer paths and the Android preview
+app supply `output-vu`. A custom host can pass a different reference to
+`OutputMeter::snapshot`.
+
+Choose **Gain reduction meter** for a bar that moves left from zero as
+attenuation increases. A processor implements `GainReductionSource` and
+returns its applied gain reduction as positive dB after rendering. For
+example, a dynamics processor applying a gain of 0.5 reports about 6 dB
+of reduction. The editor shows **Unavailable** if there is no source.
+CLAP, VST3, AU, AUv3 and the Android Designer adapter forward this
+reading as `gain-reduction`. In the Designer, select a knob
 and turn on **Show gain reduction**. The ring follows the meter's range
 and the GR readout shows the attenuation in dB. The knob pointer, readout,
 and automation still follow its bound parameter. Designer preview simulates

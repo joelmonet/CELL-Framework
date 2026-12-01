@@ -45,6 +45,9 @@ public:
         events_.reserve(engine_.parameters().descriptors().size());
 #if defined(CELL_AU_WEB_EDITOR)
         editor_ = cell::au::registerEditorConnection(GetComponentInstance());
+#if defined(CELL_AU_EDITOR_METERS)
+        editor_->meter.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
+#endif
         editor_->programs = [this]() -> std::optional<cell::ProgramCatalog> {
             if (!dynamic_cast<const cell::ProgramMemory*>(&engine_.processor())) return {};
             const auto fields = engine_.parameters().descriptors();
@@ -185,7 +188,7 @@ public:
         if (!frames) return status;
         const auto channels = GetNumberOfChannels();
         if (flags & kAudioUnitRenderAction_OutputIsSilence) {
-            editor_->meter.publish({nullptr, channels, frames, 0});
+            editor_->meter.publish({nullptr, channels, frames, 0}, false);
             return status;
         }
         const auto output = GetOutput0().GetBufferListOrError();

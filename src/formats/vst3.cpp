@@ -78,7 +78,7 @@ struct DesignerReply {
     bool changed{};
 };
 constexpr bool designerHasOutputMeter = std::ranges::any_of(cell::designer::meters, [](std::string_view key) {
-    return key == "output-peak" || key == "output-rms";
+    return key == "output-peak" || key == "output-rms" || key == "output-vu" || key == "gain-reduction";
 });
 #endif
 
@@ -262,6 +262,10 @@ public:
     }
     tresult PLUGIN_API initialize(FUnknown* context) override {
         const auto result=AudioEffect::initialize(context);if(result!=kResultOk)return result;
+#if defined(CELL_VST3_WEB_EDITOR)
+        if constexpr (designerHasOutputMeter)
+            editorMeter_.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
+#endif
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine_.processor()))extension->nativeHostContext("VST3",context,true);
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine_.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
         addAudioInput(STR16("Input"),SpeakerArr::kStereo);addAudioOutput(STR16("Output"),SpeakerArr::kStereo);if(cell::plugin::descriptor().supportsSidechain)addAudioInput(STR16("Sidechain"),SpeakerArr::kStereo,BusTypes::kAux,0);if(cell::plugin::descriptor().acceptsMidi)addEventInput(STR16("MIDI Input"),16);if(cell::plugin::descriptor().producesMidi)addEventOutput(STR16("MIDI Output"),16);return kResultOk;
@@ -347,6 +351,9 @@ public:
                 return kResultFalse;
             if (levels.heldPeak && (fields->setFloat("heldPeak", *levels.heldPeak) != kResultOk ||
                                     fields->setInt("clipped", levels.clipped) != kResultOk))
+                return kResultFalse;
+            if ((levels.vu && fields->setFloat("vu", *levels.vu) != kResultOk) ||
+                (levels.reduction && fields->setFloat("gainReduction", *levels.reduction) != kResultOk))
                 return kResultFalse;
             return sendMessage(reply);
         }
@@ -836,6 +843,14 @@ public:
                     meterLevels_.heldPeak = static_cast<float>(std::min(held, ceiling));
                     meterLevels_.clipped = clipped != 0;
                 }
+                const auto readLevel = [&](const char* key, double maximum) -> std::optional<float> {
+                    double value{};
+                    if (attributes->getFloat(key, value) != kResultOk || !std::isfinite(value) || value < 0)
+                        return {};
+                    return static_cast<float>(std::min(value, maximum));
+                };
+                meterLevels_.vu = readLevel("vu", ceiling);
+                meterLevels_.reduction = readLevel("gainReduction", 60.);
             }
             return kResultOk;
         }

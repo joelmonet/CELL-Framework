@@ -211,6 +211,9 @@ public:
           automation_(fields().size(), fields().size() + maxScheduled,
                       engine.descriptor().acceptsMidi ? maxScheduled : 0) {
         const auto& descriptor = engine.descriptor();
+#if defined(CELL_AUV3_EDITOR_METERS)
+        meter.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine.processor()));
+#endif
         if (instrument && (!descriptor.channels || !descriptor.acceptsMidi || descriptor.supportsSidechain))
             throw std::invalid_argument("Cell AUv3 instruments require MIDI input and audio output with no sidechain");
         if (descriptor.channels && !auv3::defaultMainLayout(descriptor, instrument))
@@ -363,7 +366,7 @@ public:
         } else {
             *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
         }
-        writeOutput(*output, dry && hasAudioInput ? input : wet, bytes);
+        writeOutput(*output, dry && hasAudioInput ? input : wet, bytes, !dry);
         return noErr;
     }
 
@@ -625,9 +628,10 @@ private:
         return offset < UINT32_MAX ? static_cast<UInt32>(offset) : UINT32_MAX;
     }
 
-    void writeOutput(AudioBufferList& output, cell::AudioBlock<float> block, UInt32 bytes) noexcept {
+    void writeOutput(AudioBufferList& output, cell::AudioBlock<float> block, UInt32 bytes,
+                     [[maybe_unused]] bool effectApplied = false) noexcept {
 #if defined(CELL_AUV3_EDITOR_METERS)
-        meter.publish(block);
+        meter.publish(block, effectApplied);
 #endif
         for (UInt32 c = 0; c < block.channelCount; ++c) {
             auto& buffer = output.mBuffers[outputOrder_[c]];

@@ -414,6 +414,30 @@ int main(){try{
     check(levels() == std::array{-60.0, -60.0}, "A reopened editor exposed the previous session's meter");
     meters.publish(audio.block());
     check(!meters.levels().clipped && meters.levels().heldPeak == 0.f, "A reopened meter inherited an old peak hold");
+    struct ReductionProbe final : GainReductionSource {
+        mutable int reads{};
+        float gainReductionDb() const noexcept override { ++reads; return 7.25f; }
+    } reduction;
+    web::OutputMeter dynamics;
+    dynamics.setGainReductionSource(&reduction);
+    dynamics.publish(audio.block());
+    check(reduction.reads == 0, "A hidden editor polled gain reduction");
+    dynamics.setEnabled(true);
+    dynamics.publish(audio.block());
+    const auto rendered = json::read(dynamics.snapshot());
+    const auto& readouts = *rendered["meters"].array();
+    check(readouts.size() == 4 && readouts[2]["key"].text() == "output-vu" &&
+          *readouts[2]["value"].number() == -20. && readouts[3]["key"].text() == "gain-reduction" &&
+          *readouts[3]["value"].number() == 7.3 && reduction.reads == 1,
+          "The meter bridge did not carry VU and processor-owned gain reduction");
+    dynamics.publish(audio.block(), false);
+    check(dynamics.levels().reduction == 0.f && reduction.reads == 1, "A bypassed effect reported stale gain reduction");
+    const web::OutputMeter::Levels reference{.vu = dbToGain(-20.f)};
+    const auto calibration = json::read(web::OutputMeter::snapshot(reference, reference, {}, -20.));
+    const auto& vuReadouts = *calibration["meters"].array();
+    check(vuReadouts[4]["key"].text() == "output-vu" && *vuReadouts[4]["value"].number() == 0. &&
+          vuReadouts[5]["key"].text() == "input-vu" && *vuReadouts[5]["value"].number() == 0.,
+          "A custom 0 VU reference did not apply to input and output");
     const auto combined = json::read(web::OutputMeter::snapshot({.25f,.125f},
         web::OutputMeter::Levels{.5f,.25f}, 6.f));
     const auto& signals = *combined["meters"].array();

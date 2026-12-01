@@ -22,6 +22,49 @@ const CellDesignerRuntime = (() => {
         } : nativeBridge;
         const actionControls = [];
         let actions = new Set();
+        const vuAngle = level => -57 + 114 * (10 ** (level / 20) - .1) / (10 ** .15 - .1);
+        function vuDial() {
+            const panel = document.createElement("div");
+            panel.className = "vu-dial";
+            panel.setAttribute("aria-hidden", "true");
+            const canvas = document.createElement("canvas");
+            canvas.width = 600;
+            canvas.height = 288;
+            const context = canvas.getContext("2d");
+            if (context) {
+                context.scale(2, 2);
+                const point = (angle, radius) => [150 + Math.sin(angle) * radius, 141 - Math.cos(angle) * radius];
+                const radians = value => vuAngle(value) * Math.PI / 180;
+                const arc = (first, last, color) => {
+                    context.beginPath();
+                    context.arc(150, 141, 92, radians(first) - Math.PI / 2, radians(last) - Math.PI / 2);
+                    context.strokeStyle = color;
+                    context.stroke();
+                };
+                context.lineWidth = 2;
+                arc(-20, 0, "#4e392b");
+                arc(0, 3, "#a13327");
+                context.textAlign = "center";
+                context.textBaseline = "middle";
+                context.font = "bold 12px system-ui";
+                for (const level of [-20, -10, -5, -3, 0, 3]) {
+                    const angle = radians(level);
+                    const color = level >= 0 ? "#a13327" : "#4e392b";
+                    context.beginPath();
+                    context.moveTo(...point(angle, 91));
+                    context.lineTo(...point(angle, 104));
+                    context.strokeStyle = context.fillStyle = color;
+                    context.stroke();
+                    context.fillText(level > 0 ? "+3" : String(level), ...point(angle, 117));
+                }
+                context.fillStyle = "#4e392b";
+                context.font = "bold 15px system-ui";
+                context.fillText("VU", 150, 116);
+            }
+            const needle = document.createElement("span");
+            panel.append(canvas, needle);
+            return panel;
+        }
         let momentaryAvailable = false, hostShortcutsAvailable = false;
         const programControls = [];
         const spokenValue = document.createElement("div");
@@ -839,6 +882,8 @@ const CellDesignerRuntime = (() => {
                 continue;
             }
             if (control.kind === "meter") {
+                const mode = key === "input-vu" || key === "output-vu" ? "vu" : key === "gain-reduction" ? "reduction" : "level";
+                item.dataset.meterMode = mode;
                 const face = document.createElement("div");
                 face.className = "meter-face";
                 const scale = document.createElement("div");
@@ -854,14 +899,19 @@ const CellDesignerRuntime = (() => {
                 hold.hidden = true;
                 track.append(fill, hold);
                 const gauge = document.createElement("meter");
-                gauge.min = -60;
-                gauge.max = 0;
-                gauge.value = -60;
+                gauge.min = mode === "vu" ? -20 : mode === "reduction" ? 0 : -60;
+                gauge.max = mode === "vu" ? 3 : mode === "reduction" ? 60 : 0;
+                gauge.value = gauge.min;
+                if (mode !== "level") {
+                    output.textContent = "Unavailable";
+                    gauge.setAttribute("aria-valuetext", "Unavailable");
+                }
                 nameElement(control, gauge);
                 face.append(scale, track, gauge);
+                if (mode === "vu") face.append(vuDial());
                 item.append(face);
                 if (!meters.has(key)) meters.set(key, []);
-                meters.get(key).push({output, gauge, face, scale, track, hold, item});
+                meters.get(key).push({output, gauge, face, scale, track, hold, item, mode});
                 continue;
             }
             const binding = {key, control, output};
@@ -1082,16 +1132,29 @@ const CellDesignerRuntime = (() => {
             }
             if (message.type === "meters" && Array.isArray(message.meters)) {
                 let reduction;
+                const seen = new Set();
                 for (const signal of message.meters) {
                     if (!signal || ![signal.value, signal.minimum, signal.maximum].every(Number.isFinite) ||
                         signal.minimum >= signal.maximum) continue;
                     const value = Math.min(Math.max(signal.value, signal.minimum), signal.maximum);
+                    seen.add(signal.key);
                     if (signal.key === "gain-reduction") reduction = {minimum: signal.minimum, maximum: signal.maximum, value};
                     for (const indicator of indicatorMeters.get(signal.key) ?? []) updateIndicator(indicator, value);
                     for (const meter of meters.get(signal.key) ?? []) {
-                        const {output, gauge, face, scale, track, hold, item} = meter;
+                        const {output, gauge, face, scale, track, hold, item, mode} = meter;
                         const {minimum, maximum, unit} = signal;
                         const fraction = level => Math.min(1, Math.max(0, (level - minimum) / (maximum - minimum)));
+                        const reductionFraction = level => Math.sqrt(fraction(level));
+                        if (mode === "vu") {
+                            const deflection = Math.max(-20, Math.min(3, value));
+                            gauge.value = deflection;
+                            const reading = `${deflection > 0 ? "+" : ""}${deflection.toFixed(1)} VU`;
+                            gauge.setAttribute("aria-valuetext", reading);
+                            output.textContent = reading;
+                            face.style.setProperty("--vu-angle", vuAngle(deflection) + "deg");
+                            updateDecorations(item, undefined, undefined, fraction(value));
+                            continue;
+                        }
                         const range = `${minimum}/${maximum}/${unit}`;
                         if (meter.range !== range) {
                             meter.range = range;
@@ -1104,21 +1167,27 @@ const CellDesignerRuntime = (() => {
                                     track.style.setProperty("--meter-" + name, 100 * fraction(level) + "%");
                             }
                             const analog = item.dataset.skin === "broadcast" && item.dataset.hardwareArtwork !== "display";
-                            const middle = isDbfs && !analog ? [-36, -18, -6, 0] : [(minimum + maximum) / 2];
+                            const middle = mode === "reduction" ? [3, 6, 12, 30] :
+                                isDbfs && !analog ? [-36, -18, -6, 0] : [(minimum + maximum) / 2];
                             const ticks = [minimum, ...middle.filter(level => level > minimum && level < maximum), maximum];
+                            if (mode === "reduction") ticks.reverse();
                             scale.replaceChildren(...ticks.map(level => {
                                 const tick = document.createElement("span");
-                                tick.style.setProperty("--tick", 100 * fraction(level) + "%");
-                                tick.textContent = (level > 0 && isDbfs ? "+" : "") + Math.round(level);
+                                const position = mode === "reduction" ? 1 - reductionFraction(level) : fraction(level);
+                                tick.style.setProperty("--tick", 100 * position + "%");
+                                tick.textContent = (level > 0 ? mode === "reduction" ? "−" : isDbfs ? "+" : "" : "") + Math.round(level);
+                                if (mode === "reduction" && (level === 3 || level === 30)) tick.dataset.minor = "";
                                 if (isDbfs && !analog && (level === -6 || (level === 0 && maximum > 0)))
                                     tick.dataset.minor = "";
                                 return tick;
                             }));
                         }
-                        const normalized = fraction(value);
-                        const held = Number.isFinite(signal.heldPeak) ? Math.min(maximum, Math.max(minimum, signal.heldPeak)) : undefined;
-                        const clipped = signal.clipped === true;
-                        const reading = `${value > 0 && unit === "dBFS" ? "+" : ""}${value.toFixed(1)}${unit ? " " + unit : ""}`;
+                        const normalized = mode === "reduction" ? reductionFraction(value) : fraction(value);
+                        const held = mode === "level" && Number.isFinite(signal.heldPeak)
+                            ? Math.min(maximum, Math.max(minimum, signal.heldPeak)) : undefined;
+                        const clipped = mode === "level" && signal.clipped === true;
+                        const reading = mode === "reduction" ? `${value.toFixed(1)} dB GR` :
+                            `${value > 0 && unit === "dBFS" ? "+" : ""}${value.toFixed(1)}${unit ? " " + unit : ""}`;
                         gauge.value = value;
                         gauge.setAttribute("aria-valuetext", reading +
                             (held === undefined ? "" : `, peak hold ${held.toFixed(1)} ${unit ?? ""}`) +
@@ -1130,6 +1199,17 @@ const CellDesignerRuntime = (() => {
                         track.style.setProperty("--meter-level", 100 * normalized + "%");
                         face.style.setProperty("--needle", `${-50 + 100 * normalized}deg`);
                         updateDecorations(item, undefined, undefined, normalized);
+                    }
+                }
+                for (const key of ["output-vu", "input-vu", "gain-reduction"]) {
+                    if (seen.has(key)) continue;
+                    for (const {output, gauge, face, track, item} of meters.get(key) ?? []) {
+                        gauge.value = gauge.min;
+                        gauge.setAttribute("aria-valuetext", "Unavailable");
+                        output.textContent = "Unavailable";
+                        face.style.removeProperty("--vu-angle");
+                        track.style.removeProperty("--meter-level");
+                        updateDecorations(item, undefined, undefined, 0);
                     }
                 }
                 for (const {ring, reading, item} of reductionMeters) {
@@ -1269,6 +1349,8 @@ const CellDesignerRuntime = (() => {
                         listener({type: "meters", meters: meterKeys.map((key, index) => {
                             if (key === "gain-reduction")
                                 return {key, minimum: 0, maximum: 60, unit: "dB", value: 9 + 7 * Math.sin(time)};
+                            if (key === "input-vu" || key === "output-vu")
+                                return {key, minimum: -20, maximum: 3, unit: "VU", value: -5 + 6 * Math.sin(time + index)};
                             const peak = -19 + 16 * Math.sin(time + index) + 5 * Math.sin(time * 2.3);
                             return {key, minimum: -60, maximum: 6, unit: "dBFS",
                                 value: peak - (key.endsWith("rms") ? 9 : 0), heldPeak: peak + 3,
@@ -1491,6 +1573,20 @@ mask-image:linear-gradient(to right,#000 0 28%,transparent 28% 72%,#000 72%);poi
 margin-block:auto;padding:10px 11%;border:0;border-radius:4px;background:var(--hardware-image) center/100% 100% no-repeat}
 .control.meter[data-hardware-artwork=display] .meter-face::before,.control.meter[data-hardware-artwork=display] .meter-face::after{content:none}
 .control.meter[data-hardware-artwork=display] .meter-scale{margin:0}
+.control[data-meter-mode=vu] .meter-face{display:flex;justify-content:center;align-items:center;background:none;border:0;overflow:visible}
+.control[data-meter-mode=vu] .meter-face::before,.control[data-meter-mode=vu] .meter-face::after,
+.control[data-meter-mode=vu] :is(.meter-scale,.meter-track){display:none}
+.vu-dial{width:min(100%,340px);aspect-ratio:25/12;position:relative;overflow:hidden;border-radius:9px;
+border:1px solid #765843;background:radial-gradient(ellipse at 48% 40%,#ffeecc 39%,#e2c89d 85%);
+box-shadow:inset 0 2px 6px #6340174d,inset 0 -3px 6px #fff6e7b8}
+.vu-dial canvas{height:100%;width:100%;display:block}
+.vu-dial span{position:absolute;bottom:2.08%;left:calc(50% - 1px);height:71%;width:2px;border-radius:2px;
+background:#8f3026;transform-origin:50% 100%;transform:rotate(var(--vu-angle,-57deg))}
+.control[data-meter-mode=reduction] .meter-face{background:none;border:0}
+.control[data-meter-mode=reduction] .meter-face::before,.control[data-meter-mode=reduction] .meter-face::after{content:none}
+.control[data-meter-mode=reduction] .meter-track{display:block}
+.control[data-meter-mode=reduction] .meter-scale{margin:0}
+.control[data-meter-mode=reduction] .meter-fill{background:#edb265;clip-path:inset(0 0 0 calc(100% - var(--meter-level,0%)))}
 .text{justify-content:center;background:transparent}
 main[data-layout=phone]{grid-template-columns:repeat(var(--phone-columns),minmax(0,1fr));grid-template-rows:none;grid-auto-rows:minmax(52px,auto);align-content:start}
 main[data-layout=phone] .fader .face{min-height:125px}

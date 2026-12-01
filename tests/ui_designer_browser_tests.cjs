@@ -2008,6 +2008,36 @@ async function download(page, id, directory) {
                 tree.indexOf('button "Decrease Mode"') < tree.indexOf('slider "Drive"')), true);
 
         }
+        const meterDesigner = await context.newPage();
+        await meterDesigner.route(origin + "/**", serveDesigner);
+        await meterDesigner.goto(origin + "/index.html");
+        await meterDesigner.getByRole("button", {name: "Add vu meter", exact: true}).click();
+        assert.equal(await meterDesigner.getByLabel("Meter source").inputValue(), "output-vu");
+        await meterDesigner.getByRole("button", {name: "Add gain reduction meter", exact: true}).click();
+        assert.equal(await meterDesigner.getByLabel("Meter source").inputValue(), "gain-reduction");
+        const meterHtml = await download(meterDesigner, "#export", temp);
+        const meterEditor = await browser.newPage({viewport: {width: 390, height: 500}});
+        await meterEditor.addInitScript(() => {
+            window.cell = {onMessage(callback) { window.receive = callback; }, postMessage() {}};
+        });
+        await meterEditor.route(origin + "/**", route => route.fulfill({body: meterHtml, contentType: "text/html"}));
+        await meterEditor.goto(origin + "/meters.html");
+        const vu = meterEditor.getByRole("meter", {name: "VU meter", exact: true});
+        const attenuation = meterEditor.getByRole("meter", {name: "Gain reduction meter", exact: true});
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "Unavailable");
+        await meterEditor.evaluate(() => window.receive({type: "meters", meters: [
+            {key: "output-vu", minimum: -20, maximum: 3, value: 0, unit: "VU"},
+            {key: "gain-reduction", minimum: 0, maximum: 60, value: 6, unit: "dB"}
+        ]}));
+        assert.equal(await vu.getAttribute("aria-valuetext"), "0.0 VU");
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "6.0 dB GR");
+        assert.equal(await meterEditor.locator(".vu-dial canvas").getAttribute("width"), "600");
+        const gr = meterEditor.locator("[data-meter-mode=reduction]");
+        assert.deepEqual(await gr.locator(".meter-scale span").allTextContents(), ["−60", "−30", "−12", "−6", "−3", "0"]);
+        assert.match(await gr.locator(".meter-fill").evaluate(node => getComputedStyle(node).clipPath), /inset\(0px 0px 0px/);
+        await meterEditor.evaluate(() => window.receive({type: "meters", meters: []}));
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "Unavailable");
+        assert.equal(await gr.locator(".meter-track").evaluate(node => node.style.getPropertyValue("--meter-level")), "");
         assert.deepEqual(errors, []);
         console.log("Designer passed layout editing, program recall, displays, actions, conditional panels, typography, detent placement, layer-order exports, hardware artwork, indicators, components, live publishing, accessibility, and shortcut routing.");
     } finally {

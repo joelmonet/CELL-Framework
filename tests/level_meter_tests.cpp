@@ -70,14 +70,43 @@ void blocking() {
     const auto a = whole.reading(), b = split.reading();
     cell_test::audio = false;
     check(cell_test::allocations == 0 && cell_test::deletions == 0, "Meter allocated in a render callback");
-    check(a.peak == b.peak && a.rms == b.rms && a.heldPeak == b.heldPeak && a.clipped && b.clipped,
+    check(a.peak == b.peak && a.rms == b.rms && a.heldPeak == b.heldPeak &&
+          a.vu == b.vu && a.clipped && b.clipped,
           "Meter reading changed with callback block size");
+}
+
+void vuBallistics(unsigned rate) {
+    LevelMeter meter;
+    check(meter.prepare(rate), "VU meter rejected a valid sample rate");
+    const auto reference = dbToGain(-18.f);
+    const auto frames = rate / 100;
+    AudioBuffer<float> audio(1, frames);
+    const auto tone = audio.block();
+    for (unsigned n = 0; n < frames; ++n)
+        tone.channel(0)[n] = static_cast<float>(reference * std::numbers::sqrt2 *
+            std::sin(2 * std::numbers::pi * n * 1000 / rate));
+    for (unsigned n = 0; n < 30; ++n) meter.process(tone);
+    check(meter.reading().vu > .985f * reference && meter.reading().vu < reference,
+          "VU needle did not reach approximately 99% deflection in 300 ms");
+    float maximum{};
+    for (unsigned n = 0; n < 100; ++n) {
+        meter.process(tone);
+        maximum = std::max(maximum, meter.reading().vu);
+    }
+    check(maximum > 1.006f * reference && maximum < 1.016f * reference &&
+          std::abs(gainToDb(meter.reading().vu) + 18.f) < .03f,
+          "VU needle overshoot or 0 VU calibration is incorrect");
+    meter.process({nullptr, 1, rate * 3 / 10, 0});
+    check(meter.reading().vu < .02f * reference, "VU needle failed to return after silence");
 }
 }
 
 int main() {
     try {
-        for (const auto rate : {44100u, 48000u, 96000u}) ballistics(rate);
+        for (const auto rate : {44100u, 48000u, 96000u}) {
+            ballistics(rate);
+            vuBallistics(rate);
+        }
         blocking();
         std::cout << "PASS: level meter calibration, bursts, block size and real-time allocations\n";
     } catch (const std::exception& error) {

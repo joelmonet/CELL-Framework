@@ -249,18 +249,13 @@ struct Instance {
     std::unique_ptr<WebEditor> webEditor;
     const clap_host_log_t* hostLog{};
     web::OutputMeter editorMeter, editorInputMeter;
-    const GainReductionSource* gainReduction{};
-    std::atomic<bool> editorMetersEnabled{};
-    std::atomic<float> reductionDb{};
     void setEditorMeters(bool enabled) noexcept {
         editorMeter.setEnabled(enabled);
         editorInputMeter.setEnabled(enabled);
-        editorMetersEnabled.store(enabled, std::memory_order_relaxed);
     }
     void clearEditorMeters() noexcept {
         editorMeter.clear();
         editorInputMeter.clear();
-        reductionDb.store(0, std::memory_order_relaxed);
     }
 #endif
     static Instance& get(const clap_plugin_t* p) noexcept {return *static_cast<Instance*>(p->plugin_data);}
@@ -443,7 +438,7 @@ bool CLAP_ABI init(const clap_plugin_t* p) {
 #endif
 #if defined(CELL_CLAP_WEB_EDITOR)
     i.hostLog=static_cast<const clap_host_log_t*>(i.host->get_extension(i.host,CLAP_EXT_LOG));
-    i.gainReduction = dynamic_cast<const GainReductionSource*>(&i.engine.processor());
+    i.editorMeter.setGainReductionSource(dynamic_cast<const GainReductionSource*>(&i.engine.processor()));
 #endif
     return true;
 }
@@ -730,8 +725,6 @@ clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* bl
                      sendsMidi?&i.midiDelivery:nullptr,{i.transportEvents.data(),transportCount});
 #if defined(CELL_CLAP_WEB_EDITOR)
     i.editorMeter.publish(audio);
-    if (i.gainReduction && i.editorMetersEnabled.load(std::memory_order_relaxed))
-        i.reductionDb.store(i.gainReduction->gainReductionDb(), std::memory_order_relaxed);
 #endif
     publishTail(i,true);
     if (eventCount || midiCount) requestPresentationCheck(i);
@@ -1371,9 +1364,7 @@ void updateWebEditor(Instance& instance) {
             if (editor.parameters.usesParameterDeltas()) {
                 editor.parameters.updateParameters([&](const std::string& message) { return editor.view.send(message); });
             } else send(editor.parameters.snapshot(), editor.lastParameters);
-            const auto reduction = instance.gainReduction
-                ? std::optional{instance.reductionDb.load(std::memory_order_relaxed)} : std::nullopt;
-            send(web::OutputMeter::snapshot(instance.editorMeter.levels(), instance.editorInputMeter.levels(), reduction),
+            send(web::OutputMeter::snapshot(instance.editorMeter.levels(), instance.editorInputMeter.levels()),
                  editor.lastMeters);
         }
     } catch (...) {

@@ -55,6 +55,7 @@ class Session {
 public:
     explicit Session(double gain) {
         if (std::isfinite(gain)) engine_.parameters().set(gainId, gain);
+        meter_.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
         meter_.setEnabled(true);
     }
 
