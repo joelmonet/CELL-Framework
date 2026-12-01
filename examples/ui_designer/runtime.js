@@ -844,17 +844,24 @@ const CellDesignerRuntime = (() => {
                 const scale = document.createElement("div");
                 scale.className = "meter-scale";
                 scale.setAttribute("aria-hidden", "true");
-                const marks = [document.createElement("span"), document.createElement("span"), document.createElement("span")];
-                scale.append(...marks);
+                const track = document.createElement("div");
+                track.className = "meter-track";
+                track.setAttribute("aria-hidden", "true");
+                const fill = document.createElement("span");
+                fill.className = "meter-fill";
+                const hold = document.createElement("span");
+                hold.className = "meter-hold";
+                hold.hidden = true;
+                track.append(fill, hold);
                 const gauge = document.createElement("meter");
                 gauge.min = -60;
                 gauge.max = 0;
                 gauge.value = -60;
                 nameElement(control, gauge);
-                face.append(scale, gauge);
+                face.append(scale, track, gauge);
                 item.append(face);
                 if (!meters.has(key)) meters.set(key, []);
-                meters.get(key).push({output, gauge, face, marks, item});
+                meters.get(key).push({output, gauge, face, scale, track, hold, item});
                 continue;
             }
             const binding = {key, control, output};
@@ -1081,15 +1088,48 @@ const CellDesignerRuntime = (() => {
                     const value = Math.min(Math.max(signal.value, signal.minimum), signal.maximum);
                     if (signal.key === "gain-reduction") reduction = {minimum: signal.minimum, maximum: signal.maximum, value};
                     for (const indicator of indicatorMeters.get(signal.key) ?? []) updateIndicator(indicator, value);
-                    for (const {output, gauge, face, marks, item} of meters.get(signal.key) ?? []) {
-                        gauge.min = signal.minimum;
-                        gauge.max = signal.maximum;
+                    for (const meter of meters.get(signal.key) ?? []) {
+                        const {output, gauge, face, scale, track, hold, item} = meter;
+                        const {minimum, maximum, unit} = signal;
+                        const fraction = level => Math.min(1, Math.max(0, (level - minimum) / (maximum - minimum)));
+                        const range = `${minimum}/${maximum}/${unit}`;
+                        if (meter.range !== range) {
+                            meter.range = range;
+                            gauge.min = minimum;
+                            gauge.max = maximum;
+                            const isDbfs = unit === "dBFS";
+                            track.toggleAttribute("data-dbfs", isDbfs);
+                            if (isDbfs) {
+                                for (const [name, level] of [["warn", -12], ["hot", -3], ["clip", 0]])
+                                    track.style.setProperty("--meter-" + name, 100 * fraction(level) + "%");
+                            }
+                            const analog = item.dataset.skin === "broadcast" && item.dataset.hardwareArtwork !== "display";
+                            const middle = isDbfs && !analog ? [-36, -18, -6, 0] : [(minimum + maximum) / 2];
+                            const ticks = [minimum, ...middle.filter(level => level > minimum && level < maximum), maximum];
+                            scale.replaceChildren(...ticks.map(level => {
+                                const tick = document.createElement("span");
+                                tick.style.setProperty("--tick", 100 * fraction(level) + "%");
+                                tick.textContent = (level > 0 && isDbfs ? "+" : "") + Math.round(level);
+                                if (isDbfs && !analog && (level === -6 || (level === 0 && maximum > 0)))
+                                    tick.dataset.minor = "";
+                                return tick;
+                            }));
+                        }
+                        const normalized = fraction(value);
+                        const held = Number.isFinite(signal.heldPeak) ? Math.min(maximum, Math.max(minimum, signal.heldPeak)) : undefined;
+                        const clipped = signal.clipped === true;
+                        const reading = `${value > 0 && unit === "dBFS" ? "+" : ""}${value.toFixed(1)}${unit ? " " + unit : ""}`;
                         gauge.value = value;
-                        updateDecorations(item, undefined, undefined, (value - signal.minimum) / (signal.maximum - signal.minimum));
-                        output.textContent = `${value.toFixed(1)}${signal.unit ? " " + signal.unit : ""}`;
-                        const levels = [signal.minimum, (signal.minimum + signal.maximum) / 2, signal.maximum];
-                        marks.forEach((mark, i) => { mark.textContent = String(Math.round(levels[i])); });
-                        face.style.setProperty("--needle", `${-50 + 100 * (value - signal.minimum) / (signal.maximum - signal.minimum)}deg`);
+                        gauge.setAttribute("aria-valuetext", reading +
+                            (held === undefined ? "" : `, peak hold ${held.toFixed(1)} ${unit ?? ""}`) +
+                            (clipped ? ", clipping detected" : ""));
+                        output.textContent = reading + (clipped ? " · CLIP" : "");
+                        item.toggleAttribute("data-meter-clipped", clipped);
+                        hold.hidden = held === undefined;
+                        if (held !== undefined) track.style.setProperty("--meter-hold", 100 * fraction(held) + "%");
+                        track.style.setProperty("--meter-level", 100 * normalized + "%");
+                        face.style.setProperty("--needle", `${-50 + 100 * normalized}deg`);
+                        updateDecorations(item, undefined, undefined, normalized);
                     }
                 }
                 for (const {ring, reading, item} of reductionMeters) {
@@ -1226,10 +1266,14 @@ const CellDesignerRuntime = (() => {
                     const signal = () => {
                         if (document.hidden) return;
                         const time = performance.now() / 690;
-                        listener({type: "meters", meters: meterKeys.map((key, index) => key === "gain-reduction"
-                            ? {key, minimum: 0, maximum: 60, unit: "dB", value: 9 + 7 * Math.sin(time)}
-                            : {key, minimum: -60, maximum: 0, unit: "dBFS",
-                                value: -24 - (key.endsWith("rms") ? 9 : 0) + 9 * Math.sin(time + index) + 4 * Math.sin(time * 2.3)})});
+                        listener({type: "meters", meters: meterKeys.map((key, index) => {
+                            if (key === "gain-reduction")
+                                return {key, minimum: 0, maximum: 60, unit: "dB", value: 9 + 7 * Math.sin(time)};
+                            const peak = -19 + 16 * Math.sin(time + index) + 5 * Math.sin(time * 2.3);
+                            return {key, minimum: -60, maximum: 6, unit: "dBFS",
+                                value: peak - (key.endsWith("rms") ? 9 : 0), heldPeak: peak + 3,
+                                clipped: peak >= 0};
+                        })});
                     };
                     signal();
                     setInterval(signal, 100);
@@ -1364,9 +1408,22 @@ clip-path:polygon(50% 0,100% 12%,100% 88%,50% 100%,0 88%,0 12%)}
 .program-banks legend{padding:0 4px;overflow-wrap:anywhere}
 .program-buttons{display:grid;gap:4px;grid-template-columns:repeat(var(--program-columns),minmax(0,1fr))}
 .program-buttons button{padding-inline:0;font-variant-numeric:tabular-nums}
-.meter-face{display:grid;align-content:center;position:relative;flex:1;min-height:44px}
-.meter-face meter{width:100%;height:22px}
-.meter-scale{display:flex;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums}
+.meter-face{display:grid;align-content:center;gap:4px;position:relative;flex:1;min-height:44px;container-type:inline-size}
+.meter-face meter{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.meter-scale{position:relative;height:1.2em;font-size:11px;font-variant-numeric:tabular-nums}
+.meter-scale span{position:absolute;left:var(--tick);transform:translateX(-50%);white-space:nowrap}
+.meter-scale span:first-child{transform:none}
+.meter-scale span:last-child{transform:translateX(-100%)}
+@container (max-width: 190px){.meter-scale [data-minor]{visibility:hidden}}
+.meter-track{height:14px;height:clamp(10px,3cqi,17px);border-radius:3px;background:#11181b;position:relative;overflow:hidden}
+.meter-fill,.meter-hold{position:absolute;inset:0}
+.meter-fill{background:var(--accent);clip-path:inset(0 calc(100% - var(--meter-level,0%)) 0 0)}
+.meter-track[data-dbfs] .meter-fill{background:linear-gradient(to right,var(--accent) var(--meter-warn),
+#e7bc61 var(--meter-warn) var(--meter-hot),#f69360 var(--meter-hot) var(--meter-clip),#ff6c70 var(--meter-clip))}
+.meter-track::after{content:"";position:absolute;inset:0;pointer-events:none;
+background:repeating-linear-gradient(to right,transparent 0 calc(100% / 33 - 1px),#11181b calc(100% / 33 - 1px) calc(100% / 33))}
+.meter-hold{inset:0 auto 0 clamp(0%,calc(var(--meter-hold,0%) - 1px),calc(100% - 2px));width:2px;background:#f5f3e9;z-index:1}
+.control.meter[data-meter-clipped] output{color:#ff8588;font-weight:700}
 .control[data-skin=field]{--accent:#f0d898;color:#f7eec6;background:#30392c;border:1px dashed #8c9278}
 .control[data-skin=field] .dial{box-shadow:0 0 0 5px #465042,0 0 0 8px #252b22;background:radial-gradient(circle,#596151,#242d23)}
 .control[data-skin=field] .dial::before{content:"";position:absolute;inset:-7px;border-radius:50%;background:repeating-conic-gradient(from -135deg,#e8d9a5 0deg 1.8deg,transparent 1.8deg 15deg);mask:radial-gradient(circle,transparent 65%,#000 66% 72%,transparent 73%)}
@@ -1382,9 +1439,11 @@ clip-path:polygon(50% 0,100% 12%,100% 88%,50% 100%,0 88%,0 12%)}
 .control[data-skin=broadcast]{--accent:#9a311b;color:#372512;background:#e7d3a6;border:3px double #5b432a;color-scheme:light}
 .control[data-skin=broadcast] .meter-face{min-height:62px;background:#f6e5bd;border:1px solid #634c37;border-radius:8px 8px 14px 14px;overflow:hidden}
 .control[data-skin=broadcast] .meter-face meter{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+.control[data-skin=broadcast]:not([data-hardware-artwork=display]) .meter-track{display:none}
+.control[data-skin=broadcast]:not([data-hardware-artwork=display])[data-meter-clipped] output{color:#922627}
 .control[data-skin=broadcast] .meter-face::before{content:"";position:absolute;top:13%;left:7%;right:7%;height:8px;background:repeating-linear-gradient(to right,#634c37 0 1px,transparent 1px 5%);pointer-events:none}
 .control[data-skin=broadcast] .meter-face::after{content:"";position:absolute;bottom:0;left:calc(50% - 1px);width:2px;height:72%;background:var(--accent);transform-origin:center bottom;transform:rotate(var(--needle,-50deg))}
-.control[data-skin=broadcast] .meter-scale{margin-top:-24px;padding:0 7%;letter-spacing:.02em}
+.control[data-skin=broadcast] .meter-scale{margin:-24px 7% 0;letter-spacing:.02em}
 .control[data-skin=broadcast] button,.control[data-skin=broadcast] select{background:#f7e7c7;color:#372512}
 .control[data-skin=broadcast] .dial{background:radial-gradient(circle,#f7e7c7,#ad8f62)}
 .control[data-hardware-artwork]{color:var(--text);color-scheme:dark;border:1px solid #ffffff29}
@@ -1431,8 +1490,7 @@ mask-image:linear-gradient(to right,#000 0 28%,transparent 28% 72%,#000 72%);poi
 .control.meter[data-hardware-artwork=display] .meter-face{flex:0 1 auto;width:min(100%,218px);min-height:102px;aspect-ratio:5/3;align-self:center;
 margin-block:auto;padding:10px 11%;border:0;border-radius:4px;background:var(--hardware-image) center/100% 100% no-repeat}
 .control.meter[data-hardware-artwork=display] .meter-face::before,.control.meter[data-hardware-artwork=display] .meter-face::after{content:none}
-.control.meter[data-hardware-artwork=display] .meter-scale{margin:0;padding:0}
-.control.meter[data-hardware-artwork=display] meter{position:static;width:100%;height:18px;clip-path:none}
+.control.meter[data-hardware-artwork=display] .meter-scale{margin:0}
 .text{justify-content:center;background:transparent}
 main[data-layout=phone]{grid-template-columns:repeat(var(--phone-columns),minmax(0,1fr));grid-template-rows:none;grid-auto-rows:minmax(52px,auto);align-content:start}
 main[data-layout=phone] .fader .face{min-height:125px}

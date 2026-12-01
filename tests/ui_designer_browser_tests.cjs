@@ -150,7 +150,7 @@ async function download(page, id, directory) {
         gain = Number(await fader.inputValue());
 
         const meter = preview.getByRole("meter", {name: "Broadcast Peak"});
-        assert.equal(await meter.getAttribute("max"), "0");
+        assert.equal(await meter.getAttribute("max"), "6");
         assert.ok(Number(await meter.getAttribute("value")) > -60);
         await page.getByLabel("Viewport").selectOption("phone");
         assert.ok((await page.locator("#preview-panel iframe").boundingBox()).width <= 390);
@@ -1563,6 +1563,21 @@ async function download(page, id, directory) {
         await hardwareExport.locator('main[data-layout="phone"] .fader[data-hardware-artwork=cap]').waitFor();
         assert.equal(await hardwareExport.locator("main > .panel-background").getAttribute("src"), savedBackground(savedHardware));
         assert.equal(await hardwareExport.locator(".stepper .led-code").textContent(), "A1");
+        const peakMeter = hardwareExport.getByRole("meter", {name: "Output peak"});
+        const peakFace = peakMeter.locator("..");
+        const showPeak = signal => hardwareExport.evaluate(signal => window.receive({type: "meters", meters: [{
+            key: "output-peak", minimum: -60, unit: "dBFS", ...signal
+        }]}), signal);
+        await showPeak({value: -6, maximum: 6, heldPeak: 1.2, clipped: true});
+        assert.equal(await peakMeter.getAttribute("aria-valuetext"), "-6.0 dBFS, peak hold 1.2 dBFS, clipping detected");
+        assert.equal(await peakFace.locator(".meter-hold").isVisible(), true);
+        assert.match(await peakFace.locator(".meter-track").getAttribute("style"), /--meter-clip: 90\.9/);
+        assert.match(await peakFace.locator(".meter-fill").evaluate(node => getComputedStyle(node).backgroundImage), /linear-gradient/);
+        assert.equal(await peakFace.locator("..").locator("output").textContent(), "-6.0 dBFS · CLIP");
+        await showPeak({value: -18, maximum: 0});
+        assert.equal(await peakMeter.getAttribute("aria-valuetext"), "-18.0 dBFS");
+        assert.equal(await peakFace.locator(".meter-hold").isVisible(), false);
+        assert.equal(await peakFace.locator("..").locator("output").textContent(), "-18.0 dBFS");
         const reductionRing = hardwareExport.locator(".knob-reduction-ring");
         const reductionReading = hardwareExport.getByRole("meter", {name: "Input trim gain reduction"});
         const knobValue = hardwareExport.getByRole("slider", {name: "Input trim"});

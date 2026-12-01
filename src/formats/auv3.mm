@@ -246,6 +246,9 @@ public:
             sidechain = cell::AudioBuffer<float>(sidechainChannels, maximum);
         }
         engine.prepare(rate, maximum, processorChannels);
+#if defined(CELL_AUV3_EDITOR_METERS)
+        meter.prepare(rate);
+#endif
         input_ = std::move(pull);
         output_ = std::move(wet);
         sidechainInput_ = std::move(sidechainPull);

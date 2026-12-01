@@ -73,6 +73,7 @@ public:
             }, this);
             if (format.outputChannels != channels) throw std::runtime_error("Stereo output unavailable");
             engine_.prepare(format.sampleRate, blockFrames, channels);
+            meter_.prepare(format.sampleRate);
             phase_ = 0.;
             phaseStep_ = 2. * std::numbers::pi * 440. / format.sampleRate;
             if (!device_.start()) throw std::runtime_error(device_.error());

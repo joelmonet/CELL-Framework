@@ -396,6 +396,24 @@ int main(){try{
     check(levels() == std::array{-6.0, -9.0}, "incorrect multichannel peak or RMS");
     meters.clear();
     check(levels() == std::array{-60.0, -60.0}, "meter did not clear");
+    check(meters.levels().heldPeak == 0.f, "Clearing the meter kept its old peak");
+    audio.block().channel(0)[0] = -1.5f;
+    meters.publish(audio.block().slice(0, 1));
+    audio.block().clear();
+    meters.publish(audio.block());
+    const auto overloadMessage = json::read(meters.snapshot());
+    const auto& overload = *overloadMessage["meters"].array();
+    check(overload[0]["value"].number() && *overload[0]["value"].number() == 3.5 &&
+          *overload[0]["maximum"].number() == 6.0 && *overload[1]["heldPeak"].number() == 3.5 &&
+          overload[0]["clipped"].boolean() && *overload[0]["clipped"].boolean(),
+          "The Web meter lost a between-poll overload or clipped the headroom reading to 0 dBFS");
+    meters.setEnabled(true);
+    check(meters.levels().clipped, "A repeated visible poll reset the meter");
+    meters.setEnabled(false);
+    meters.setEnabled(true);
+    check(levels() == std::array{-60.0, -60.0}, "A reopened editor exposed the previous session's meter");
+    meters.publish(audio.block());
+    check(!meters.levels().clipped && meters.levels().heldPeak == 0.f, "A reopened meter inherited an old peak hold");
     const auto combined = json::read(web::OutputMeter::snapshot({.25f,.125f},
         web::OutputMeter::Levels{.5f,.25f}, 6.f));
     const auto& signals = *combined["meters"].array();

@@ -12,11 +12,7 @@
 
 namespace cell::au {
 struct EditorConnection {
-    explicit EditorConnection(AudioUnit instance) : unit(instance) {
-#if defined(CELL_AU_EDITOR_METERS)
-        meter.setEnabled(true);
-#endif
-    }
+    explicit EditorConnection(AudioUnit instance) : unit(instance) {}
 
     std::atomic<AudioUnit> unit;
     std::mutex commandMutex;

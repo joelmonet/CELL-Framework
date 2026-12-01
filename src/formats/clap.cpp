@@ -461,6 +461,10 @@ bool CLAP_ABI activate(const clap_plugin_t* p,double sampleRate,std::uint32_t mi
     auto& i=Instance::get(p);if(i.active||minFrames==0||minFrames>maxFrames)return false;
     try {
         i.engine.prepare(sampleRate,maxFrames,i.channels);
+#if defined(CELL_CLAP_WEB_EDITOR)
+        i.editorMeter.prepare(sampleRate);
+        i.editorInputMeter.prepare(sampleRate);
+#endif
         i.sampleRate=sampleRate;
         i.transportEvents.resize(std::min(maxFrames, std::uint32_t{4096}));
         if(i.channels>1)i.mainInputScratch.resize(std::size_t(maxFrames)*(i.channels-1));

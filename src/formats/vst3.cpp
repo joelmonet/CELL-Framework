@@ -282,6 +282,9 @@ public:
         if(active_||setup.symbolicSampleSize!=kSample32||setup.maxSamplesPerBlock<=0)return kInvalidArgument;
         try {
             engine_.prepare(setup.sampleRate, std::uint32_t(setup.maxSamplesPerBlock), channels_);
+#if defined(CELL_VST3_WEB_EDITOR)
+            if constexpr (designerHasOutputMeter) editorMeter_.prepare(setup.sampleRate);
+#endif
             if (engine_.descriptor().supportsSysEx && engine_.descriptor().producesMidi)
                 sysExOutput_.prepare(cell::midi::sysExByteCapacity);
         } catch (...) { return kInvalidArgument; }
@@ -341,6 +344,9 @@ public:
             auto* fields = reply->getAttributes();
             if (!fields || fields->setInt("session", session) != kResultOk ||
                 fields->setFloat("peak", levels.peak) != kResultOk || fields->setFloat("rms", levels.rms) != kResultOk)
+                return kResultFalse;
+            if (levels.heldPeak && (fields->setFloat("heldPeak", *levels.heldPeak) != kResultOk ||
+                                    fields->setInt("clipped", levels.clipped) != kResultOk))
                 return kResultFalse;
             return sendMessage(reply);
         }
@@ -819,8 +825,18 @@ public:
             if (!attributes || attributes->getInt("session", session) != kResultOk ||
                 attributes->getFloat("peak", peak) != kResultOk || attributes->getFloat("rms", rms) != kResultOk ||
                 !std::isfinite(peak) || !std::isfinite(rms) || peak < 0 || rms < 0) return kInvalidArgument;
-            if (meterViews_ && session == meterSession_)
-                meterLevels_ = {static_cast<float>(std::min(peak, 1.0)), static_cast<float>(std::min(rms, 1.0))};
+            if (meterViews_ && session == meterSession_) {
+                constexpr auto ceiling = 2.0; // Above the Web meter's +6 dBFS scale.
+                meterLevels_ = {static_cast<float>(std::min(peak, ceiling)), static_cast<float>(std::min(rms, ceiling))};
+                double held{};
+                int64 clipped{};
+                if (attributes->getFloat("heldPeak", held) == kResultOk &&
+                    attributes->getInt("clipped", clipped) == kResultOk &&
+                    std::isfinite(held) && held >= 0 && (clipped == 0 || clipped == 1)) {
+                    meterLevels_.heldPeak = static_cast<float>(std::min(held, ceiling));
+                    meterLevels_.clipped = clipped != 0;
+                }
+            }
             return kResultOk;
         }
 #endif

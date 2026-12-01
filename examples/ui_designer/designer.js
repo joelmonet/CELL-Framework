@@ -638,7 +638,7 @@ function starter(kind) {
         : kind === "meter" ? "output-peak" : "";
     const label = model.hasParameter(kind) ? ((parameter?.name || ({bypass: "Bypass", gate: "Gate", code: "Code"}[key] ?? "Gain")).slice(0, 80))
         : kind === "meter" ? "Output Peak" : title;
-    const skin = {knob: "field", fader: "studio", meter: "broadcast"}[kind] ?? "modern";
+    const skin = {knob: "field", fader: "studio"}[kind] ?? "modern";
     const defaults = kind === "action" ? {action: "factory-recall", trigger: "tap"} :
         kind === "action-pair" ? {minusAction: "previous-patch", plusAction: "next-patch"} : {};
     const indicator = kind === "indicator" ? model.indicatorSettings({kind, threshold: parameter?.maximum}) : undefined;
