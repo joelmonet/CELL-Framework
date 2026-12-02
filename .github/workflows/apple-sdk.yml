@@ -69,13 +69,13 @@ jobs:
           xcrun --sdk "$APPLE_SDK" --show-sdk-version
           cmake_args=(
             -G Xcode
-            "-DCMAKE_OSX_SYSROOT=$APPLE_SDK"
             "-DCMAKE_OSX_ARCHITECTURES=$APPLE_ARCH"
             "-DCMAKE_OSX_DEPLOYMENT_TARGET=$APPLE_DEPLOYMENT"
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
           )
           sdk_args=(-DCELL_SDK_AUV3_EXAMPLE=ON)
           if [[ "$APPLE_SDK" == macosx ]]; then
+            cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/cell-source/Cell-Framework/framework/cmake/toolchains/macos.cmake")
             sdk_args+=(
               -DCELL_SDK_EXAMPLES=ON
               -DCELL_SDK_TESTS=ON
@@ -88,7 +88,7 @@ jobs:
             # bundle path without Xcode's EFFECTIVE_PLATFORM_NAME placeholder.
             platform_config="$RUNNER_TEMP/cell-xcode-platform.cmake"
             printf '%s\n' 'set_property(GLOBAL PROPERTY XCODE_EMIT_EFFECTIVE_PLATFORM_NAME OFF)' > "$platform_config"
-            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_PROJECT_INCLUDE=$platform_config")
+            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$APPLE_SDK" "-DCMAKE_PROJECT_INCLUDE=$platform_config")
           fi
           cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/framework" \
             -B "$RUNNER_TEMP/cell-build" "${cmake_args[@]}" "${sdk_args[@]}" \

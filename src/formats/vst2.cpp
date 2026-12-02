@@ -1,9 +1,13 @@
-// Independently written VST2.4 host adapter. The actual, separately supplied
-// SDK defines the ABI; Cell does not redistribute replacement SDK headers.
+// SPDX-License-Identifier: Apache-2.0
 #include <cell/text.hpp>
 #include <cell/commands.hpp>
 #include <cell/wrapper.hpp>
+#if defined(CELL_VST2_EXPERIMENTAL_ABI)
+#include "vst2_abi.hpp"
+using namespace cell::vst2::abi;
+#else
 #include "pluginterfaces/vst2.x/aeffectx.h"
+#endif
 #if CELL_HAS_UI
 #include <cell/ui.hpp>
 #endif

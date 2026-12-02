@@ -19,7 +19,7 @@ Optional components retain their own terms:
 | ARA SDK 2.2.0 | Optional direct C source-access component; official headers supplied separately | Preserve the actual SDK ARA_API and ARA_Library license files; no SDK headers are redistributed in this independent archive |
 | CLAP SDK | Plug-in ABI headers, pinned in `third_party/clap` | `licenses/CLAP.txt` and `third_party/clap/LICENSE` |
 | VST3 SDK | Optional plugin ABI; supplied separately | `licenses/VST3.txt` |
-| VST2.4 SDK | Optional legacy plugin ABI | Actual SDK and its license must be supplied separately; neither is redistributed here |
+| VST2.4 SDK | Optional build with Steinberg headers using `VST2_SDK` | Supply the original SDK and its license separately. The experimental compatibility build uses CELL sources. |
 | Avid AAX SDK/AAXLibrary | Optional AAX Native ABI, library and export entry points | Actual SDK/library and their licenses must be supplied separately; none is redistributed here |
 
 The optional SDKs/rendering library are not included in the framework source archive. Complete source and licenses for the separate Sound Cell products and their DSP engines remain in the full project and its original archives. Framework packaging must not relabel those product sources or dependencies.

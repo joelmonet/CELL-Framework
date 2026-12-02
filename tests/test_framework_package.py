@@ -56,6 +56,9 @@ with tempfile.TemporaryDirectory() as temporary:
                      'include/cell/web_meter.hpp', 'tests/ui_designer_model_tests.cjs'):
             assert 'Cell-Framework/'+name in names
         assert 'Cell-Framework/framework/cmake/CellCompilerContract.cmake' in names
+        for name in ('framework/cmake/toolchains/macos.cmake', 'framework/VST2-EXPERIMENTAL.md',
+                     'src/formats/vst2_abi.hpp', 'tests/vst2_host.cpp'):
+            assert 'Cell-Framework/'+name in names
         assert 'Cell-Framework/tests/compiler_contract_tests.cpp' in names
         assert 'Cell-Framework/include/cell/midi.hpp' in names
         assert 'Cell-Framework/include/cell/midi_tools.hpp' in names

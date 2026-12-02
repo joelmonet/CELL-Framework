@@ -632,9 +632,19 @@ if(CELL_SDK_TESTS)
     endif()
     if(TARGET CellGain_VST2)
         add_executable(cell_vst2_host "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/vst2_host.cpp")
-        target_include_directories(cell_vst2_host PRIVATE "${CELL_GAIN_VST2_SDK}")
+        if(CELL_GAIN_VST2_EXPERIMENTAL)
+            target_compile_definitions(cell_vst2_host PRIVATE CELL_VST2_EXPERIMENTAL_ABI=1)
+            target_include_directories(cell_vst2_host PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats")
+        else()
+            target_include_directories(cell_vst2_host PRIVATE "${CELL_GAIN_VST2_SDK}")
+        endif()
         target_link_libraries(cell_vst2_host PRIVATE Cell::Core ${CMAKE_DL_LIBS})
-        add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_FILE:CellGain_VST2>")
+        if(APPLE)
+            target_link_libraries(cell_vst2_host PRIVATE "-framework CoreFoundation")
+            add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_BUNDLE_DIR:CellGain_VST2>")
+        else()
+            add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_FILE:CellGain_VST2>")
+        endif()
     endif()
     add_executable(cell_sample_clock_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/sample_clock_tests.cpp")
     target_link_libraries(cell_sample_clock_tests PRIVATE Cell::Core)
@@ -688,6 +698,8 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
+    DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellPluginBundleInfo.plist.in"
@@ -700,6 +712,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/webview2_plugin.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/cocoa_web_editor.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2_abi.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/aax.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/au.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/au_editor.hpp"

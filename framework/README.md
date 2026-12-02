@@ -55,7 +55,7 @@ commercial licenses.
 - Original CPU blur/shadow/glow effects, bounded LRU caches and DPI-aware layers.
 - Optional system-browser hosting through WebView2, WKWebView and WebKitGTK,
   plus an explicit parameter/gesture bridge. Browser work stays outside audio.
-- CLAP/VST3 adapter sources and build helpers, a VST2.4 prototype, and an AAX
+- CLAP/VST3 adapter sources and build helpers, experimental VST2.4 compatibility, and an AAX
   Native build path. AAX uses a separately supplied SDK and explicit product
   IDs, with Linux link and export smoke coverage.
 - Optional native audio-device I/O and direct ARA source-access services.
@@ -165,11 +165,11 @@ guess byte order from a displayed GUID. New-product deterministic IDs must not
 replace existing identities. State migration also needs actual original chunks,
 assets and routing checks; matching the plugin name alone is insufficient.
 
-VST2.4 requires the original SDK, license and explicit `VST2_ID`. AAX requires
-the Avid SDK, matching library, explicit manufacturer/product/type/chunk IDs,
-native host tests and applicable signing. Their source adapters are prototypes;
-see [wrappers.json](wrappers.json). No proprietary SDK or signing service is
-included.
+For deprecated hosts, set `VST2_EXPERIMENTAL` and an explicit `VST2_ID`
+to build the [experimental VST2.4 compatibility adapter](VST2-EXPERIMENTAL.md).
+Developers with the original SDK can supply it using `VST2_SDK`.
+AAX requires the Avid SDK, matching library, explicit
+manufacturer/product/type/chunk IDs, native host tests and applicable signing.
 
 ## Threading and ownership
 

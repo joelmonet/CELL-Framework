@@ -68,7 +68,8 @@ is required and use controlled listening and signal tests for deliberate changes
 Cell currently trades ecosystem maturity for control and direct fit. Budget for
 API evolution, native Windows/macOS host qualification, broader buses, text and
 accessibility providers, device hardware tests, dependency deployment and your
-own product integration. VST2/AAX remain source prototypes. Modern Kontakt
+own product integration. VST2 is experimental legacy compatibility. AAX
+still requires production host qualification. Modern Kontakt
 library playback is not supplied. See [FEATURES.md](FEATURES.md) and the README
 for exact component scope. Choose a mature alternative when these unfinished
 areas are immediate shipping requirements and cannot be funded here.

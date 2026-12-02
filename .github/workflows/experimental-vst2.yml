@@ -1,0 +1,67 @@
+name: Cell experimental VST2 compatibility
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  vst2-probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: windows-2022
+            arch: x86_64
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    name: ${{ matrix.runner }} ${{ matrix.arch }}
+    env:
+      CELL_ARCH: ${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: runner.os == 'macOS'
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
+      - name: Build the reference effect and ABI probe from packaged sources
+        run: |
+          python tools/package_framework.py . "$RUNNER_TEMP/vst2-source.zip"
+          python -m zipfile -e "$RUNNER_TEMP/vst2-source.zip" "$RUNNER_TEMP/vst2-source"
+          source="$RUNNER_TEMP/vst2-source/Cell-Framework"
+          args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            xcodebuild -version
+            args=(-G Xcode "-DCMAKE_TOOLCHAIN_FILE=$source/framework/cmake/toolchains/macos.cmake"
+                  "-DCMAKE_OSX_ARCHITECTURES=$CELL_ARCH" -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+                  "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include")
+          elif [[ "$RUNNER_OS" == Windows ]]; then
+            args=(-G "Visual Studio 17 2022" -A x64)
+          fi
+          cmake -S "$source/framework" -B "$RUNNER_TEMP/vst2-build" "${args[@]}" \
+            -DCMAKE_BUILD_TYPE=Release -DCELL_SDK_EXAMPLES=ON -DCELL_SDK_TESTS=ON \
+            -DCELL_GAIN_VST2_EXPERIMENTAL=ON
+          cmake --build "$RUNNER_TEMP/vst2-build" --config Release --parallel 3 --target CellGain_VST2 cell_vst2_host
+      - name: Verify bundle metadata and architecture on macOS
+        if: runner.os == 'macOS'
+        run: |
+          plist=$(find "$RUNNER_TEMP/vst2-build" -path '*.vst/Contents/Info.plist' -print -quit)
+          test -n "$plist"
+          plutil -lint "$plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          xcrun lipo -verify_arch "$CELL_ARCH" "${plist%/*}/MacOS/$executable"
+      - name: Run the legacy host smoke test
+        run: |
+          ctest --test-dir "$RUNNER_TEMP/vst2-build" -C Release \
+            -R '^cell_vst2_host$' --output-on-failure --no-tests=error
