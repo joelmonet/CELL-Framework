@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <fstream>
+#include <iostream>
 #include <initializer_list>
 #include <optional>
 #include <span>
@@ -59,6 +60,15 @@ void checkVelocity(Host& host) {
     require(host.render({}).events.empty(), "JSFX replayed MIDI from the previous block");
 }
 
+inline void printMidi(std::string_view label, const std::vector<Event>& events) {
+    std::cerr << label << " (" << events.size() << ")\n";
+    for (const auto& event : events) {
+        std::cerr << "  frame " << event.frame << " port " << event.port << ':';
+        for (const auto byte : event.bytes) std::cerr << ' ' << std::hex << unsigned(byte);
+        std::cerr << std::dec << '\n';
+    }
+}
+
 inline std::vector<std::uint8_t> readBank(const char* path) {
     std::ifstream input(path, std::ios::binary);
     require(static_cast<bool>(input), "Could not open the CLI-generated bank dump");
@@ -90,7 +100,11 @@ void checkBank(Host& host, const char* dumpPath, bool testInvalidInput = true) {
         {18, recall(2)}, {22, request}, {22, {0x82, 61, 31}}
     }, Automation{16, .5, .25});
     const std::vector<Event> expected{{9, dump}, {22, dump}, {22, {0x82, 61, 31}}};
-    require(rendered.events == expected, "Bank export changed bytes, offsets, or mixed MIDI order");
+    if (rendered.events != expected) {
+        printMidi("Expected bank output", expected);
+        printMidi("Received bank output", rendered.events);
+        throw std::runtime_error("Bank export changed bytes, offsets, or mixed MIDI order");
+    }
     checkAudio(rendered, 0, 16, dump[5] / 64.f);
     checkAudio(rendered, 16, frames, dump[7] / 128.f);
 

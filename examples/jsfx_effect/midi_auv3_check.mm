@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #import <AudioToolbox/AudioToolbox.h>
+#import <AudioToolbox/AUAudioUnitImplementation.h>
 #import <AVFoundation/AVFoundation.h>
 
 #include "midi_fixture.hpp"
@@ -8,6 +9,60 @@
 #include <iostream>
 
 @interface CellAUv3Effect : AUAudioUnit
+@end
+
+namespace {
+struct RenderTrace {
+    struct Entry {
+        AUEventSampleTime frame{};
+        unsigned type{}, port{}, size{};
+        std::array<std::uint8_t, 16> bytes{};
+    };
+    std::array<Entry, 16> entries{};
+    std::size_t count{};
+
+    void print() const {
+        std::cerr << "AU render input (" << count << ")\n";
+        for (const auto& entry : std::span(entries).first(count)) {
+            std::cerr << "  frame " << entry.frame << " type " << entry.type << " port " << entry.port
+                      << " size " << entry.size << ':';
+            for (const auto byte : std::span(entry.bytes).first(std::min<std::size_t>(entry.size, entry.bytes.size())))
+                std::cerr << ' ' << std::hex << unsigned(byte);
+            std::cerr << std::dec << '\n';
+        }
+    }
+};
+}
+
+@interface CellScriptBankProbe : CellAUv3Effect {
+@public
+    RenderTrace* trace;
+}
+@end
+
+@implementation CellScriptBankProbe
+- (AUInternalRenderBlock)internalRenderBlock {
+    const auto render = [super internalRenderBlock];
+    const auto output = trace;
+    return ^AUAudioUnitStatus(AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time,
+                              AUAudioFrameCount frames, NSInteger bus, AudioBufferList* buffers,
+                              const AURenderEvent* events, __unsafe_unretained AURenderPullInputBlock pull) {
+        output->count = 0;
+        for (auto* event = events; event && output->count < output->entries.size(); event = event->head.next) {
+            auto& entry = output->entries[output->count++];
+            entry = {};
+            entry.frame = event->head.eventSampleTime - static_cast<AUEventSampleTime>(time->mSampleTime);
+            entry.type = event->head.eventType;
+            if (entry.type == AURenderEventMIDI || entry.type == AURenderEventMIDISysEx) {
+                entry.port = event->MIDI.cable;
+                entry.size = event->MIDI.length;
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(&event->MIDI) + offsetof(AUMIDIEvent, data);
+                std::copy_n(bytes, std::min<std::size_t>(entry.size, entry.bytes.size()), entry.bytes.begin());
+            }
+        }
+        return render(flags, time, frames, bus, buffers, events, pull);
+    };
+}
 @end
 
 namespace {
@@ -117,16 +172,23 @@ int main(int argc, char** argv) {
     @autoreleasepool {
         try {
             require(argc == 3 && std::string_view(argv[1]) == "--dump", "Expected --dump path");
-            [AUAudioUnit registerSubclass:CellAUv3Effect.class asComponentDescription:description
+            [AUAudioUnit registerSubclass:CellScriptBankProbe.class asComponentDescription:description
                 name:@"Cell: Script Bank Contract" version:1];
             NSError* error = nil;
-            auto* unit = [[CellAUv3Effect alloc] initWithComponentDescription:description options:0 error:&error];
+            RenderTrace trace;
+            auto* unit = [[CellScriptBankProbe alloc] initWithComponentDescription:description options:0 error:&error];
             if (!unit) throw std::runtime_error(error ? error.localizedDescription.UTF8String :
                                                        "Could not open the AUv3 script bank");
+            unit->trace = &trace;
             Host host(unit);
             host.prepare();
-            // The public AU scheduler expects valid bytes on the published cable.
-            checkBank(host, argv[2], false);
+            try {
+                // The public AU scheduler expects valid bytes on the published cable.
+                checkBank(host, argv[2], false);
+            } catch (...) {
+                trace.print();
+                throw;
+            }
             std::cout << "PASS: AUv3 script SysEx bank and session round-trip\n";
             return 0;
         } catch (const std::exception& error) {
