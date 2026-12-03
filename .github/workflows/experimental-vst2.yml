@@ -56,11 +56,23 @@ jobs:
       - name: Verify bundle metadata and architecture on macOS
         if: runner.os == 'macOS'
         run: |
-          plist=$(find "$RUNNER_TEMP/vst2-build" -path '*.vst/Contents/Info.plist' -print -quit)
-          test -n "$plist"
-          plutil -lint "$plist"
+          {
+            IFS= read -r bundle
+            IFS= read -r binary
+          } < "$RUNNER_TEMP/vst2-build/cell-vst2-bundle-Release.txt"
+          plist="$bundle/Contents/Info.plist"
+          check() {
+            if ! "$@"; then
+              printf '::error title=VST2 macOS bundle check failed::%s (%s)\n' "$*" "$CELL_ARCH"
+              exit 1
+            fi
+          }
+          check test -f "$plist"
+          check test -f "$binary"
+          check plutil -lint "$plist"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
-          xcrun lipo -verify_arch "$CELL_ARCH" "${plist%/*}/MacOS/$executable"
+          check test "$bundle/Contents/MacOS/$executable" = "$binary"
+          check xcrun lipo -verify_arch "$CELL_ARCH" "$binary"
       - name: Run the legacy host smoke test
         run: |
           ctest --test-dir "$RUNNER_TEMP/vst2-build" -C Release \

@@ -673,6 +673,8 @@ if(CELL_SDK_TESTS)
         if(APPLE)
             target_link_libraries(cell_vst2_host PRIVATE "-framework CoreFoundation")
             add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_BUNDLE_DIR:CellGain_VST2>")
+            file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cell-vst2-bundle-$<CONFIG>.txt"
+                CONTENT "$<TARGET_BUNDLE_DIR:CellGain_VST2>\n$<TARGET_FILE:CellGain_VST2>\n")
         else()
             add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_FILE:CellGain_VST2>")
         endif()

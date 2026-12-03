@@ -138,9 +138,26 @@ jobs:
             --output-junit "$RUNNER_TEMP/cell-results/consumer.xml" || result=1
           ctest --test-dir "$RUNNER_TEMP/cell-transport" -C Release --output-on-failure --no-tests=error \
             --output-junit "$RUNNER_TEMP/cell-results/transport.xml" || result=1
+          if [[ "$result" -ne 0 ]]; then
+            python3 - "$RUNNER_TEMP/cell-results" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          def escaped(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          for path in sorted(Path(sys.argv[1]).glob("*.xml")):
+              for case in ET.parse(path).iter("testcase"):
+                  issue = case.find("failure")
+                  if issue is not None:
+                      detail = (case.findtext("system-out") or issue.text or issue.get("message") or "See CTest output").strip()
+                      print(f"::error title=macOS {path.stem} contract failed::{escaped(case.attrib['name'] + chr(10) + detail[-1800:])}")
+          PY
+          fi
           exit "$result"
       - name: Qualify a generated release on macOS
-        if: matrix.sdk == 'macosx'
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
         run: |
           cell="$RUNNER_TEMP/cell-sdk/bin/cell"
           project="$RUNNER_TEMP/generated-release"
@@ -151,7 +168,7 @@ jobs:
           "$cell" release "$project" --build-dir "$build" --previous "$baseline" \
             --report "$RUNNER_TEMP/cell-results/generated-release.json"
       - name: Validate and render the Audio Unit in Core Audio
-        if: matrix.sdk == 'macosx'
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/cell-results"
