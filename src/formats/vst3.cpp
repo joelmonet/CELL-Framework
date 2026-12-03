@@ -473,10 +473,11 @@ public:
                 } else if (event.type == Event::kNoteOffEvent) {
                     const auto& e = event.noteOff;
                     if (e.channel < 0 || e.channel > 15 || e.pitch < 0 || e.pitch > 127) continue;
-                    midi.data = {std::uint8_t(0x80 | e.channel), std::uint8_t(e.pitch), 0};
+                    const auto velocity = std::isfinite(e.velocity) ? std::clamp(e.velocity, 0.f, 1.f) : 0.f;
+                    midi.data = {std::uint8_t(0x80 | e.channel), std::uint8_t(e.pitch),
+                                 std::uint8_t(std::lround(velocity * 127))};
                     if (descriptor.supportsUmp) {
-                        midi = notePacket(midi.frame, e.channel, e.pitch, e.noteId, 8,
-                                          std::isfinite(e.velocity) ? e.velocity : 0.f);
+                        midi = notePacket(midi.frame, e.channel, e.pitch, e.noteId, 8, velocity);
                         inputNotes_.off(e.noteId, e.channel, e.pitch);
                     }
                 } else if (event.type == Event::kPolyPressureEvent) {

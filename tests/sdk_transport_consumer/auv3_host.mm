@@ -602,9 +602,23 @@ void verifyUmp(AUAudioUnit* unit) {
     require(returned.count == take.size(), "The AUv3 host did not receive the complete shared expressive take");
     std::array<cell::MidiEvent, cell::test::expressivePerformance.size()> processorTake{};
     for (std::size_t i = 0; i < processorTake.size(); ++i) processorTake[i] = observedMidi[i].event;
-    require(cell::test::matchesExpressivePerformance(processorTake) &&
-        cell::test::matchesExpressivePerformance(returned.events),
-        "AUv3 changed pressure, pitch, overlap or release in the shared expressive take");
+    if (!cell::test::matchesExpressivePerformance(processorTake) ||
+            !cell::test::matchesExpressivePerformance(returned.events)) {
+        auto printPacket = [](const cell::MidiEvent& event) {
+            std::cerr << event.frame << '/' << unsigned(event.umpCount) << ':' << std::hex
+                      << event.ump[0] << ',' << event.ump[1] << std::dec;
+        };
+        for (std::size_t i = 0; i < take.size(); ++i) {
+            std::cerr << "UMP " << i << " expected ";
+            printPacket(take[i].packet());
+            std::cerr << " processor ";
+            printPacket(processorTake[i]);
+            std::cerr << " host ";
+            printPacket(returned.events[i]);
+            std::cerr << '\n';
+        }
+        throw std::runtime_error("AUv3 changed pressure, pitch, overlap or release in the shared expressive take");
+    }
     std::cout << "PASS: AUv3 UMP shared expressive take\n";
     [unit deallocateRenderResources];
 }

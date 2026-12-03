@@ -48,6 +48,16 @@ private:
     std::filesystem::path directory_;
 };
 
+// A ysfx short MIDI record uses three 32-bit fields plus up to three bytes.
+constexpr unsigned midiBytes = 16 * (midi::eventCapacity + 1);
+constexpr auto midiOutputCapacity = embedded::producesMidi ? midi::eventCapacity : 0;
+
+struct ShortMidiEvent {
+    std::uint32_t frame{};
+    std::array<std::uint8_t, 3> data{};
+    std::uint8_t size{};
+};
+
 class JsfxProcessor : public Processor {
 public:
     void attachParameters(const ParameterBank& bank) override {
@@ -68,12 +78,39 @@ public:
         ysfx_init(effect_.get());
     }
 
+    bool routesMidi() const noexcept override { return embedded::producesMidi; }
+
     void process(AudioBlock<float> block, const ParameterBank&, const Transport& transport,
-                 std::span<const MidiEvent>) noexcept override {
+                 std::span<const MidiEvent> midi) noexcept override {
+        render(block, transport, midi, nullptr);
+    }
+
+    void processMidi(AudioBlock<float> block, const ParameterBank&, const Transport& transport,
+                     std::span<const MidiEvent> midi, AudioBlock<float>,
+                     midi::Output& output) noexcept override {
+        render(block, transport, midi, &output);
+    }
+
+protected:
+    void render(AudioBlock<float> block, const Transport& transport,
+                std::span<const MidiEvent> incoming, midi::Output* output) noexcept {
         if (!effect_ || !block.frames || block.channelCount != embedded::descriptor.channels)
             return;
 
         applySliders();
+        bool admitted = true;
+        if constexpr (embedded::acceptsMidi) {
+            for (const auto& event : incoming) {
+                if (event.frame >= block.frames || !midi::valid(event)) continue;
+                const auto status = event.data[0] & 0xf0;
+                const auto size = status == 0xc0 || status == 0xd0 ? 2u : 3u;
+                const ysfx_midi_event_t packet{0, event.frame, size, event.data.data()};
+                if (!ysfx_send_midi(effect_.get(), &packet)) {
+                    admitted = false;
+                    break;
+                }
+            }
+        }
 
         const ysfx_time_info_t time{
             transport.tempoValid ? transport.tempo : 120.0,
@@ -87,14 +124,19 @@ public:
         ysfx_set_time_info(effect_.get(), &time);
 
         std::array<const float*, 2> input{};
-        std::array<float*, 2> output{};
+        std::array<float*, 2> audioOutput{};
         for (unsigned c = 0; c < block.channelCount; ++c)
-            input[c] = output[c] = block.channel(c);
-        ysfx_process_float(effect_.get(), input.data(), output.data(),
+            input[c] = audioOutput[c] = block.channel(c);
+        ysfx_process_float(effect_.get(), input.data(), audioOutput.data(),
                            block.channelCount, block.channelCount, block.frames);
+        if constexpr (embedded::producesMidi) {
+            if (output) {
+                if (admitted) deliverMidi(*output, block.frames);
+                else output->reject();
+            }
+        }
     }
 
-protected:
     using Runtime = std::unique_ptr<ysfx_t, decltype(&ysfx_free)>;
 
     static Runtime compile(const ProcessSpec& spec) {
@@ -127,7 +169,8 @@ protected:
         }
         ysfx_set_sample_rate(next.get(), spec.sampleRate);
         ysfx_set_block_size(next.get(), spec.maxFrames);
-        ysfx_set_midi_capacity(next.get(), 0, false);
+        constexpr bool hasMidi = embedded::acceptsMidi || embedded::producesMidi;
+        ysfx_set_midi_capacity(next.get(), hasMidi ? midiBytes : 0u, false);
         return next;
     }
 
@@ -143,6 +186,36 @@ protected:
     std::array<ParameterBank::ReadBinding, embedded::parameters.size()> bindings_{};
 
 private:
+    void deliverMidi(midi::Output& output, std::uint32_t frames) noexcept {
+        std::size_t count = 0;
+        ysfx_midi_event_t packet{};
+        while (ysfx_receive_midi(effect_.get(), &packet)) {
+            if (count == midiEvents_.size() || packet.bus != 0 || packet.offset >= frames ||
+                packet.size < 2 || packet.size > 3) {
+                output.reject();
+                return;
+            }
+            ShortMidiEvent event{packet.offset, {}, static_cast<std::uint8_t>(packet.size)};
+            std::copy_n(packet.data, packet.size, event.data.begin());
+            if (!midi::valid({event.frame, event.data, event.size})) {
+                output.reject();
+                return;
+            }
+            midiEvents_[count++] = event;
+        }
+        const auto events = std::span(midiEvents_).first(count);
+        if (!std::ranges::is_sorted(events, {}, &ShortMidiEvent::frame) &&
+            !stableFrameSort<ShortMidiEvent>(events, midiOrder_)) {
+            output.reject();
+            return;
+        }
+        for (const auto& event : events)
+            if (!output.push({event.frame, event.data, event.size})) {
+                output.reject();
+                return;
+            }
+    }
+
     void applySliders() noexcept {
         for (std::size_t i = 0; i < embedded::parameters.size(); ++i) {
             const auto value = bindings_[i].load();
@@ -155,6 +228,7 @@ private:
     }
 
     std::array<double, embedded::parameters.size()> applied_{};
+    std::array<ShortMidiEvent, midiOutputCapacity> midiEvents_{}, midiOrder_{};
     double sampleRate_ = 48000.0;
     bool refreshSliders_ = true;
 };
@@ -186,12 +260,15 @@ public:
         if (audio && !std::exchange(initializedForPrepare_, false)) JsfxProcessor::reset();
     }
 
-    void process(AudioBlock<float> block, const ParameterBank& bank, const Transport& transport,
+    void process(AudioBlock<float> block, const ParameterBank&, const Transport& transport,
                  std::span<const MidiEvent> midi) noexcept override {
-        const CallbackGate::AudioScope audio(callbacks_);
-        if (!audio) return; // Dry-through while the control thread captures or swaps the effect.
-        initializedForPrepare_ = false;
-        JsfxProcessor::process(block, bank, transport, midi);
+        renderWhileActive(block, transport, midi, nullptr);
+    }
+
+    void processMidi(AudioBlock<float> block, const ParameterBank&, const Transport& transport,
+                     std::span<const MidiEvent> midi, AudioBlock<float>,
+                     midi::Output& output) noexcept override {
+        renderWhileActive(block, transport, midi, &output);
     }
 
     bool stateRequiresStoppedProcessing() const noexcept override { return false; }
@@ -265,6 +342,17 @@ public:
     }
 
 private:
+    void renderWhileActive(AudioBlock<float> block, const Transport& transport,
+                           std::span<const MidiEvent> midi, midi::Output* output) noexcept {
+        const CallbackGate::AudioScope audio(callbacks_);
+        if (!audio) {
+            if (output) output->reject();
+            return; // Dry-through during state capture or publication.
+        }
+        initializedForPrepare_ = false;
+        render(block, transport, midi, output);
+    }
+
     std::vector<std::uint8_t> capture() const {
         if (!effect()) return pending_;
         const std::unique_ptr<ysfx_state_t, decltype(&ysfx_state_free)> state{

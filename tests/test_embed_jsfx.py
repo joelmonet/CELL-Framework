@@ -62,11 +62,24 @@ class JsfxImports(unittest.TestCase):
             self.write("helper.inc", f"@serialize\n{statement}\n")
             with self.subTest(statement=statement):
                 _, _, metadata = collect_sources(entry, self.root)
-                self.assertTrue(metadata[-1])
+                self.assertTrue(metadata[-2])
         for statement in ("@serialize\nfile_var(handle, gain);", "@serialize\nfile_open(0);",
                           "@serialize\nfile_string(0, #label);", "@block\nfile_var(0, gain);",
                           "@serialize\rfile_open(0);"):
             self.write("helper.inc", statement)
+            with self.subTest(statement=statement), self.assertRaisesRegex(ValueError, "portable DSP profile"):
+                collect_sources(entry, self.root)
+
+    def test_detects_midi_in_a_library(self):
+        entry = self.write("main.jsfx", "import helper.inc\n@sample\n")
+        self.write("helper.inc", "@block\nwhile (midirecv(offs, status, data)) (midisend(offs, status, data););\n")
+        _, _, metadata = collect_sources(entry, self.root)
+        self.assertEqual(metadata[-1], {"midirecv", "midisend"})
+
+    def test_rejects_midi_outside_the_profile(self):
+        for statement in ("@block\nmidisyx(0, 10, 3);", "@block\nmidi_bus = 2;",
+                          "@block\nmidisend_buf(0, 0, 3);", "@serialize\nmidirecv(p, a, b);"):
+            entry = self.write("main.jsfx", f"@sample\n{statement}\n")
             with self.subTest(statement=statement), self.assertRaisesRegex(ValueError, "portable DSP profile"):
                 collect_sources(entry, self.root)
 

@@ -138,13 +138,40 @@ is being captured or published. Plug-in authors should retain private
 data across their own `@init` calls when it must survive transport
 restarts or host resets.
 
+## Use MIDI in a converted effect
+
+Use JSFX's `midirecv` and `midisend` to handle MIDI 1.0 channel
+messages on one bus. Call them from the DSP cycle, usually `@block`.
+CELL detects those calls in the main script and its imports and exports
+the corresponding input and output ports. Scripts send the events they
+want to pass through. CELL preserves event offsets across automation
+splits and keeps send order for events at the same sample.
+
+CLAP, VST3, and AUv3 provide both directions through their existing
+host adapters. AUv3 selects the music-effect type by default for a
+converted MIDI effect. AAX and experimental VST 2.4 currently provide
+input. The audio-only AUv2, LV2, LADSPA and DSSI adapters require
+scripts without MIDI calls. The build reports an unsupported
+combination before producing a plug-in with missing ports.
+
+The buffer is preallocated for up to 4096 short events per processing
+segment. On an invalid output or overflow, the converted effect
+rejects that MIDI batch so the host adapter can clear held notes.
+System messages including SysEx, extra buses, MIDI 2.0, and the JSFX
+buffer and string MIDI APIs are outside this profile.
+
+The **Cell JSFX MIDI Velocity** example changes note-on velocity
+while letting other channel messages through. Its CLAP host check
+verifies note releases, program changes, foreign-port filtering, and
+sample-offset automation through the plug-in interface.
+
 ## Portable DSP profile
 
 The supported profile is a UTF-8 mono or stereo audio
 effect with matching input and output counts. It accepts `@init`,
 `@slider`, `@block` and `@sample`, plus visible numeric sliders and
 integer choices. Plug-ins can use the host's generic controls or a CELL
-Designer editor. File-backed sliders, MIDI, `@gfx`, string serialization,
+Designer editor. File-backed sliders, `@gfx`, string serialization,
 REAPER shared memory, script-generated host automation,
 and delay compensation are excluded. Configuration diagnoses these
 constructs and unsupported metadata. Use ysfx's tool and run the

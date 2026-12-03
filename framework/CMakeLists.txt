@@ -296,6 +296,8 @@ install(FILES
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CMakeLists.txt"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTrim.jsfx"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTempoDelay.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellMidiVelocity.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_clap_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/state_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/reaper_tempo_check.py"
