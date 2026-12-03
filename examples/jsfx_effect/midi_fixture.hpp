@@ -75,7 +75,7 @@ inline std::vector<std::uint8_t> readBank(const char* path) {
 }
 
 template<class Host>
-void checkBank(Host& host, const char* dumpPath) {
+void checkBank(Host& host, const char* dumpPath, bool testInvalidInput = true) {
     const auto dump = readBank(dumpPath);
     const std::vector<std::uint8_t> request{0xf0, 0x7d, 0x43, 0x4c, 2, 0xf7};
     const auto recall = [](std::uint8_t slot) {
@@ -86,14 +86,21 @@ void checkBank(Host& host, const char* dumpPath) {
     auto alternate = corrupt;
     alternate[9] = (alternate[9] + 1) & 0x7f;
     const auto rendered = host.render({
-        {3, dump}, {4, alternate, 1}, {5, corrupt}, {6, {0xf0, 0x7e, 1, 2, 0xf7}}, {9, request},
-        {18, recall(2)}, {22, request}, {22, {0x82, 61, 31}}, {29, {0xf0, 0x7d, 0x80, 0xf7}}
+        {3, dump}, {5, corrupt}, {6, {0xf0, 0x7e, 1, 2, 0xf7}}, {9, request},
+        {18, recall(2)}, {22, request}, {22, {0x82, 61, 31}}
     }, Automation{16, .5, .25});
     const std::vector<Event> expected{{9, dump}, {22, dump}, {22, {0x82, 61, 31}}};
     require(rendered.events == expected, "Bank export changed bytes, offsets, or mixed MIDI order");
     checkAudio(rendered, 0, 16, dump[5] / 64.f);
     checkAudio(rendered, 16, frames, dump[7] / 128.f);
 
+    if (testInvalidInput) {
+        const auto ignored = host.render({{4, alternate, 1}, {29, {0xf0, 0x7d, 0x80, 0xf7}}});
+        require(ignored.events.empty(), "The plug-in emitted malformed or foreign-port SysEx");
+        checkAudio(ignored, 0, frames, dump[7] / 128.f);
+        require(host.render({{1, request}}).events == std::vector<Event>{{1, dump}},
+                "A foreign-port input changed the current bank");
+    }
     auto saved = host.save();
     checkAudio(host.render({{0, alternate}, {0, recall(0)}}, Automation{0, 2, 1}),
                0, frames, alternate[5] / 32.f);

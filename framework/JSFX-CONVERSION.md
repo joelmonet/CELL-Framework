@@ -32,7 +32,7 @@ a different sample rate. The example has these CMake switches.
 | LADSPA | `CELL_JSFX_LADSPA_INCLUDE_DIR=/path/to/headers` |
 | DSSI | `CELL_JSFX_DSSI=ON` and the LADSPA, DSSI and ALSA headers |
 | AU | `CELL_JSFX_AU_SDK=/path/to/AudioUnitSDK` |
-| AUv3 extension | `CELL_JSFX_AUV3=ON` |
+| AUv3 extensions and macOS bank checks | `CELL_JSFX_AUV3=ON` |
 | AAX | `CELL_JSFX_AAX_SDK=/path/to/aax-sdk` |
 
 ## Check a saved REAPER session
@@ -181,8 +181,12 @@ The fixture uses the 7D non-commercial manufacturer ID. It consumes a
 checksummed bank, accepts a slot recall command, and emits the current
 bank on request. Recall applies during the script's `@block` processing.
 The replies preserve the request's sample offset. The installed
-example's CTest suite generates a dump and checks both formats through
-their native host interfaces.
+example's CTest suite generates a dump and runs the CLAP and VST3 host
+checks. On macOS, `CELL_JSFX_AUV3=ON` also builds both bank extensions and
+runs the same bank, automation and session checks through the public
+AUAudioUnit scheduling and render APIs. The script release workflow
+runs these checks against an installed SDK on Linux, Windows and both
+Mac architectures.
 
 Generate a different dump and pass it to the same probes.
 
@@ -230,8 +234,8 @@ API or a general Lua interpreter require porting to these hooks.
 
 Keep slider IDs and the order and sizes of saved state declarations
 stable across releases. The `CellSysExBank.lua` example is the Lua version
-of the four-preset effect. Its CLAP and VST3 tests use the same bank dump,
-automation, and state checks as the JSFX version.
+of the four-preset effect. Its CLAP, VST3 and macOS AUv3 tests use the same
+bank dump, automation, and state checks as the JSFX version.
 
 ## Portable DSP profile
 

@@ -44,7 +44,8 @@ with tempfile.TemporaryDirectory() as temporary:
                      'tests/sdk_transport_consumer/processor.cpp','tests/sdk_transport_consumer/host.cpp'):
             assert 'Cell-Framework/'+name in names
         for name in ('examples/jsfx_effect/CellMidiVelocity.jsfx', 'examples/jsfx_effect/midi_clap_check.cpp',
-                     'examples/jsfx_effect/midi_vst3_check.cpp', 'examples/jsfx_effect/midi_fixture.hpp',
+                     'examples/jsfx_effect/midi_vst3_check.cpp', 'examples/jsfx_effect/midi_auv3_check.mm',
+                     'examples/jsfx_effect/midi_fixture.hpp',
                      'examples/jsfx_effect/CellSysExBank.jsfx', 'examples/jsfx_effect/CellSysExBank.lua',
                      'examples/jsfx_effect/make_bank_dump.py', 'tools/embed_lua.py', 'tests/test_embed_lua.py'):
             assert 'Cell-Framework/'+name in names

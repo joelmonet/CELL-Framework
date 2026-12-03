@@ -303,6 +303,7 @@ install(FILES
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/make_bank_dump.py"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_fixture.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_vst3_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_auv3_check.mm"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_clap_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/state_check.cpp"
