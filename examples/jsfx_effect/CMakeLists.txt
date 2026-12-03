@@ -157,15 +157,21 @@ if(CELL_JSFX_VST3_SDK)
     else()
         set(module "${hosting}/module_linux.cpp")
     endif()
-    add_executable(cell_jsfx_midi_vst3_check midi_vst3_check.cpp "${module}" "${hosting}/plugprovider.cpp"
+    # Build the SDK's loader in its native C++17 mode. On Windows its
+    # path API expects filesystem::path::u8string() to return std::string.
+    add_library(cell_script_vst3_loader STATIC "${module}" "${hosting}/plugprovider.cpp"
         "${CELL_JSFX_VST3_SDK}/public.sdk/source/common/memorystream.cpp")
-    target_compile_features(cell_jsfx_midi_vst3_check PRIVATE cxx_std_20)
-    target_link_libraries(cell_jsfx_midi_vst3_check PRIVATE sdk_hosting ${CMAKE_DL_LIBS})
+    set_target_properties(cell_script_vst3_loader PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    target_link_libraries(cell_script_vst3_loader PUBLIC sdk_hosting ${CMAKE_DL_LIBS})
     if(APPLE)
-        set_target_properties(cell_jsfx_midi_vst3_check PROPERTIES
-            OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
-        target_link_libraries(cell_jsfx_midi_vst3_check PRIVATE "-framework Cocoa")
+        set_target_properties(cell_script_vst3_loader PROPERTIES
+            OBJCXX_STANDARD 17 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+        target_link_libraries(cell_script_vst3_loader PUBLIC "-framework Cocoa")
     endif()
+    add_executable(cell_jsfx_midi_vst3_check midi_vst3_check.cpp)
+    target_compile_features(cell_jsfx_midi_vst3_check PRIVATE cxx_std_20)
+    target_link_libraries(cell_jsfx_midi_vst3_check PRIVATE cell_script_vst3_loader)
     foreach(plugin IN ITEMS CellJsfxMidiVelocity_VST3 CellJsfxSysExBank_VST3 CellLuaSysExBank_VST3)
         add_dependencies(cell_jsfx_midi_vst3_check ${plugin})
         get_target_property(bundle ${plugin} SMTG_PLUGIN_PACKAGE_PATH)
