@@ -116,6 +116,8 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ('framework/NATIVE-HANDOFF.md', 'tests/run_owned_window_manager.py', 'tests/module_jobs_tests.cpp', 'tests/sdk_native_consumer/main.cpp', 'src/process.cpp', 'src/ui/platform_transfer.hpp', 'src/ui/platform_transfer_linux.cpp', 'src/ui/platform_transfer_windows.cpp', 'src/ui/x11_checked.hpp', 'tests/native_control_contract_tests.cpp', 'tests/native_windows_window_tests.cpp', 'tests/native_x11_window_tests.cpp', 'tests/native_device_tests.cpp', 'tests/run_owned_pulse_device.py', 'tests/sparse_fixture.hpp'):
             assert 'Cell-Framework/'+name in names, 'missing native runtime or contract: '+name
         assert not any('/products/' in name or '/dependencies/' in name or '/build/' in name or '/.git/' in name for name in names)
+        for name in ('include/cell/pitch_shift.hpp', 'tests/pitch_shift_tests.cpp', 'framework/PITCH-SHIFT.md'):
+            assert 'Cell-Framework/'+name in names
         assert not any('studio_dsp.hpp' in name or 'probe_editor' in name or 'sound-cell-bars' in name for name in names)
         stored=json.loads(archive.read('Cell-Framework/SOURCE-MANIFEST.json'))
         for record in stored['files']:

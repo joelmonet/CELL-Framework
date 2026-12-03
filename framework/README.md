@@ -21,6 +21,7 @@ commercial licenses.
 | Working examples and designs for new products | [IMPLEMENTATIONS.md](IMPLEMENTATIONS.md) |
 | Create a standalone, plug-in, or mobile project | [PROJECT-GENERATOR.md](PROJECT-GENERATOR.md) |
 | Portable processing graph and sample-timed brightness automation | [PORTABLE-GRAPH.md](PORTABLE-GRAPH.md) |
+| Transpose prepared audio with its duration and sample origin preserved | [PITCH-SHIFT.md](PITCH-SHIFT.md) |
 | Why choose Cell; comparison and tradeoffs | [FRAMEWORK-COMPARISON.md](FRAMEWORK-COMPARISON.md) |
 | Optional original system-WebView integration | [WEBVIEW.md](WEBVIEW.md) |
 | Optional visual analysis that expires when polling stops | [ANALYSIS-LEASE.md](ANALYSIS-LEASE.md) |

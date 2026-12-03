@@ -240,6 +240,9 @@ def check_cmake_inputs(root, names):
                 raise ValueError(f'{script} references unpackaged CMake input: {path}')
 
 
+# Original offline pitch module packaging
+FILES.update({'framework/PITCH-SHIFT.md', 'tests/pitch_shift_tests.cpp'})
+
 def source_files(root):
     root = Path(root).resolve(strict=True)
     names = set(FILES)
