@@ -58,7 +58,19 @@ jobs:
           if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
             choco install nasm --version=2.16.03 --yes --no-progress
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:Path += ";" + [Environment]::GetEnvironmentVariable("Path", "Machine") +
+                         ";" + [Environment]::GetEnvironmentVariable("Path", "User")
           }
+          $nasm = (Get-Command nasm -CommandType Application -ErrorAction SilentlyContinue).Source
+          if (-not $nasm) {
+            $nasm = Join-Path $env:ProgramFiles "NASM/nasm.exe"
+          }
+          if (-not (Test-Path -LiteralPath $nasm -PathType Leaf)) {
+            throw "Could not locate the installed NASM binary"
+          }
+          & $nasm -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CELL_NASM=$nasm" >> $env:GITHUB_ENV
       - name: Build the standalone SDK source package
         run: |
           python tests/test_embed_jsfx.py
@@ -74,6 +86,7 @@ jobs:
           case "$RUNNER_OS" in
             Windows)
               platform=(-G "Visual Studio 17 2022" -A x64)
+              script_args+=("-DNASM_PROGRAM=$CELL_NASM")
               ;;
             macOS)
               platform+=("-DCMAKE_OSX_ARCHITECTURES=$CELL_ARCH"
