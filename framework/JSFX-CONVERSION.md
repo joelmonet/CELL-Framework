@@ -3,8 +3,7 @@
 `cell_add_jsfx_processor` bundles a portable JSFX effect with the CELL C++
 processor interface. CELL's format adapters supply host discovery, audio I/O,
 parameter automation and saved parameter state. The effect executes in ysfx's
-EEL2 engine. The build embeds the script in each plug-in, so the original
-`.jsfx` file can stay in the source project.
+EEL2 engine. The build embeds the main script and its imports in each plug-in.
 
 ## Build the example
 
@@ -39,7 +38,8 @@ a different sample rate. The example has these CMake switches.
 ## Check a saved REAPER session
 
 The example also builds **Cell JSFX Tempo Delay** for CLAP and, when its
-SDK is supplied, VST3. On Linux, configure the example with
+SDK is supplied, VST3. The effect uses two nested imports for its clock
+and delay calculations. On Linux, configure the example with
 `CELL_JSFX_REAPER_EXECUTABLE=/path/to/REAPER/reaper` to enable a
 release test. Run it in a desktop session or under Xvfb with a working
 REAPER installation. If your installation needs a prepared profile to
@@ -95,21 +95,36 @@ format IDs once you ship it. CELL projects and presets save slider values
 through its standard state codec. REAPER project and preset import is
 outside this converter's profile.
 
-During activation, CELL stages the embedded script in a temporary
-directory, compiles the DSP, and deletes the staged file. The audio
+During activation, CELL stages the embedded sources in a temporary
+directory, compiles the DSP, and deletes the staged files. The audio
 callback reuses the compiled processor, applying changed parameters and
 the host's tempo, time signature and transport position where supplied.
 Updates can split a host block at an automation point. Test effects that
 depend on the exact timing of `@block` or the value of `samplesblock`.
 
+## Bundle JSFX imports
+
+Use unquoted relative `import` paths with forward slashes. Each import
+searches the importing file's directory first and then the source root.
+The root defaults to the directory containing the main script. Set
+`IMPORT_ROOT` on `cell_add_jsfx_processor` for a shared source tree
+that contains the main script and its libraries.
+
+Configuration follows nested imports and tracks each file as a build
+dependency. It reports missing files, cyclic imports, symbolic links,
+and paths that leave the source root. The bundle supports up to 64
+files, 32 levels of imports, and 1 MiB of total source. Keep the sliders and I/O declarations
+in the main effect. The original file names and paths stay in the
+source tree. The exported plug-in carries the resolved sources.
+
 ## Portable DSP profile
 
-The supported profile is a UTF-8, self-contained mono or stereo audio
+The supported profile is a UTF-8 mono or stereo audio
 effect with matching input and output counts. It accepts `@init`,
 `@slider`, `@block` and `@sample`, plus visible numeric sliders and
 integer choices. Plug-ins can use the host's generic controls or a CELL
-Designer editor. Imports, file-backed sliders, MIDI, `@gfx`,
-`@serialize`, REAPER shared memory, script-generated host automation,
+Designer editor. File-backed sliders, MIDI, `@gfx`, `@serialize`,
+REAPER shared memory, script-generated host automation,
 and delay compensation are excluded. Configuration diagnoses these
 constructs and unsupported metadata. Use ysfx's tool and run the
 generated plug-in before release to catch EEL2 compilation errors.

@@ -1,0 +1,5 @@
+// Original Cell Framework implementation; see LICENSE.
+@init
+function cell_beat_seconds(bpm) (
+    60 / max(30, bpm);
+);

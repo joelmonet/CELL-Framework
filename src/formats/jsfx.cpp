@@ -11,31 +11,33 @@
 namespace cell::jsfx {
 namespace {
 
-class SourceFile {
+class SourceFiles {
 public:
-    SourceFile() {
+    SourceFiles() {
         directory_ = std::filesystem::temp_directory_path() /
             ("cell-jsfx-" + Uuid{}.toDashedString().toStdString());
         if (!std::filesystem::create_directory(directory_))
             throw std::runtime_error("Could not create the CELL JSFX staging directory");
     }
 
-    ~SourceFile() {
+    ~SourceFiles() {
         std::error_code ignored;
         std::filesystem::remove_all(directory_, ignored);
     }
 
-    SourceFile(const SourceFile&) = delete;
-    SourceFile& operator=(const SourceFile&) = delete;
+    SourceFiles(const SourceFiles&) = delete;
+    SourceFiles& operator=(const SourceFiles&) = delete;
 
     std::filesystem::path write() const {
-        const auto path = directory_ / "processor.jsfx";
-        std::ofstream file(path, std::ios::binary);
-        file.write(reinterpret_cast<const char*>(embedded::source), sizeof(embedded::source));
-        file.close();
-        if (!file)
-            throw std::runtime_error("Could not write the embedded JSFX source");
-        return path;
+        for (const auto& source : embedded::sources) {
+            std::ofstream file(directory_ / source.name, std::ios::binary);
+            file.write(reinterpret_cast<const char*>(source.bytes.data()),
+                       static_cast<std::streamsize>(source.bytes.size()));
+            file.close();
+            if (!file)
+                throw std::runtime_error("Could not stage an embedded JSFX source file");
+        }
+        return directory_ / embedded::sources.front().name;
     }
 
 private:
@@ -56,7 +58,7 @@ public:
         const std::unique_ptr<ysfx_config_t, decltype(&ysfx_config_free)> config{
             ysfx_config_new(), ysfx_config_free};
         Runtime next{ysfx_new(config.get()), ysfx_free};
-        SourceFile source;
+        SourceFiles source;
         const auto path = source.write().u8string();
         if (!ysfx_load_file(next.get(), reinterpret_cast<const char*>(path.c_str()), 0) ||
             ysfx_get_num_inputs(next.get()) != spec.channels ||

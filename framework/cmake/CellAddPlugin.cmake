@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 # Turn a portable JSFX source into the same PROCESSOR target the native
 # format helpers use. The project supplies its own ysfx runtime target.
 function(cell_add_jsfx_processor target)
-    cmake_parse_arguments(PARSE_ARGV 1 J "" "SCRIPT;YSFX_TARGET;YSFX_VALIDATOR;ID;NAME;VENDOR;VERSION;LV2_URI" "")
+    cmake_parse_arguments(PARSE_ARGV 1 J "" "SCRIPT;IMPORT_ROOT;YSFX_TARGET;YSFX_VALIDATOR;ID;NAME;VENDOR;VERSION;LV2_URI" "")
     if(J_UNPARSED_ARGUMENTS OR J_KEYWORDS_MISSING_VALUES OR NOT J_SCRIPT OR
        NOT J_NAME OR NOT J_VENDOR OR NOT J_ID MATCHES "^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)+$")
         message(FATAL_ERROR "cell_add_jsfx_processor requires SCRIPT, ID, NAME and VENDOR")
@@ -33,16 +33,19 @@ function(cell_add_jsfx_processor target)
     get_filename_component(script "${J_SCRIPT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
     set(generated "${CMAKE_CURRENT_BINARY_DIR}/${target}-jsfx")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${script}" "${generator}")
+    set(source_arguments)
+    if(J_IMPORT_ROOT)
+        get_filename_component(import_root "${J_IMPORT_ROOT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        list(APPEND source_arguments "--import-root=${import_root}")
+    endif()
+    if(J_YSFX_VALIDATOR)
+        list(APPEND source_arguments "--validator=${J_YSFX_VALIDATOR}")
+    endif()
     execute_process(COMMAND "${Python3_EXECUTABLE}" "${generator}" "${script}" "${generated}"
         "--id=${J_ID}" "--name=${J_NAME}" "--vendor=${J_VENDOR}" "--version=${J_VERSION}"
-        ${lv2_arguments} COMMAND_ERROR_IS_FATAL ANY)
-    if(J_YSFX_VALIDATOR)
-        execute_process(COMMAND "${J_YSFX_VALIDATOR}" --no-gfx --no-serialize "${script}"
-            OUTPUT_VARIABLE validation ERROR_VARIABLE validation RESULT_VARIABLE validation_result)
-        if(NOT validation_result STREQUAL "0")
-            message(FATAL_ERROR "JSFX validation failed for ${script} (${validation_result})\n${validation}")
-        endif()
-    endif()
+        ${source_arguments} ${lv2_arguments} COMMAND_ERROR_IS_FATAL ANY)
+    file(STRINGS "${generated}/dependencies.txt" source_dependencies ENCODING UTF-8)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${source_dependencies})
 
     add_library(${target} STATIC "${adapters}/jsfx.cpp")
     target_include_directories(${target} PRIVATE "${generated}")

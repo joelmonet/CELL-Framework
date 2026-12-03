@@ -75,6 +75,7 @@ def qualify(stage, options):
     effects.mkdir(parents=True)
     plugins.mkdir()
     shutil.copy2(source / "CellTempoDelay.jsfx", effects)
+    shutil.copytree(source / "delay", effects / "delay")
     config = profile / "reaper.ini"
     seed = options.profile_ini.read_text(encoding="utf-8") if options.profile_ini else "[reaper]\n"
     # Preserve the key names from the optional seed INI.

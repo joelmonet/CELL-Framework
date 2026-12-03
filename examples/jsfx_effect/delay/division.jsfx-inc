@@ -1,0 +1,7 @@
+// Original Cell Framework implementation; see LICENSE.
+import clock.jsfx-inc
+
+@init
+function cell_delay_frames(rate, bpm, division, capacity) (
+    min(capacity - 1, max(1, floor(rate * cell_beat_seconds(bpm) * (2 ^ (division - 1)) + 0.5)));
+);
