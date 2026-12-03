@@ -36,6 +36,29 @@ a different sample rate. The example has these CMake switches.
 | AUv3 extension | `CELL_JSFX_AUV3=ON` |
 | AAX | `CELL_JSFX_AAX_SDK=/path/to/aax-sdk` |
 
+## Check a saved REAPER session
+
+The example also builds **Cell JSFX Tempo Delay** for CLAP and, when its
+SDK is supplied, VST3. On Linux, configure the example with
+`CELL_JSFX_REAPER_EXECUTABLE=/path/to/REAPER/reaper` to enable a
+release test. Run it in a desktop session or under Xvfb with a working
+REAPER installation. If your installation needs a prepared profile to
+run unattended, pass `CELL_JSFX_REAPER_PROFILE_INI=/path/to/reaper.ini`.
+The test copies settings into a temporary profile and uses dummy audio.
+
+```sh
+ctest --test-dir build-jsfx -C Release -L jsfx --output-on-failure --no-tests=error
+```
+
+The test saves and reopens one project for each format. It uses a
+quarter-note delay saved from an eighth-note factory default, a tempo
+change from 120 to 90 BPM, and a stepped wet-mix envelope. It compares
+the rendered stereo impulses with their expected positions and levels,
+then compares the plug-in renders with native JSFX. The limits are
+`2e-6` peak and `2e-7` RMS sample error. Run
+`reaper_tempo_check.py --help` for an option to retain the project files,
+renders and logs.
+
 ## Use your own effect
 
 Provide a position-independent ysfx CMake target for the destination

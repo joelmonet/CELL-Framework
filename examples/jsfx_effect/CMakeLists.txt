@@ -53,8 +53,16 @@ set(CELL_JSFX_AAX_SDK "" CACHE PATH "Separately supplied Avid AAX SDK")
 set(CELL_JSFX_VST3_SDK "" CACHE PATH "Complete official VST3 SDK checkout")
 set(CELL_JSFX_LV2_SDK "" CACHE PATH "LV2 SDK include root")
 set(CELL_JSFX_LADSPA_INCLUDE_DIR "" CACHE PATH "Legacy format header directory")
+set(delay_id org.cellframework.example.jsfx.tempodelay)
+set(delay_name "Cell JSFX Tempo Delay")
+if(CELL_JSFX_CLAP OR CELL_JSFX_VST3_SDK)
+    cell_add_jsfx_processor(cell_jsfx_tempo_delay SCRIPT CellTempoDelay.jsfx
+        ID "${delay_id}" NAME "${delay_name}" VENDOR "Cell Framework")
+endif()
 if(CELL_JSFX_CLAP)
     cell_add_clap_plugin(CellJsfxTrim_CLAP PROCESSOR cell_jsfx_trim ID "${effect_id}" NAME "${effect_name}")
+    cell_add_clap_plugin(CellJsfxTempoDelay_CLAP PROCESSOR cell_jsfx_tempo_delay
+        ID "${delay_id}" NAME "${delay_name}")
 endif()
 if(CELL_JSFX_VST2)
     cell_add_vst2_plugin(CellJsfxTrim_VST2 VST2_EXPERIMENTAL PROCESSOR cell_jsfx_trim
@@ -71,6 +79,8 @@ if(CELL_JSFX_VST3_SDK)
     endif()
     cell_add_vst3_plugin(CellJsfxTrim_VST3 PROCESSOR cell_jsfx_trim ID "${effect_id}"
         NAME "${effect_name}" COMPANY "Cell Framework" CATEGORIES "Fx|Tools")
+    cell_add_vst3_plugin(CellJsfxTempoDelay_VST3 PROCESSOR cell_jsfx_tempo_delay ID "${delay_id}"
+        NAME "${delay_name}" COMPANY "Cell Framework" CATEGORIES "Fx|Delay")
 endif()
 if(CELL_JSFX_LV2_SDK)
     cell_add_lv2_plugin(CellJsfxTrim_LV2 PROCESSOR cell_jsfx_trim URI "${effect_uri}" LV2_SDK "${CELL_JSFX_LV2_SDK}")
@@ -100,4 +110,25 @@ if(CELL_JSFX_AAX_SDK)
     cell_add_aax_plugin(CellJsfxTrim_AAX PROCESSOR cell_jsfx_trim ID "${effect_id}.aax"
         NAME "${effect_name}" AAX_SDK "${CELL_JSFX_AAX_SDK}" AAX_MANUFACTURER_ID 0x43656C6C
         AAX_PRODUCT_ID 0x4A665854 AAX_MONO_ID 0x4A664D6F AAX_STEREO_ID 0x4A665374 AAX_CHUNK_ID 0x4A665376)
+endif()
+
+set(CELL_JSFX_REAPER_EXECUTABLE "" CACHE FILEPATH "Optional REAPER executable for saved-project qualification")
+set(CELL_JSFX_REAPER_PROFILE_INI "" CACHE FILEPATH "Optional REAPER INI template for unattended qualification")
+if(CELL_JSFX_REAPER_EXECUTABLE)
+    if(NOT TARGET CellJsfxTempoDelay_CLAP OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR CMAKE_CROSSCOMPILING)
+        message(FATAL_ERROR "The REAPER tempo test requires a native Linux build with CELL_JSFX_CLAP enabled")
+    endif()
+    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+    set(reaper_arguments --reaper "${CELL_JSFX_REAPER_EXECUTABLE}"
+        --clap "$<TARGET_FILE:CellJsfxTempoDelay_CLAP>")
+    if(TARGET CellJsfxTempoDelay_VST3)
+        get_target_property(vst3_bundle CellJsfxTempoDelay_VST3 SMTG_PLUGIN_PACKAGE_PATH)
+        list(APPEND reaper_arguments --vst3 "${vst3_bundle}")
+    endif()
+    if(CELL_JSFX_REAPER_PROFILE_INI)
+        list(APPEND reaper_arguments --profile-ini "${CELL_JSFX_REAPER_PROFILE_INI}")
+    endif()
+    add_test(NAME cell_jsfx_reaper_tempo COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/reaper_tempo_check.py" ${reaper_arguments})
+    set_tests_properties(cell_jsfx_reaper_tempo PROPERTIES LABELS "release;jsfx" TIMEOUT 300)
 endif()

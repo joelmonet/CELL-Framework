@@ -177,6 +177,8 @@ FILES = {
     'examples/reaper_session_link/Cell Session Send.jsfx', 'examples/reaper_session_link/Cell Session Receive.jsfx',
     'tools/embed_jsfx.py', 'src/formats/jsfx.cpp', 'framework/JSFX-CONVERSION.md',
     'examples/jsfx_effect/CMakeLists.txt', 'examples/jsfx_effect/CellTrim.jsfx', 'examples/jsfx_effect/render_check.cpp',
+    'examples/jsfx_effect/CellTempoDelay.jsfx', 'examples/jsfx_effect/reaper_tempo_check.py',
+    'examples/jsfx_effect/reaper_tempo_setup.lua',
     'tests/latest_exchange_tests.cpp',
     'tests/callback_gate_tests.cpp',
     'src/read_ahead.cpp', 'tests/read_ahead_tests.cpp',

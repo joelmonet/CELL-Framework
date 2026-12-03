@@ -295,7 +295,10 @@ install(FILES
 install(FILES
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CMakeLists.txt"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTrim.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTempoDelay.jsfx"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/reaper_tempo_check.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/reaper_tempo_setup.lua"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/jsfx_effect")
 if(CELL_SDK_EXPRESSIVE_MIDI_PROBE)
     add_executable(cell_android_expression_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/android_expression_tests.cpp")
