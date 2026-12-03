@@ -1,0 +1,102 @@
+# Build JSFX effects as CELL plug-ins
+
+`cell_add_jsfx_processor` bundles a portable JSFX effect with the CELL C++
+processor interface. CELL's format adapters supply host discovery, audio I/O,
+parameter automation and saved parameter state. The effect executes in ysfx's
+EEL2 engine. The build embeds the script in each plug-in, so the original
+`.jsfx` file can stay in the source project.
+
+## Build the example
+
+Build and install the CELL SDK first. Use a complete
+[ysfx checkout](https://github.com/jpcima/ysfx) with its dependencies
+initialized. The example uses the static runtime and disables ysfx's plug-in
+and graphics builds.
+
+```sh
+cmake -S /path/to/cell-sdk/share/cell/examples/jsfx_effect -B build-jsfx \
+  -DCMAKE_PREFIX_PATH=/path/to/cell-sdk \
+  -DCELL_YSFX_SOURCE=/path/to/ysfx -DCMAKE_BUILD_TYPE=Release
+cmake --build build-jsfx --config Release
+ctest --test-dir build-jsfx -C Release --output-on-failure
+```
+
+The default build produces a CLAP effect. The render check covers sparse
+slider IDs, a sample-offset edit, named choices, and reopening CELL state at
+a different sample rate. The example has these CMake switches.
+
+| Format | Extra settings |
+| --- | --- |
+| VST3 | `CELL_JSFX_VST3_SDK=/path/to/vst3sdk` |
+| VST 2.4 experimental | `CELL_JSFX_VST2=ON` |
+| LV2 | `CELL_JSFX_LV2_SDK=/path/to/lv2` |
+| LADSPA | `CELL_JSFX_LADSPA_INCLUDE_DIR=/path/to/headers` |
+| DSSI | `CELL_JSFX_DSSI=ON` and the LADSPA, DSSI and ALSA headers |
+| AU | `CELL_JSFX_AU_SDK=/path/to/AudioUnitSDK` |
+| AUv3 extension | `CELL_JSFX_AUV3=ON` |
+| AAX | `CELL_JSFX_AAX_SDK=/path/to/aax-sdk` |
+
+## Use your own effect
+
+Provide a position-independent ysfx CMake target for the destination
+platform. By default the helper links `ysfx::ysfx`. Use `YSFX_TARGET` if your
+target has a different name. Python 3 is required during configuration.
+Pass `YSFX_VALIDATOR /path/to/ysfx_tool` to compile-check EEL2 during
+configuration, including when cross-compiling. Use a host executable
+built from the same ysfx revision as the linked runtime.
+
+```cmake
+find_package(Cell CONFIG REQUIRED COMPONENTS Core Wrappers)
+# Define or import the ysfx::ysfx target before calling the helper.
+cell_add_jsfx_processor(my_delay SCRIPT "My Delay.jsfx"
+    ID com.example.delay NAME "My Delay" VENDOR "Example Audio"
+    VERSION 1.0.0 LV2_URI https://example.com/plugins/delay)
+cell_add_clap_plugin(MyDelay_CLAP PROCESSOR my_delay
+    ID com.example.delay NAME "My Delay")
+cell_add_lv2_plugin(MyDelay_LV2 PROCESSOR my_delay
+    URI https://example.com/plugins/delay LV2_SDK "${LV2_SDK}")
+```
+
+The same `PROCESSOR` target can be used by CELL's VST3, VST 2.4, AU,
+AUv3, AAX, LADSPA and DSSI helpers, or linked into a CELL standalone
+application. Each target keeps the usual format SDK, architecture, ID
+and signing requirements. The example defaults to portable ysfx code
+on Apple. Embed an AUv3 extension in a signed containing app before
+installing it. Qualify the resulting bundle in the target host before distribution.
+
+LV2 metadata is generated from the pins and sliders when `LV2_URI` is
+set. Omit `DESCRIPTION` from `cell_add_lv2_plugin` to use that metadata
+with the same URI. Slider numbers 1–64 become CELL parameter IDs and
+`sliderN` keys. Preserve the numbers and the destination plug-in's
+format IDs once you ship it. CELL projects and presets save slider values
+through its standard state codec. REAPER project and preset import is
+outside this converter's profile.
+
+During activation, CELL stages the embedded script in a temporary
+directory, compiles the DSP, and deletes the staged file. The audio
+callback reuses the compiled processor, applying changed parameters and
+the host's tempo, time signature and transport position where supplied.
+Updates can split a host block at an automation point. Test effects that
+depend on the exact timing of `@block` or the value of `samplesblock`.
+
+## Portable DSP profile
+
+The supported profile is a UTF-8, self-contained mono or stereo audio
+effect with matching input and output counts. It accepts `@init`,
+`@slider`, `@block` and `@sample`, plus visible numeric sliders and
+integer choices. Plug-ins can use the host's generic controls or a CELL
+Designer editor. Imports, file-backed sliders, MIDI, `@gfx`,
+`@serialize`, REAPER shared memory, script-generated host automation,
+and delay compensation are excluded. Configuration diagnoses these
+constructs and unsupported metadata. Use ysfx's tool and run the
+generated plug-in before release to catch EEL2 compilation errors.
+
+Only bundle scripts you own or are authorized to redistribute. Treat
+embedded scripts as trusted DSP code. The profile checker provides
+portability diagnostics. It does not sandbox EEL2 or guarantee callback
+deadlines. Profile the specific effect, especially when it uses EEL2 RAM
+or expensive processing. Preserve the notices for the linked runtime
+and its dependencies in your distribution.
+
+For a JSFX that needs to stay inside REAPER and exchange control values
+with CELL plug-ins, use the [Session Link bridge](JSFX-SESSION-LINK.md).

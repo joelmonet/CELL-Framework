@@ -13,6 +13,7 @@ option(CELL_SDK_WEBVIEW "Build optional native system WebView hosting" OFF)
 option(CELL_SDK_EXAMPLES "Build the independent SDK examples" OFF)
 option(CELL_SDK_AUV3_EXAMPLE "Build the Apple AUv3 reference effect and its containing app" OFF)
 option(CELL_SDK_TESTS "Build framework contract/header checks" OFF)
+option(CELL_SDK_REAPER_SESSION_LINK "Build the optional REAPER JSFX Session Link extension" OFF)
 option(CELL_SDK_AUDIO_DEVICE "Build optional device I/O using a supplied miniaudio header" OFF)
 option(CELL_SDK_NETWORK_AUTH "Build authenticated UDP audio sessions with OpenSSL Crypto" OFF)
 option(CELL_SDK_KSP "Build the independent bounded KSP language runtime" ON)
@@ -222,6 +223,7 @@ if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Window
     install(TARGETS cell-doctor-clap cell-release-clap RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 set_property(GLOBAL PROPERTY CELL_RESOURCE_EMBED_SCRIPT "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py")
+set_property(GLOBAL PROPERTY CELL_JSFX_GENERATOR "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake")
 if(CELL_SDK_AUV3_EXAMPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -276,6 +278,25 @@ if(CELL_SDK_EXAMPLES)
     endif()
 endif()
 option(CELL_SDK_EXPRESSIVE_MIDI_PROBE "Build the recorded MIDI 2.0 device queue probe" ${CELL_SDK_TESTS})
+set(cell_reaper_example "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/reaper_session_link")
+if(CELL_SDK_REAPER_SESSION_LINK)
+    add_subdirectory("${cell_reaper_example}" reaper-session-link)
+    install(TARGETS reaper_cell_session_link
+        LIBRARY DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link")
+endif()
+install(FILES
+    "${cell_reaper_example}/CMakeLists.txt"
+    "${cell_reaper_example}/extension.cpp"
+    "${cell_reaper_example}/Cell Session Link.lua"
+    "${cell_reaper_example}/Cell Session Send.jsfx"
+    "${cell_reaper_example}/Cell Session Receive.jsfx"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link")
+install(FILES
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CMakeLists.txt"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTrim.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/jsfx_effect")
 if(CELL_SDK_EXPRESSIVE_MIDI_PROBE)
     add_executable(cell_android_expression_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/android_expression_tests.cpp")
     target_link_libraries(cell_android_expression_tests PRIVATE Cell::Core)
@@ -705,6 +726,7 @@ install(DIRECTORY "${CELL_FRAMEWORK_SOURCE_ROOT}/include/cell" DESTINATION "${CM
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/CellConfigVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
@@ -722,6 +744,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/webview2_plugin.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/cocoa_web_editor.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/jsfx.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2_abi.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/aax.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/au.cpp"

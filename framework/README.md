@@ -171,6 +171,10 @@ Developers with the original SDK can supply it using `VST2_SDK`.
 AAX requires the Avid SDK, matching library, explicit
 manufacturer/product/type/chunk IDs, native host tests and applicable signing.
 
+Use the [JSFX conversion guide](JSFX-CONVERSION.md) to package a self-contained
+EEL2 effect with the native wrappers. The [REAPER JSFX Session Link bridge](JSFX-SESSION-LINK.md)
+connects JSFX running inside REAPER to other CELL plug-ins.
+
 ## Threading and ownership
 
 Use [session links](SESSION-LINKS.md) to pass an envelope, meter, or control

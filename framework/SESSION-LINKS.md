@@ -7,6 +7,9 @@ Linked plug-ins can live in separate format modules or host processes on
 the same desktop when the host allows shared memory. The platform path
 covers Linux, macOS and Windows.
 
+Use the [REAPER JSFX bridge](JSFX-SESSION-LINK.md) to exchange normalized
+values with JSFX through a Lua relay.
+
 Possible uses include a level meter on another track, an envelope
 from a kick track for ducking, or a shared macro for a group of plug-ins.
 A publisher sends up to 64 bytes per update. A receiver gets the latest

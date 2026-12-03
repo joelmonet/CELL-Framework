@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <cell/process.hpp>
-#include <cell/session_link.hpp>
+#include <cell/session_scalar.hpp>
 #include "allocation_watch.hpp"
 #include <atomic>
 #include <chrono>
@@ -110,6 +110,10 @@ void testLink(const char* path) {
           message.size == 0 && message.samplePosition == noSamplePosition &&
           std::all_of(message.data.begin(), message.data.end(), [](auto byte) { return byte == std::byte{}; }),
           "A short publication retained old payload bytes or a clock");
+    check(!decodeScalar(message) && !publishScalar(*publisher, std::numeric_limits<float>::quiet_NaN()) &&
+          !publishScalar(*publisher, -0.1f) && !publishScalar(*publisher, 1.1f), "Accepted an invalid JSFX scalar");
+    check(publishScalar(*publisher, .375f, 960) && peer->read(message) == ReadResult::updated &&
+          decodeScalar(message) == .375f && message.samplePosition == 960, "The normalized scalar did not round-trip");
     publisher.reset();
     check(peer->read(message) == ReadResult::closed && !Subscriber::connect(token),
           "A clean close left the link usable");

@@ -1,0 +1,103 @@
+cmake_minimum_required(VERSION 3.24)
+project(CellJsfxEffect VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT TARGET Cell::Core)
+    find_package(Cell CONFIG REQUIRED COMPONENTS Core Wrappers)
+endif()
+set(CELL_YSFX_SOURCE "" CACHE PATH "Complete ysfx source checkout")
+if(NOT TARGET ysfx::ysfx)
+    if(NOT EXISTS "${CELL_YSFX_SOURCE}/include/ysfx.h")
+        message(FATAL_ERROR "Set CELL_YSFX_SOURCE to a complete ysfx checkout with its dependencies")
+    endif()
+    set(YSFX_PLUGIN OFF)
+    set(YSFX_GFX OFF)
+    set(YSFX_TESTS OFF)
+    set(YSFX_TOOLS OFF)
+    if(APPLE AND NOT DEFINED YSFX_PORTABLE)
+        set(YSFX_PORTABLE ON)
+    endif()
+    # The upstream nested build resolves this optional check from the top
+    # source directory. Perform the same check from the ysfx checkout.
+    set(ysfx_check "${CELL_YSFX_SOURCE}/cmake/ValidateSHA512.cmake")
+    if(EXISTS "${ysfx_check}")
+        execute_process(COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_FILE=${CELL_YSFX_SOURCE}/thirdparty/WDL/source/WDL/eel2/asm-nseel-x64-sse.asm"
+            "-DCHECKSUM_FILE=${CELL_YSFX_SOURCE}/sources/eel2-gas/sources/ref-hash-sha512.txt"
+            -DTEXT_MODE=ON -P "${ysfx_check}" COMMAND_ERROR_IS_FATAL ANY)
+        set(YSFX_SKIP_CHECKSUM ON)
+    endif()
+    add_subdirectory("${CELL_YSFX_SOURCE}" ysfx EXCLUDE_FROM_ALL)
+endif()
+
+set(effect_id org.cellframework.example.jsfx.trim)
+set(effect_uri https://cellframework.org/examples/jsfx-trim)
+set(effect_name "Cell JSFX Trim")
+cell_add_jsfx_processor(cell_jsfx_trim SCRIPT CellTrim.jsfx
+    ID "${effect_id}" NAME "${effect_name}" VENDOR "Cell Framework" LV2_URI "${effect_uri}")
+
+enable_testing()
+add_executable(cell_jsfx_render_check render_check.cpp)
+target_link_libraries(cell_jsfx_render_check PRIVATE cell_jsfx_trim)
+add_test(NAME cell_jsfx_render_check COMMAND cell_jsfx_render_check)
+
+set(cell_jsfx_default_clap ON)
+if(CMAKE_SYSTEM_NAME MATCHES "^(iOS|Android)$")
+    set(cell_jsfx_default_clap OFF)
+endif()
+option(CELL_JSFX_CLAP "Build the CLAP example" ${cell_jsfx_default_clap})
+option(CELL_JSFX_AUV3 "Build the Apple AUv3 extension" OFF)
+option(CELL_JSFX_VST2 "Build the experimental VST2 example" OFF)
+option(CELL_JSFX_DSSI "Build the Linux DSSI example" OFF)
+set(CELL_JSFX_AU_SDK "" CACHE PATH "Apple AudioUnitSDK checkout")
+set(CELL_JSFX_AAX_SDK "" CACHE PATH "Separately supplied Avid AAX SDK")
+set(CELL_JSFX_VST3_SDK "" CACHE PATH "Complete official VST3 SDK checkout")
+set(CELL_JSFX_LV2_SDK "" CACHE PATH "LV2 SDK include root")
+set(CELL_JSFX_LADSPA_INCLUDE_DIR "" CACHE PATH "Legacy format header directory")
+if(CELL_JSFX_CLAP)
+    cell_add_clap_plugin(CellJsfxTrim_CLAP PROCESSOR cell_jsfx_trim ID "${effect_id}" NAME "${effect_name}")
+endif()
+if(CELL_JSFX_VST2)
+    cell_add_vst2_plugin(CellJsfxTrim_VST2 VST2_EXPERIMENTAL PROCESSOR cell_jsfx_trim
+        ID "${effect_id}" NAME "${effect_name} VST2" VST2_ID 0x436A5472)
+endif()
+if(CELL_JSFX_VST3_SDK)
+    if(NOT TARGET sdk)
+        set(SMTG_ENABLE_VST3_PLUGIN_EXAMPLES OFF)
+        set(SMTG_ENABLE_VST3_HOSTING_EXAMPLES OFF)
+        set(SMTG_ENABLE_VSTGUI_SUPPORT OFF)
+        set(SMTG_CREATE_PLUGIN_LINK OFF)
+        set(SMTG_RUN_VST_VALIDATOR OFF)
+        add_subdirectory("${CELL_JSFX_VST3_SDK}" vst3sdk EXCLUDE_FROM_ALL)
+    endif()
+    cell_add_vst3_plugin(CellJsfxTrim_VST3 PROCESSOR cell_jsfx_trim ID "${effect_id}"
+        NAME "${effect_name}" COMPANY "Cell Framework" CATEGORIES "Fx|Tools")
+endif()
+if(CELL_JSFX_LV2_SDK)
+    cell_add_lv2_plugin(CellJsfxTrim_LV2 PROCESSOR cell_jsfx_trim URI "${effect_uri}" LV2_SDK "${CELL_JSFX_LV2_SDK}")
+endif()
+if(CELL_JSFX_LADSPA_INCLUDE_DIR)
+    cell_add_ladspa_plugin(CellJsfxTrim_LADSPA PROCESSOR cell_jsfx_trim
+        INCLUDE_DIR "${CELL_JSFX_LADSPA_INCLUDE_DIR}" LABEL cell_jsfx_trim UNIQUE_ID 1313321)
+endif()
+if(CELL_JSFX_DSSI)
+    cell_add_ladspa_plugin(CellJsfxTrim_DSSI DSSI PROCESSOR cell_jsfx_trim
+        INCLUDE_DIR "${CELL_JSFX_LADSPA_INCLUDE_DIR}" LABEL cell_jsfx_trim UNIQUE_ID 1313321)
+endif()
+if(CELL_JSFX_AU_SDK)
+    cell_add_au_plugin(CellJsfxTrim_AU PROCESSOR cell_jsfx_trim ID "${effect_id}.au"
+        NAME "${effect_name}" COMPANY "Cell Framework" AU_SDK "${CELL_JSFX_AU_SDK}"
+        AU_SUBTYPE CjTr AU_MANUFACTURER Cell)
+endif()
+if(CELL_JSFX_AUV3)
+    enable_language(OBJCXX)
+    cell_add_auv3_plugin(CellJsfxTrim_AUv3 PROCESSOR cell_jsfx_trim ID "${effect_id}.auv3"
+        NAME "${effect_name}" COMPANY "Cell Framework" AU_SUBTYPE CjT3 AU_MANUFACTURER Cell)
+endif()
+if(CELL_JSFX_AAX_SDK)
+    if(APPLE)
+        enable_language(OBJCXX)
+    endif()
+    cell_add_aax_plugin(CellJsfxTrim_AAX PROCESSOR cell_jsfx_trim ID "${effect_id}.aax"
+        NAME "${effect_name}" AAX_SDK "${CELL_JSFX_AAX_SDK}" AAX_MANUFACTURER_ID 0x43656C6C
+        AAX_PRODUCT_ID 0x4A665854 AAX_MONO_ID 0x4A664D6F AAX_STEREO_ID 0x4A665374 AAX_CHUNK_ID 0x4A665376)
+endif()

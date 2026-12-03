@@ -1,0 +1,27 @@
+desc:Cell Session Send
+// SPDX-License-Identifier: Apache-2.0
+options:gmem=CellSessionLink_v1
+slider1:0<0,65535,1>Link slot (0 = disconnected)
+slider2:0<0,1,1{Stereo peak,Macro}>Source
+slider3:1<0,1,0.001>Macro value
+in_pin:Left
+in_pin:Right
+out_pin:Left
+out_pin:Right
+
+@init
+radix = 16777216;
+peak = 0;
+
+@block
+slider1 >= 1 && slider1 <= 65535 ? (
+    address = 2 * floor(slider1);
+    packed = atomic_get(gmem[address]);
+    revision = (floor(packed / radix) % (radix - 1)) + 1;
+    value = min(1, max(0, slider2 == 0 ? peak : slider3));
+    atomic_set(gmem[address], revision * radix + floor(value * (radix - 1) + 0.5));
+);
+peak = 0;
+
+@sample
+slider2 == 0 ? peak = max(peak, max(abs(spl0), abs(spl1)));
