@@ -72,7 +72,7 @@ jobs:
           check plutil -lint "$plist"
           executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
           check test "$bundle/Contents/MacOS/$executable" = "$binary"
-          check xcrun lipo -verify_arch "$CELL_ARCH" "$binary"
+          check xcrun lipo "$binary" -verify_arch "$CELL_ARCH"
       - name: Run the legacy host smoke test
         run: |
           ctest --test-dir "$RUNNER_TEMP/vst2-build" -C Release \
