@@ -1,0 +1,43 @@
+name: Cell script plug-in release
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  script-plugins:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jpcima/ysfx
+          ref: 8077347ccf4115567aed81400281dca57acbb0cc
+          path: ci-ysfx
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: ci-vst3
+          submodules: recursive
+          persist-credentials: false
+      - name: Verify source conversion and build the SDK
+        run: |
+          python3 tests/test_embed_jsfx.py
+          python3 tests/test_embed_lua.py
+          cmake -S framework -B "$RUNNER_TEMP/cell-sdk-build" -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cell-sdk-build" --parallel 3
+          cmake --install "$RUNNER_TEMP/cell-sdk-build" --prefix "$RUNNER_TEMP/cell-sdk"
+      - name: Build and qualify native scripts against the installed SDK
+        run: |
+          cmake -S "$RUNNER_TEMP/cell-sdk/share/cell/examples/jsfx_effect" -B "$RUNNER_TEMP/cell-scripts" \
+            -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/cell-sdk" \
+            "-DCELL_YSFX_SOURCE=$GITHUB_WORKSPACE/ci-ysfx" "-DCELL_JSFX_VST3_SDK=$GITHUB_WORKSPACE/ci-vst3"
+          cmake --build "$RUNNER_TEMP/cell-scripts" --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/cell-scripts" --output-on-failure --no-tests=error

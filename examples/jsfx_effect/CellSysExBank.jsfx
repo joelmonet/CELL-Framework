@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: Apache-2.0
+desc:Cell JSFX SysEx Bank
+slider1:1<0,2,0.015625>Trim
+
+@init
+bank = 0;
+packet = 64;
+capacity = 1024;
+// Reserve the JSFX RAM page before the first audio callback.
+packet[capacity - 1] = 0;
+!initialized ? (
+  initialized = 1;
+  program = 0;
+  index = 0;
+  loop(4, bank[index] = 64; index += 1;);
+);
+
+@serialize
+file_var(0, program);
+file_mem(0, bank, 4);
+program = max(0, min(3, floor(program)));
+
+@block
+while ((length = midirecv_buf(offset, packet, capacity)) > 0) (
+  is_cell = length >= 6 && packet[0] == 0xf0 && packet[1] == 0x7d &&
+            packet[2] == 0x43 && packet[3] == 0x4c;
+  is_cell ? (
+    command = packet[4];
+    (command == 1 && length == 11) ? (
+      checksum = (packet[5] + packet[6] + packet[7] + packet[8]) & 0x7f;
+      checksum == packet[9] ? (
+        index = 0;
+        loop(4, bank[index] = packet[5 + index]; index += 1;);
+      );
+    );
+    (command == 2 && length == 6) ? (
+      packet[4] = 1;
+      index = 0;
+      checksum = 0;
+      loop(4, packet[5 + index] = bank[index]; checksum += bank[index]; index += 1;);
+      packet[9] = checksum & 0x7f;
+      packet[10] = 0xf7;
+      midisend_buf(offset, packet, 11);
+    );
+    (command == 3 && length == 7 && packet[5] < 4) ? program = packet[5];
+  ) : (packet[0] != 0xf0 ? midisend_buf(offset, packet, length););
+);
+gain = slider1 * bank[program] / 64;
+
+@sample
+spl0 *= gain;
+spl1 *= gain;

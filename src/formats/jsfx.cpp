@@ -49,13 +49,21 @@ private:
 };
 
 // A ysfx short MIDI record uses three 32-bit fields plus up to three bytes.
-constexpr unsigned midiBytes = 16 * (midi::eventCapacity + 1);
+constexpr unsigned midiBytes = 16 * (midi::eventCapacity + 1) +
+    (embedded::supportsSysEx ? midi::sysExByteCapacity : 0);
 constexpr auto midiOutputCapacity = embedded::producesMidi ? midi::eventCapacity : 0;
 
-struct ShortMidiEvent {
-    std::uint32_t frame{};
-    std::array<std::uint8_t, 3> data{};
-    std::uint8_t size{};
+struct MidiPacket {
+    const std::uint8_t* bytes{};
+    std::uint32_t frame{}, size{};
+
+    MidiEvent event() const noexcept {
+        if constexpr (embedded::supportsSysEx)
+            if (bytes[0] == 0xf0) return MidiEvent::systemExclusive(frame, {bytes, size});
+        MidiEvent message{frame, {}, static_cast<std::uint8_t>(size)};
+        std::copy_n(bytes, size, message.data.begin());
+        return message;
+    }
 };
 
 class JsfxProcessor : public Processor {
@@ -98,19 +106,7 @@ protected:
             return;
 
         applySliders();
-        bool admitted = true;
-        if constexpr (embedded::acceptsMidi) {
-            for (const auto& event : incoming) {
-                if (event.frame >= block.frames || !midi::valid(event)) continue;
-                const auto status = event.data[0] & 0xf0;
-                const auto size = status == 0xc0 || status == 0xd0 ? 2u : 3u;
-                const ysfx_midi_event_t packet{0, event.frame, size, event.data.data()};
-                if (!ysfx_send_midi(effect_.get(), &packet)) {
-                    admitted = false;
-                    break;
-                }
-            }
-        }
+        const auto admitted = sendMidi(incoming, block.frames);
 
         const ysfx_time_info_t time{
             transport.tempoValid ? transport.tempo : 120.0,
@@ -186,31 +182,55 @@ protected:
     std::array<ParameterBank::ReadBinding, embedded::parameters.size()> bindings_{};
 
 private:
+    bool sendMidi(std::span<const MidiEvent> incoming, std::uint32_t frames) noexcept {
+        if constexpr (!embedded::acceptsMidi) return true;
+        midi::SysExBudget sysEx;
+        std::size_t count{};
+        for (const auto& event : incoming) {
+            if (event.frame >= frames) continue;
+            const auto status = event.data[0] & 0xf0;
+            const auto shortSize = status == 0xc0 || status == 0xd0 ? 2u : 3u;
+            auto bytes = std::span(event.data).first(shortSize);
+            if (event.isSysEx()) {
+                if (!embedded::acceptsSysEx || !sysEx.admit(event.sysEx)) continue;
+                bytes = event.sysEx;
+            } else if (!midi::valid(event)) continue;
+
+            const ysfx_midi_event_t packet{0, event.frame, static_cast<unsigned>(bytes.size()), bytes.data()};
+            if (++count > midi::eventCapacity || !ysfx_send_midi(effect_.get(), &packet)) return false;
+        }
+        return true;
+    }
+
     void deliverMidi(midi::Output& output, std::uint32_t frames) noexcept {
-        std::size_t count = 0;
+        midi::SysExBudget sysEx;
+        std::size_t count{};
         ysfx_midi_event_t packet{};
         while (ysfx_receive_midi(effect_.get(), &packet)) {
-            if (count == midiEvents_.size() || packet.bus != 0 || packet.offset >= frames ||
-                packet.size < 2 || packet.size > 3) {
+            if (count == midiEvents_.size() || packet.bus != 0 || packet.offset >= frames || !packet.size) {
                 output.reject();
                 return;
             }
-            ShortMidiEvent event{packet.offset, {}, static_cast<std::uint8_t>(packet.size)};
-            std::copy_n(packet.data, packet.size, event.data.begin());
-            if (!midi::valid({event.frame, event.data, event.size})) {
+            const MidiPacket message{packet.data, packet.offset, packet.size};
+            const bool valid = packet.data[0] == 0xf0
+                ? embedded::supportsSysEx && sysEx.admit({packet.data, packet.size})
+                : packet.size <= 3 && midi::valid(message.event());
+            if (!valid) {
                 output.reject();
                 return;
             }
-            midiEvents_[count++] = event;
+            midiEvents_[count++] = message;
         }
+        // ysfx owns the bytes until the next processing call. Wrappers copy
+        // SysEx output when its lifetime must extend beyond this segment.
         const auto events = std::span(midiEvents_).first(count);
-        if (!std::ranges::is_sorted(events, {}, &ShortMidiEvent::frame) &&
-            !stableFrameSort<ShortMidiEvent>(events, midiOrder_)) {
+        if (!std::ranges::is_sorted(events, {}, &MidiPacket::frame) &&
+            !stableFrameSort<MidiPacket>(events, midiOrder_)) {
             output.reject();
             return;
         }
         for (const auto& event : events)
-            if (!output.push({event.frame, event.data, event.size})) {
+            if (!output.push(event.event())) {
                 output.reject();
                 return;
             }
@@ -228,7 +248,7 @@ private:
     }
 
     std::array<double, embedded::parameters.size()> applied_{};
-    std::array<ShortMidiEvent, midiOutputCapacity> midiEvents_{}, midiOrder_{};
+    std::array<MidiPacket, midiOutputCapacity> midiEvents_{}, midiOrder_{};
     double sampleRate_ = 48000.0;
     bool refreshSliders_ = true;
 };

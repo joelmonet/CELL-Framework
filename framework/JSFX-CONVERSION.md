@@ -154,16 +154,84 @@ input. The audio-only AUv2, LV2, LADSPA and DSSI adapters require
 scripts without MIDI calls. The build reports an unsupported
 combination before producing a plug-in with missing ports.
 
-The buffer is preallocated for up to 4096 short events per processing
-segment. On an invalid output or overflow, the converted effect
-rejects that MIDI batch so the host adapter can clear held notes.
-System messages including SysEx, extra buses, MIDI 2.0, and the JSFX
-buffer and string MIDI APIs are outside this profile.
+The **Cell JSFX MIDI Velocity** example changes note-on velocity and
+preserves note releases and channel messages. Its native CLAP and VST3
+checks exercise release velocity, foreign-port filtering and sample-offset
+automation. The CLAP check also exercises program changes.
 
-The **Cell JSFX MIDI Velocity** example changes note-on velocity
-while letting other channel messages through. Its CLAP host check
-verifies note releases, program changes, foreign-port filtering, and
-sample-offset automation through the plug-in interface.
+### Transfer a SysEx bank
+
+Use `midirecv_buf` and `midisend_buf` for complete MIDI 1.0 SysEx messages
+including their F0 and F7 bytes. The converter detects the calls and
+enables SysEx on the corresponding CLAP, VST3 and AUv3 paths. Use the
+buffer receive call to inspect or consume a dump in the script. Assign
+the receive buffer in `@init` and touch each EEL2 RAM page it spans so
+its first write happens during preparation.
+
+The adapter reserves space for up to 4,096 events and 256 KiB of SysEx
+per processing segment. Each host format can impose its own message
+limit. AUv3's byte callback accepts up to 65,535 bytes in one message.
+Keep scripts within the event and byte budgets and check the return
+value of `midisend_buf`. CELL rejects malformed output and detected
+batch overflow so the host adapter can clear held notes. The portable
+profile supports one bus, framed SysEx and MIDI 1.0 channel messages.
+
+**Cell JSFX SysEx Bank** stores four gain presets in its private state.
+The fixture uses the 7D non-commercial manufacturer ID. It consumes a
+checksummed bank, accepts a slot recall command, and emits the current
+bank on request. Recall applies during the script's `@block` processing.
+The replies preserve the request's sample offset. The installed
+example's CTest suite generates a dump and checks both formats through
+their native host interfaces.
+
+Generate a different dump and pass it to the same probes.
+
+```sh
+python3 /path/to/examples/jsfx_effect/make_bank_dump.py trim.syx --gains 24 48 80 120
+build-jsfx/cell_jsfx_midi_clap_check \
+  "build-jsfx/Cell JSFX SysEx Bank.clap" "build-jsfx/Cell JSFX SysEx Bank.clap" --dump trim.syx
+build-jsfx/cell_jsfx_midi_vst3_check \
+  "build-jsfx/VST3/Release/Cell JSFX SysEx Bank.vst3" --dump trim.syx
+```
+
+Those paths are for a single-config Linux build. On macOS the CLAP probe
+takes the path to the executable inside the bundle first and the bundle
+path second.
+
+## Convert a numeric Lua effect
+
+`cell_add_lua_processor` compiles a small Lua source profile into the
+same EEL2 processor used by the JSFX converter. The build uses the existing
+Python requirement. The plug-in runs through the same format adapters
+and real-time engine with no Lua VM.
+
+```cmake
+cell_add_lua_processor(my_effect SCRIPT MyEffect.lua
+    ID org.example.myeffect NAME "My Effect" VENDOR "Example")
+cell_add_clap_plugin(MyEffect_CLAP PROCESSOR my_effect
+    ID org.example.myeffect NAME "My Effect")
+```
+
+The profile accepts numeric assignments, comparisons, arithmetic,
+`if` and `else`, `while`, and a few numeric functions from `math`.
+Define `function process_sample()` and optionally `init()` and
+`process_block()`. The host supplies `audio.left`, `audio.right`,
+`sample_rate`, and `block_frames`. Private numeric variables start at
+zero. Conditions use comparisons. Scripts written for REAPER's Lua
+API or a general Lua interpreter require porting to these hooks.
+
+| Declaration or API | Purpose |
+| --- | --- |
+| `-- @slider 1:1<0,2,0.015625>Trim` | Declare a parameter and read its value through `slider1`. |
+| `-- @state program` | Save and restore a private numeric field. |
+| `-- @memory bank 4` | Allocate and save a fixed-size numeric array. Indexes start at zero. Dynamic indexes are floored and clamped to the array bounds. |
+| `midi.receive_buffer()` | Read the next event into the 1,024-byte `midi.buffer`, set `midi.offset`, and return the byte count. |
+| `midi.send_buffer(length)` | Send bytes from index zero at `midi.offset`. |
+
+Keep slider IDs and the order and sizes of saved state declarations
+stable across releases. The `CellSysExBank.lua` example is the Lua version
+of the four-preset effect. Its CLAP and VST3 tests use the same bank dump,
+automation, and state checks as the JSFX version.
 
 ## Portable DSP profile
 

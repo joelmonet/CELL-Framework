@@ -60,6 +60,31 @@ function(cell_add_jsfx_processor target)
     endif()
 endfunction()
 
+# Translate the numeric Lua profile at configure time and reuse the
+# same embedded processor, real-time engine, and native format helpers.
+function(cell_add_lua_processor target)
+    set(options SCRIPT YSFX_TARGET YSFX_VALIDATOR ID NAME VENDOR VERSION LV2_URI)
+    cmake_parse_arguments(PARSE_ARGV 1 L "" "${options}" "")
+    if(L_UNPARSED_ARGUMENTS OR L_KEYWORDS_MISSING_VALUES OR NOT L_SCRIPT)
+        message(FATAL_ERROR "cell_add_lua_processor requires SCRIPT and the standard processor arguments")
+    endif()
+    find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+    get_property(compiler GLOBAL PROPERTY CELL_LUA_COMPILER)
+    get_filename_component(script "${L_SCRIPT}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    set(lowered "${CMAKE_CURRENT_BINARY_DIR}/${target}.lua.jsfx")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${script}" "${compiler}")
+    execute_process(COMMAND "${Python3_EXECUTABLE}" "${compiler}" "${script}" "${lowered}"
+        COMMAND_ERROR_IS_FATAL ANY)
+    list(REMOVE_ITEM options SCRIPT)
+    set(arguments)
+    foreach(option IN LISTS options)
+        if(DEFINED L_${option})
+            list(APPEND arguments "${option}" "${L_${option}}")
+        endif()
+    endforeach()
+    cell_add_jsfx_processor(${target} SCRIPT "${lowered}" ${arguments})
+endfunction()
+
 # The audio-only and input-only adapters must report an incompatible JSFX
 # target before it can be built with missing event ports.
 function(_cell_check_jsfx_midi processor format)

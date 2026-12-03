@@ -76,9 +76,15 @@ class JsfxImports(unittest.TestCase):
         _, _, metadata = collect_sources(entry, self.root)
         self.assertEqual(metadata[-1], {"midirecv", "midisend"})
 
+    def test_detects_buffered_midi(self):
+        entry = self.write("main.jsfx", "@block\nn = midirecv_buf(offs, data, 1024);\n"
+                           "midisend_buf(offs, data, n);\n@sample\n")
+        _, _, metadata = collect_sources(entry, self.root)
+        self.assertEqual(metadata[-1], {"midirecv_buf", "midisend_buf"})
+
     def test_rejects_midi_outside_the_profile(self):
         for statement in ("@block\nmidisyx(0, 10, 3);", "@block\nmidi_bus = 2;",
-                          "@block\nmidisend_buf(0, 0, 3);", "@serialize\nmidirecv(p, a, b);"):
+                          "@block\nmidisend_str(0, #data);", "@serialize\nmidirecv_buf(p, a, b);"):
             entry = self.write("main.jsfx", f"@sample\n{statement}\n")
             with self.subTest(statement=statement), self.assertRaisesRegex(ValueError, "portable DSP profile"):
                 collect_sources(entry, self.root)

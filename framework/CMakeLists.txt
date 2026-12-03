@@ -224,6 +224,7 @@ if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Window
 endif()
 set_property(GLOBAL PROPERTY CELL_RESOURCE_EMBED_SCRIPT "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py")
 set_property(GLOBAL PROPERTY CELL_JSFX_GENERATOR "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py")
+set_property(GLOBAL PROPERTY CELL_LUA_COMPILER "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_lua.py")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake")
 if(CELL_SDK_AUV3_EXAMPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -297,6 +298,11 @@ install(FILES
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTrim.jsfx"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTempoDelay.jsfx"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellMidiVelocity.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellSysExBank.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellSysExBank.lua"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/make_bank_dump.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_fixture.hpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_vst3_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_clap_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/state_check.cpp"
@@ -741,6 +747,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_lua.py"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")

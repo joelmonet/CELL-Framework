@@ -43,7 +43,10 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ('framework/TRANSPORT.md','tests/sdk_transport_consumer/CMakeLists.txt',
                      'tests/sdk_transport_consumer/processor.cpp','tests/sdk_transport_consumer/host.cpp'):
             assert 'Cell-Framework/'+name in names
-        for name in ('examples/jsfx_effect/CellMidiVelocity.jsfx', 'examples/jsfx_effect/midi_clap_check.cpp'):
+        for name in ('examples/jsfx_effect/CellMidiVelocity.jsfx', 'examples/jsfx_effect/midi_clap_check.cpp',
+                     'examples/jsfx_effect/midi_vst3_check.cpp', 'examples/jsfx_effect/midi_fixture.hpp',
+                     'examples/jsfx_effect/CellSysExBank.jsfx', 'examples/jsfx_effect/CellSysExBank.lua',
+                     'examples/jsfx_effect/make_bank_dump.py', 'tools/embed_lua.py', 'tests/test_embed_lua.py'):
             assert 'Cell-Framework/'+name in names
         for name in ('examples/auv3_gain/midi_fixture.hpp', 'examples/auv3_gain/midi_processor.cpp',
                      'examples/auv3_gain/midi_check.mm', 'tests/sdk_transport_consumer/auv3_midi_fx_host.mm',
