@@ -567,6 +567,9 @@ void verifyUmp(AUAudioUnit* unit) {
             event.ump[1] == sequence[2 * i + 1], "AUv3 changed UMP data or sample timing");
     }
     require(captured.count == 3 && captured.words == sequence, "AUv3 output changed UMP order or precision");
+
+    // The render kernel captures host callbacks when resources are allocated.
+    [unit deallocateRenderResources];
     const auto& take = cell::test::expressivePerformance;
     struct TakeCapture {
         std::array<cell::MidiEvent, cell::test::expressivePerformance.size()> events{};
@@ -582,17 +585,21 @@ void verifyUmp(AUAudioUnit* unit) {
             static_cast<std::uint32_t>(time - next), std::span(events->packet[0].words).first(2));
         return noErr;
     };
+    allocate(unit);
+    const auto scheduleTake = unit.scheduleMIDIEventListBlock;
+    require(scheduleTake != nil, "AU host did not provide a MIDI event-list scheduler for the take");
     for (const auto& event : take) {
         MIDIEventList single{};
         const auto words = std::array<UInt32, 2>{event.first, event.second};
         const auto* added = MIDIEventListAdd(&single, sizeof(single), MIDIEventListInit(&single, kMIDIProtocol_2_0),
                                              0, words.size(), words.data());
-        require(added && schedule(next + event.frame, 0, &single) == noErr,
+        require(added && scheduleTake(next + event.frame, 0, &single) == noErr,
             "Could not schedule the shared expressive take in AUv3");
     }
     render(unit, nullptr, next, nil, noErr, unit.renderBlock);
-    require(midiInRange && observedMidiCount == take.size() && returned.count == take.size(),
-        "AUv3 lost events from the shared expressive take");
+    require(midiInRange && observedMidiCount == take.size(),
+        "The AUv3 processor did not receive the complete shared expressive take");
+    require(returned.count == take.size(), "The AUv3 host did not receive the complete shared expressive take");
     std::array<cell::MidiEvent, cell::test::expressivePerformance.size()> processorTake{};
     for (std::size_t i = 0; i < processorTake.size(); ++i) processorTake[i] = observedMidi[i].event;
     require(cell::test::matchesExpressivePerformance(processorTake) &&
