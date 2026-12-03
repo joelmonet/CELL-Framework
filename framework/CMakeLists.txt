@@ -32,6 +32,7 @@ add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/session_link.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/musical_timeline.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/jobs.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/read_ahead.cpp"
@@ -60,6 +61,9 @@ target_include_directories(cell_core PUBLIC
     $<BUILD_INTERFACE:${CELL_FRAMEWORK_SOURCE_ROOT}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(cell_core PUBLIC Threads::Threads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(cell_core PRIVATE rt)
+endif()
 if(CELL_SDK_NETWORK_AUTH)
     find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
     add_library(cell_network_auth STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/network_audio_session.cpp")
@@ -497,6 +501,12 @@ if(CELL_SDK_TESTS)
     add_test(NAME cell_callback_gate COMMAND cell_callback_gate_tests)
     target_link_libraries(cell_latest_exchange_tests PRIVATE Cell::Core)
     add_test(NAME cell_latest_exchange COMMAND cell_latest_exchange_tests)
+    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Darwin)$")
+        add_executable(cell_session_link_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/session_link_tests.cpp")
+        target_link_libraries(cell_session_link_tests PRIVATE Cell::Core)
+        add_test(NAME cell_session_link COMMAND cell_session_link_tests)
+        set_tests_properties(cell_session_link PROPERTIES TIMEOUT 15)
+    endif()
     add_executable(cell_fxp_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/fxp_tests.cpp")
     target_link_libraries(cell_fxp_tests PRIVATE Cell::Core)
     add_test(NAME cell_fxp COMMAND cell_fxp_tests)

@@ -171,6 +171,7 @@ FILES = {
     'assets/CellBrandGrotesk-SemiBold.ttf', 'assets/Rajdhani-SemiBold.ttf',
     'assets/SpaceGrotesk-OFL.txt', 'assets/Rajdhani-OFL.txt', 'assets/BRAND-FONTS.json',
     'src/midi_tools.cpp', 'tests/midi_tools_tests.cpp', 'tests/midi_control_tests.cpp',
+    'src/session_link.cpp', 'tests/session_link_tests.cpp', 'framework/SESSION-LINKS.md',
     'tests/latest_exchange_tests.cpp',
     'tests/callback_gate_tests.cpp',
     'src/read_ahead.cpp', 'tests/read_ahead_tests.cpp',

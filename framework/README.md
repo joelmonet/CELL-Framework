@@ -173,6 +173,9 @@ manufacturer/product/type/chunk IDs, native host tests and applicable signing.
 
 ## Threading and ownership
 
+Use [session links](SESSION-LINKS.md) to pass an envelope, meter, or control
+snapshot between participating plug-in instances.
+
 The audio callback receives prepared buffers, parameter/MIDI events and
 transport. It must not allocate, access files/network, wait on locks or destroy
 retired graphs. Prepare and decode on workers, adopt completed state at a
