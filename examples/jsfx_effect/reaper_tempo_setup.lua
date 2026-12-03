@@ -21,6 +21,7 @@ local function setup()
     assert(loadedFormat == format, "REAPER loaded a different plug-in format: " .. loadedFormat)
     assert(r.TrackFX_SetParamNormalized(track, fx, 0, 0.5), "Could not set quarter-note delay")
     assert(r.TrackFX_SetParamNormalized(track, fx, 1, 0.625), "Could not set wet mix")
+    assert(r.TrackFX_SetParamNormalized(track, fx, 2, 1), "Could not enable calibration")
 
     assert(r.SetTempoTimeSigMarker(project, -1, 0, -1, -1, 120, 4, 4, false))
     assert(r.SetTempoTimeSigMarker(project, -1, 2, -1, -1, 90, 4, 4, false))
@@ -41,7 +42,7 @@ local function setup()
     r.GetSetProjectInfo_String(project, "RENDER_FORMAT", "ZXZhdxgAAA==", true)
     r.GetSetProjectInfo_String(project, "RENDER_FILE", stage, true)
     r.GetSetProjectInfo_String(project, "RENDER_PATTERN", format, true)
-    return project
+    return project, track, fx
 end
 
 local function finish(project, failure)
@@ -54,7 +55,7 @@ local function finish(project, failure)
 end
 
 r.defer(function()
-    local ok, project = pcall(setup)
+    local ok, project, track, fx = pcall(setup)
     if not ok then
         finish(r.EnumProjects(-1), tostring(project))
         return
@@ -63,8 +64,19 @@ r.defer(function()
     -- before asking it to save. This also exercises the dummy device setup.
     r.OnPlayButton()
     local deadline = r.time_precise() + 5
+    local calibrated = false
     local function awaitAudio()
-        if r.GetPlayPosition() > 0.08 then
+        -- Turn the control off again before saving. The echo gains can
+        -- survive the reopen only through the effect's private state.
+        if not calibrated and r.GetPlayPosition() > 0.08 then
+            if not r.TrackFX_SetParamNormalized(track, fx, 2, 0) then
+                r.OnStopButton()
+                finish(project, "Could not disable calibration")
+                return
+            end
+            calibrated = true
+            r.defer(awaitAudio)
+        elseif calibrated and r.GetPlayPosition() > 0.16 then
             r.OnStopButton()
             r.defer(function() finish(project) end)
         elseif r.time_precise() > deadline then

@@ -52,7 +52,10 @@ ctest --test-dir build-jsfx -C Release -L jsfx --output-on-failure --no-tests=er
 
 The test saves and reopens one project for each format. It uses a
 quarter-note delay saved from an eighth-note factory default, a tempo
-change from 120 to 90 BPM, and a stepped wet-mix envelope. It compares
+change from 120 to 90 BPM, and a stepped wet-mix envelope. It also
+calibrates the left and right echoes and releases the calibration
+control before saving. The echo gains exercise script-owned scalar and
+RAM state on reopen. It compares
 the rendered stereo impulses with their expected positions and levels,
 then compares the plug-in renders with native JSFX. The limits are
 `2e-6` peak and `2e-7` RMS sample error. Run
@@ -117,13 +120,31 @@ files, 32 levels of imports, and 1 MiB of total source. Keep the sliders and I/O
 in the main effect. The original file names and paths stay in the
 source tree. The exported plug-in carries the resolved sources.
 
+## Save private effect state
+
+In `@serialize`, use `file_var(0, value)` for scalar values and
+`file_mem(0, address, count)` for EEL2 RAM. The portable profile
+permits those calls only on the project-state stream, handle `0`.
+The ysfx implementation of `file_avail(0)` reports write mode as
+`-1` and read mode as `0`. It provides no remaining-length count.
+
+The plug-in saves this data in a versioned, checksummed CELL state
+record alongside the slider values. The payload holds up to 1 MiB.
+Older CELL slider-only saves initialize the script's private data with
+its defaults. State restores before activation and survives a
+sample-rate change. A running restore prepares a replacement before
+publishing it. Audio passes through dry if it arrives while the state
+is being captured or published. Plug-in authors should retain private
+data across their own `@init` calls when it must survive transport
+restarts or host resets.
+
 ## Portable DSP profile
 
 The supported profile is a UTF-8 mono or stereo audio
 effect with matching input and output counts. It accepts `@init`,
 `@slider`, `@block` and `@sample`, plus visible numeric sliders and
 integer choices. Plug-ins can use the host's generic controls or a CELL
-Designer editor. File-backed sliders, MIDI, `@gfx`, `@serialize`,
+Designer editor. File-backed sliders, MIDI, `@gfx`, string serialization,
 REAPER shared memory, script-generated host automation,
 and delay compensation are excluded. Configuration diagnoses these
 constructs and unsupported metadata. Use ysfx's tool and run the

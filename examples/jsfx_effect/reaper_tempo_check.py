@@ -53,7 +53,7 @@ def expected_render():
         delay = round(RATE * 60 / bpm)
         samples[2 * frame:2 * frame + 2] = [left * (1 - mix), right * (1 - mix)]
         echo = frame + delay
-        samples[2 * echo:2 * echo + 2] = [left * mix, right * mix]
+        samples[2 * echo:2 * echo + 2] = [left * mix * 0.5, right * mix * 0.75]
     return samples
 
 

@@ -56,6 +56,20 @@ class JsfxImports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "helper.inc: file_open"):
             collect_sources(entry, self.root)
 
+    def test_limits_serialization_to_the_project_stream(self):
+        entry = self.write("main.jsfx", "import helper.inc\n@sample\n")
+        for statement in ("file_var(0, gain);", "file_mem(0, 64, 2);", "file_avail(0);"):
+            self.write("helper.inc", f"@serialize\n{statement}\n")
+            with self.subTest(statement=statement):
+                _, _, metadata = collect_sources(entry, self.root)
+                self.assertTrue(metadata[-1])
+        for statement in ("@serialize\nfile_var(handle, gain);", "@serialize\nfile_open(0);",
+                          "@serialize\nfile_string(0, #label);", "@block\nfile_var(0, gain);",
+                          "@serialize\rfile_open(0);"):
+            self.write("helper.inc", statement)
+            with self.subTest(statement=statement), self.assertRaisesRegex(ValueError, "portable DSP profile"):
+                collect_sources(entry, self.root)
+
     def test_rejects_import_symlinks(self):
         external = self.base / "external.inc"
         external.write_text("@init\n", encoding="utf-8")

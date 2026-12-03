@@ -1,8 +1,12 @@
 // Original Cell Framework implementation; see LICENSE.
 #include <cell/plugin.hpp>
+#include <cell/callback_gate.hpp>
+#include <cell/detail/parameter_state.hpp>
+#include <cell/hash.hpp>
 #include <cell/uuid.hpp>
 #include <ysfx.h>
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
@@ -44,7 +48,7 @@ private:
     std::filesystem::path directory_;
 };
 
-class JsfxProcessor final : public Processor {
+class JsfxProcessor : public Processor {
 public:
     void attachParameters(const ParameterBank& bank) override {
         std::size_t i = 0;
@@ -53,38 +57,8 @@ public:
     }
 
     void prepare(const ProcessSpec& spec) override {
-        if (spec.channels != embedded::descriptor.channels)
-            throw std::invalid_argument("The JSFX audio layout differs from the configured processor");
-        const std::unique_ptr<ysfx_config_t, decltype(&ysfx_config_free)> config{
-            ysfx_config_new(), ysfx_config_free};
-        Runtime next{ysfx_new(config.get()), ysfx_free};
-        SourceFiles source;
-        const auto path = source.write().u8string();
-        if (!ysfx_load_file(next.get(), reinterpret_cast<const char*>(path.c_str()), 0) ||
-            ysfx_get_num_inputs(next.get()) != spec.channels ||
-            ysfx_get_num_outputs(next.get()) != spec.channels ||
-            !ysfx_compile(next.get(), ysfx_compile_no_serialize | ysfx_compile_no_gfx))
-            throw std::runtime_error("Could not compile the embedded EEL2 effect or its audio layout");
-        std::size_t sliderCount = 0;
-        for (unsigned i = 0; i < ysfx_max_sliders; ++i)
-            sliderCount += ysfx_slider_exists(next.get(), i);
-        if (sliderCount != embedded::parameters.size())
-            throw std::runtime_error("The embedded JSFX source contains unmapped sliders");
-        for (const auto& parameter : embedded::parameters) {
-            ysfx_slider_range_t range{};
-            const auto i = parameter.id - 1;
-            if (!ysfx_slider_exists(next.get(), i) || !ysfx_slider_get_range(next.get(), i, &range) ||
-                parameter.name != ysfx_slider_get_name(next.get(), i) || range.min != parameter.minimum || range.max != parameter.maximum ||
-                range.def != parameter.defaultValue || range.inc != parameter.step ||
-                ysfx_slider_get_enum_size(next.get(), i) != parameter.choices.size())
-                throw std::runtime_error("JSFX slider metadata disagrees with the EEL2 runtime: " + parameter.key);
-        }
-        sampleRate_ = spec.sampleRate;
-        ysfx_set_sample_rate(next.get(), sampleRate_);
-        ysfx_set_block_size(next.get(), spec.maxFrames);
-        ysfx_set_midi_capacity(next.get(), 0, false);
-        effect_.swap(next);
-        refreshSliders_ = true;
+        auto next = compile(spec);
+        install(next, spec.sampleRate);
     }
 
     void reset() noexcept override {
@@ -120,6 +94,54 @@ public:
                            block.channelCount, block.channelCount, block.frames);
     }
 
+protected:
+    using Runtime = std::unique_ptr<ysfx_t, decltype(&ysfx_free)>;
+
+    static Runtime compile(const ProcessSpec& spec) {
+        if (spec.channels != embedded::descriptor.channels)
+            throw std::invalid_argument("The JSFX audio layout differs from the configured processor");
+        const std::unique_ptr<ysfx_config_t, decltype(&ysfx_config_free)> config{
+            ysfx_config_new(), ysfx_config_free};
+        Runtime next{ysfx_new(config.get()), ysfx_free};
+        SourceFiles source;
+        const auto path = source.write().u8string();
+        if (!ysfx_load_file(next.get(), reinterpret_cast<const char*>(path.c_str()), 0) ||
+            ysfx_get_num_inputs(next.get()) != spec.channels ||
+            ysfx_get_num_outputs(next.get()) != spec.channels ||
+            ysfx_has_section(next.get(), ysfx_section_serialize) != embedded::hasSerialize ||
+            !ysfx_compile(next.get(), ysfx_compile_no_gfx))
+            throw std::runtime_error("Could not compile the embedded EEL2 effect or its audio layout");
+        std::size_t sliderCount = 0;
+        for (unsigned i = 0; i < ysfx_max_sliders; ++i)
+            sliderCount += ysfx_slider_exists(next.get(), i);
+        if (sliderCount != embedded::parameters.size())
+            throw std::runtime_error("The embedded JSFX source contains unmapped sliders");
+        for (const auto& parameter : embedded::parameters) {
+            ysfx_slider_range_t range{};
+            const auto i = parameter.id - 1;
+            if (!ysfx_slider_exists(next.get(), i) || !ysfx_slider_get_range(next.get(), i, &range) ||
+                parameter.name != ysfx_slider_get_name(next.get(), i) || range.min != parameter.minimum || range.max != parameter.maximum ||
+                range.def != parameter.defaultValue || range.inc != parameter.step ||
+                ysfx_slider_get_enum_size(next.get(), i) != parameter.choices.size())
+                throw std::runtime_error("JSFX slider metadata disagrees with the EEL2 runtime: " + parameter.key);
+        }
+        ysfx_set_sample_rate(next.get(), spec.sampleRate);
+        ysfx_set_block_size(next.get(), spec.maxFrames);
+        ysfx_set_midi_capacity(next.get(), 0, false);
+        return next;
+    }
+
+    void install(Runtime& next, double rate) noexcept {
+        effect_.swap(next);
+        sampleRate_ = rate;
+        refreshSliders_ = true;
+    }
+
+    ysfx_t* effect() const noexcept { return effect_.get(); }
+
+    Runtime effect_{nullptr, ysfx_free};
+    std::array<ParameterBank::ReadBinding, embedded::parameters.size()> bindings_{};
+
 private:
     void applySliders() noexcept {
         for (std::size_t i = 0; i < embedded::parameters.size(); ++i) {
@@ -132,12 +154,153 @@ private:
         refreshSliders_ = false;
     }
 
-    using Runtime = std::unique_ptr<ysfx_t, decltype(&ysfx_free)>;
-    Runtime effect_{nullptr, ysfx_free};
-    std::array<ParameterBank::ReadBinding, embedded::parameters.size()> bindings_{};
     std::array<double, embedded::parameters.size()> applied_{};
     double sampleRate_ = 48000.0;
     bool refreshSliders_ = true;
+};
+
+constexpr std::uint32_t jsfxStateMagic = 0x5846534au; // JSFX
+constexpr std::size_t maxJsfxState = 1024 * 1024;
+
+class StatefulJsfxProcessor final : public JsfxProcessor, public StateExtension {
+public:
+    void prepare(const ProcessSpec& spec) override {
+        // Host lifecycle and state methods use the serialized control thread.
+        std::vector<std::uint8_t> payload;
+        {
+            const CallbackGate::PauseScope pause(callbacks_);
+            if (!pause) throw std::runtime_error("Could not capture JSFX state for reconfiguration");
+            payload = capture();
+        }
+        auto next = prepareEffect(spec, {}, payload);
+        const CallbackGate::PauseScope pause(callbacks_);
+        if (!pause) throw std::runtime_error("Could not activate the prepared JSFX processor");
+        install(next, spec.sampleRate);
+        spec_ = spec;
+        pending_.clear();
+        initializedForPrepare_ = true;
+    }
+
+    void reset() noexcept override {
+        const CallbackGate::AudioScope audio(callbacks_);
+        if (audio && !std::exchange(initializedForPrepare_, false)) JsfxProcessor::reset();
+    }
+
+    void process(AudioBlock<float> block, const ParameterBank& bank, const Transport& transport,
+                 std::span<const MidiEvent> midi) noexcept override {
+        const CallbackGate::AudioScope audio(callbacks_);
+        if (!audio) return; // Dry-through while the control thread captures or swaps the effect.
+        initializedForPrepare_ = false;
+        JsfxProcessor::process(block, bank, transport, midi);
+    }
+
+    bool stateRequiresStoppedProcessing() const noexcept override { return false; }
+
+    std::vector<std::byte> saveProductState(const ParameterBank& bank) const override {
+        std::vector<std::byte> parameters;
+        std::vector<std::uint8_t> payload;
+        {
+            const CallbackGate::PauseScope pause(callbacks_);
+            if (!pause) throw std::runtime_error("Could not capture JSFX state");
+            parameters = detail::writeParameterState(embedded::descriptor.id, bank);
+            payload = capture();
+        }
+
+        ByteWriter writer;
+        writer.bytes.reserve(16 + parameters.size() + payload.size() + 32);
+        writer.u32(jsfxStateMagic);
+        writer.u32(1);
+        writer.u32(static_cast<std::uint32_t>(parameters.size()));
+        writer.u32(static_cast<std::uint32_t>(payload.size()));
+        writer.bytes.insert(writer.bytes.end(), parameters.begin(), parameters.end());
+        const auto bytes = std::as_bytes(std::span(payload));
+        writer.bytes.insert(writer.bytes.end(), bytes.begin(), bytes.end());
+        Sha256 checksum;
+        checksum.update(writer.bytes);
+        const auto digest = checksum.finish();
+        writer.bytes.insert(writer.bytes.end(), digest.begin(), digest.end());
+        return std::move(writer.bytes);
+    }
+
+    bool loadProductState(std::span<const std::byte> bytes, ParameterBank& bank) override {
+        std::span<const std::byte> parameters = bytes, payload;
+        ByteReader reader(bytes);
+        std::uint32_t magic{};
+        if (!reader.u32(magic)) return false;
+        if (magic == jsfxStateMagic) {
+            std::uint32_t version{}, parameterSize{}, payloadSize{};
+            std::span<const std::byte> digest;
+            if (!reader.u32(version) || version != 1 ||
+                !reader.u32(parameterSize) || parameterSize > detail::parameterStateLimit ||
+                !reader.u32(payloadSize) || payloadSize > maxJsfxState || payloadSize % 4 != 0 ||
+                !reader.raw(parameterSize, parameters) || !reader.raw(payloadSize, payload) ||
+                !reader.raw(32, digest) || reader.remaining()) return false;
+
+            Sha256 checksum;
+            checksum.update(bytes.first(bytes.size() - digest.size()));
+            if (!std::ranges::equal(checksum.finish(), digest)) return false;
+        }
+        const auto values = detail::readParameterState(embedded::descriptor.id, bank, parameters);
+        if (!values) return false;
+
+        std::vector<std::uint8_t> serialized;
+        if (!payload.empty()) {
+            serialized.resize(payload.size());
+            std::memcpy(serialized.data(), payload.data(), payload.size());
+        }
+
+        // Prepare the replacement while the previous effect can keep rendering.
+        Runtime next{nullptr, ysfx_free};
+        if (spec_) next = prepareEffect(*spec_, *values, serialized);
+        const CallbackGate::PauseScope pause(callbacks_);
+        if (!pause) return false;
+        for (const auto& [id, value] : *values) bank.set(id, value);
+        if (spec_) {
+            install(next, spec_->sampleRate);
+            initializedForPrepare_ = true;
+        } else {
+            pending_ = std::move(serialized);
+        }
+        return true;
+    }
+
+private:
+    std::vector<std::uint8_t> capture() const {
+        if (!effect()) return pending_;
+        const std::unique_ptr<ysfx_state_t, decltype(&ysfx_state_free)> state{
+            ysfx_save_state(effect()), ysfx_state_free};
+        if (!state || state->data_size > maxJsfxState)
+            throw std::runtime_error("Could not save JSFX state within the supported size limit");
+        if (!state->data_size) return {};
+        return {state->data, state->data + state->data_size};
+    }
+
+    Runtime prepareEffect(const ProcessSpec& spec, const detail::ParameterValues& values,
+                          std::vector<std::uint8_t>& payload) const {
+        auto next = compile(spec);
+        std::array<ysfx_state_slider_t, embedded::parameters.size()> sliders{};
+        for (std::size_t i = 0; i < sliders.size(); ++i) {
+            const auto& parameter = embedded::parameters[i];
+            auto value = bindings_[i].load();
+            const auto restored = std::ranges::find(values, parameter.id, &std::pair<ParamId, double>::first);
+            if (restored != values.end()) value = parameter.clamp(restored->second);
+            sliders[i] = {parameter.id - 1, value};
+            ysfx_slider_set_value(next.get(), sliders[i].index, value);
+        }
+        ysfx_init(next.get());
+        if (!payload.empty()) {
+            ysfx_state_t state{sliders.data(), static_cast<std::uint32_t>(sliders.size()),
+                               payload.data(), payload.size()};
+            if (!ysfx_load_state(next.get(), &state))
+                throw std::runtime_error("Could not restore the serialized JSFX state");
+        }
+        return next;
+    }
+
+    mutable CallbackGate callbacks_;
+    std::optional<ProcessSpec> spec_;
+    std::vector<std::uint8_t> pending_;
+    bool initializedForPrepare_{};
 };
 
 } // namespace
@@ -146,6 +309,9 @@ private:
 namespace cell::plugin {
 
 const PluginDescriptor& descriptor() { return jsfx::embedded::descriptor; }
-std::unique_ptr<Processor> createProcessor() { return std::make_unique<jsfx::JsfxProcessor>(); }
+std::unique_ptr<Processor> createProcessor() {
+    if constexpr (jsfx::embedded::hasSerialize) return std::make_unique<jsfx::StatefulJsfxProcessor>();
+    return std::make_unique<jsfx::JsfxProcessor>();
+}
 
 } // namespace cell::plugin

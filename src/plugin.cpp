@@ -2,7 +2,7 @@
 #include <cell/realtime.hpp>
 #include <cell/state_transfer.hpp>
 #include <cell/text.hpp>
-#include <set>
+#include <cell/detail/parameter_state.hpp>
 
 namespace cell {
 namespace {
@@ -399,33 +399,14 @@ bool Engine::editTransaction(std::span<const std::pair<ParamId,double>> values) 
 
 std::vector<std::byte> Engine::saveState() const {
     if(const auto* codec=dynamic_cast<const StateExtension*>(processor_.get()))return codec->saveProductState(parameters_);
-    ByteWriter writer;
-    writer.u32(0x4c4c4543u); // CELL
-    writer.u32(1);
-    writer.u32(stableId(descriptor_.id));
-    writer.u32(static_cast<std::uint32_t>(descriptor_.parameters.size()));
-    for (const auto& p : descriptor_.parameters) { writer.u32(p.id); writer.f64(parameters_.get(p.id)); }
-    return std::move(writer.bytes);
+    return detail::writeParameterState(descriptor_.id, parameters_);
 }
 
 bool Engine::loadState(std::span<const std::byte> data) {
     if(auto* codec=dynamic_cast<StateExtension*>(processor_.get())){if(!codec->loadProductState(data,parameters_))return false;if(controllerInput_)controllerInput_->releaseAll();stateGeneration_.fetch_add(1,std::memory_order_release);return true;}
-    if (data.size() > 1024 * 1024) return false;
-    ByteReader reader(data);
-    std::uint32_t magic{}, version{}, identity{}, count{};
-    if (!reader.u32(magic) || magic != 0x4c4c4543u || !reader.u32(version) || version != 1 ||
-        !reader.u32(identity) || identity != stableId(descriptor_.id) || !reader.u32(count) ||
-        count > 65536 || reader.remaining() != std::size_t(count) * 12) return false;
-    // Validate everything before committing any changes.
-    std::vector<std::pair<ParamId, double>> pending;
-    std::set<ParamId> seen;
-    pending.reserve(count);
-    for (std::uint32_t i = 0; i < count; ++i) {
-        ParamId id{}; double value{};
-        if (!reader.u32(id) || !reader.f64(value) || !std::isfinite(value) || !seen.insert(id).second) return false;
-        if (parameters_.find(id)) pending.emplace_back(id, value); // allow removed parameters
-    }
-    for (auto [id, value] : pending) parameters_.set(id, value);
+    const auto pending = detail::readParameterState(descriptor_.id, parameters_, data);
+    if (!pending) return false;
+    for (auto [id, value] : *pending) parameters_.set(id, value);
     if(controllerInput_)controllerInput_->releaseAll();
     stateGeneration_.fetch_add(1,std::memory_order_release);
     return true;
