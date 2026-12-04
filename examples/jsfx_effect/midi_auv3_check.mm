@@ -18,10 +18,25 @@ struct RenderTrace {
         unsigned type{}, port{}, size{};
         std::array<std::uint8_t, 16> bytes{};
     };
+    struct Delivery {
+        AUEventSampleTime time{};
+        NSInteger bytes{};
+        OSStatus status{};
+    };
     std::array<Entry, 16> entries{};
-    std::size_t count{};
+    std::array<Delivery, 16> deliveries{};
+    std::array<float, 3> leftSamples{};
+    std::size_t count{}, deliveryCount{};
+    UInt32 timeFlags{};
+    bool byteCallbackAvailable{};
 
     void print() const {
+        std::cerr << "AU time flags " << timeFlags << ", byte output callback " << byteCallbackAvailable
+                  << ", adapter sends " << deliveryCount << ", left samples "
+                  << leftSamples[0] << ' ' << leftSamples[1] << ' ' << leftSamples[2] << '\n';
+        for (const auto& delivery : std::span(deliveries).first(deliveryCount))
+            std::cerr << "  AU output callback time " << delivery.time << " length " << delivery.bytes
+                      << " returned " << delivery.status << '\n';
         std::cerr << "AU render input (" << count << ")\n";
         for (const auto& entry : std::span(entries).first(count)) {
             std::cerr << "  frame " << entry.frame << " type " << entry.type << " port " << entry.port
@@ -41,13 +56,28 @@ struct RenderTrace {
 @end
 
 @implementation CellScriptBankProbe
+- (AUMIDIOutputEventBlock)MIDIOutputEventBlock {
+    const auto callback = [super MIDIOutputEventBlock];
+    const auto output = trace;
+    if (!output) return callback;
+    output->byteCallbackAvailable = callback != nil;
+    if (!callback) return nil;
+    return ^OSStatus(AUEventSampleTime time, std::uint8_t cable, NSInteger size, const std::uint8_t* bytes) {
+        const auto status = callback(time, cable, size, bytes);
+        if (output->deliveryCount < output->deliveries.size())
+            output->deliveries[output->deliveryCount++] = {time, size, status};
+        return status;
+    };
+}
+
 - (AUInternalRenderBlock)internalRenderBlock {
     const auto render = [super internalRenderBlock];
     const auto output = trace;
     return ^AUAudioUnitStatus(AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time,
                               AUAudioFrameCount frames, NSInteger bus, AudioBufferList* buffers,
                               const AURenderEvent* events, __unsafe_unretained AURenderPullInputBlock pull) {
-        output->count = 0;
+        output->count = output->deliveryCount = 0;
+        output->timeFlags = time->mFlags;
         for (auto* event = events; event && output->count < output->entries.size(); event = event->head.next) {
             auto& entry = output->entries[output->count++];
             entry = {};
@@ -71,11 +101,11 @@ constexpr AudioComponentDescription description{kAudioUnitType_MusicEffect, 0x43
 
 class Host {
 public:
-    explicit Host(AUAudioUnit* unit) : unit_(unit) {}
+    Host(AUAudioUnit* unit, RenderTrace& trace) : unit_(unit), trace_(trace) {}
 
     void prepare() {
         unit_.maximumFramesToRender = frames;
-        unit_.hostMIDIProtocol = kMIDIProtocol_1_0;
+        // The byte MIDI callback uses the host's default legacy protocol.
         const auto output = &output_;
         unit_.MIDIOutputEventBlock = ^OSStatus(AUEventSampleTime time, std::uint8_t cable,
                                               NSInteger length, const std::uint8_t* bytes) {
@@ -139,6 +169,7 @@ public:
         output_ = {&result, next_};
         const auto status = render_(&flags, &timestamp, frames, 0, reinterpret_cast<AudioBufferList*>(&outputs), pull);
         output_ = {};
+        trace_.leftSamples = {result.left.front(), result.left[16], result.left.back()};
         require(status == noErr, "AUv3 processing failed");
         next_ += frames;
         return result;
@@ -160,6 +191,7 @@ private:
         AUEventSampleTime start{};
     } output_;
     AUAudioUnit* unit_;
+    RenderTrace& trace_;
     AURenderBlock render_{};
     AUScheduleMIDIEventBlock scheduleMidi_{};
     AUScheduleParameterBlock scheduleParameter_{};
@@ -180,7 +212,7 @@ int main(int argc, char** argv) {
             if (!unit) throw std::runtime_error(error ? error.localizedDescription.UTF8String :
                                                        "Could not open the AUv3 script bank");
             unit->trace = &trace;
-            Host host(unit);
+            Host host(unit, trace);
             host.prepare();
             try {
                 // The public AU scheduler expects valid bytes on the published cable.
