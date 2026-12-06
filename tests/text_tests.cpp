@@ -14,6 +14,11 @@ int main(){try{
     need(rangeError.ec == std::errc::result_out_of_range &&
              rangeError.ptr == overflow.data() + overflow.size() && parsed == -125.,
          "Portable double parsing modified the output on overflow");
+    const std::string_view underflow = "-1e-999";
+    const auto underflowError = cell::parseDoubleChars(underflow.data(), underflow.data() + underflow.size(), parsed);
+    need(underflowError.ec == std::errc::result_out_of_range &&
+             underflowError.ptr == underflow.data() + underflow.size() && parsed == -125.,
+         "Portable double parsing modified the output on underflow");
     const std::string_view invalidNumber = "+1";
     const auto syntaxError = cell::parseDoubleChars(invalidNumber.data(), invalidNumber.data() + invalidNumber.size(), parsed);
     need(syntaxError.ec == std::errc::invalid_argument && syntaxError.ptr == invalidNumber.data() && parsed == -125.,

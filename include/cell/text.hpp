@@ -21,7 +21,8 @@
 namespace cell {
 
 // Locale-independent general-format floating-point from_chars for C++20
-// libraries with or without their own floating-point overloads.
+// libraries with or without their own floating-point overloads. On errors,
+// the output value is left unchanged.
 std::from_chars_result parseDoubleChars(const char* first, const char* last, double& value) noexcept;
 
 namespace detail {
