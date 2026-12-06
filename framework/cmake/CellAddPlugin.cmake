@@ -596,6 +596,12 @@ function(cell_add_vst3_plugin target)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CONFIGURATION_TYPES)
         set(CMAKE_BUILD_TYPE "$<CONFIG>")
     endif()
+    if(CMAKE_CROSSCOMPILING)
+        # Steinberg invokes the target moduleinfotool binary directly after linking.
+        # Generate optional bundle metadata on a native target machine.
+        set(SMTG_CREATE_MODULE_INFO OFF)
+        set(SMTG_RUN_VST_VALIDATOR OFF)
+    endif()
     smtg_add_vst3plugin(${target} PACKAGE_NAME "${P_NAME}" SOURCES_LIST "${adapters}/vst3.cpp")
     # Steinberg's Linux bundle path can reflect the build host's uname.
     # Override the library location using the target architecture on Pi.

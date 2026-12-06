@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cell/dsp.hpp>
+#include <array>
+#include <cstring>
 #include <memory>
 
 namespace cell::dsp {
@@ -49,7 +51,34 @@ public:
         std::fill(history_.begin(),history_.end(),std::complex<float>{});
         ringPosition_=blockPosition_=historyPosition_=0;
     }
-    float process(float sample) noexcept {
+    float process(float sample) noexcept { return processSample(sample, {}); }
+
+    // Two independent zero-latency filters for the same input stream. Reuse the
+    // forward FFT when the current blocks match, preserving each filter's history.
+    static std::array<float, 2> processPair(Convolver& left, Convolver& right, float sample) noexcept {
+        if (&left == &right) {
+            const float output = left.process(sample);
+            return {output, output};
+        }
+        if (!left.fft_ || !right.fft_ || left.partition_ != right.partition_ ||
+            left.blockPosition_ != right.blockPosition_ || left.blockPosition_ + 1 != left.partition_ ||
+            std::memcmp(left.input_.data(), right.input_.data(), left.blockPosition_ * sizeof(float)) != 0)
+            return {left.process(sample), right.process(sample)};
+
+        const std::size_t fftSize = left.partition_ * 2;
+        const auto spectrum = std::span<const std::complex<float>>(left.history_)
+                                  .subspan(left.historyPosition_ * fftSize, fftSize);
+        const float leftOutput = left.process(sample);
+        return {leftOutput, right.processSample(sample, spectrum)};
+    }
+
+    void process(std::span<float> samples) noexcept {for(auto& sample:samples)sample=process(sample);}
+    std::uint32_t latency()const noexcept{return 0;}
+    std::size_t tailSamples()const noexcept{return length_?length_-1:0;}
+    std::size_t processingSamples()const noexcept{return effectiveLength_;}
+
+private:
+    float processSample(float sample, std::span<const std::complex<float>> spectrum) noexcept {
         if(head_.empty())return sample;
         ring_[ringPosition_]=sample;double direct=0;
         auto index=ringPosition_;
@@ -57,19 +86,20 @@ public:
         ringPosition_=(ringPosition_+1)%partition_;
         const float output=float(direct)+(tailPartitions_?tail_[blockPosition_]:0.f);
         if(tailPartitions_)input_[blockPosition_]=sample;
-        if(++blockPosition_==partition_){if(tailPartitions_)calculateTail();blockPosition_=0;}
+        if(++blockPosition_==partition_){if(tailPartitions_)calculateTail(spectrum);blockPosition_=0;}
         return output;
     }
-    void process(std::span<float> samples) noexcept {for(auto& sample:samples)sample=process(sample);}
-    std::uint32_t latency()const noexcept{return 0;}
-    std::size_t tailSamples()const noexcept{return length_?length_-1:0;}
-    std::size_t processingSamples()const noexcept{return effectiveLength_;}
-private:
-    void calculateTail() noexcept {
+
+    void calculateTail(std::span<const std::complex<float>> spectrum) noexcept {
         const auto size=partition_*2;
         auto current=std::span(history_).subspan(historyPosition_*size,size);
-        for(std::size_t i=0;i<partition_;++i)current[i]=input_[i];
-        std::fill(current.begin()+partition_,current.end(),std::complex<float>{});fft_->transform(current);
+        if (spectrum.empty()) {
+            for (std::size_t i = 0; i < partition_; ++i) current[i] = input_[i];
+            std::fill(current.begin() + partition_, current.end(), std::complex<float>{});
+            fft_->transform(current);
+        } else {
+            std::copy(spectrum.begin(), spectrum.end(), current.begin());
+        }
         std::fill(work_.begin(),work_.end(),std::complex<float>{});
         for(std::size_t k=0;k<tailPartitions_;++k) {
             const auto offset=((historyPosition_+tailPartitions_-k)%tailPartitions_)*size;

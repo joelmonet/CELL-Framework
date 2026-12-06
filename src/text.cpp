@@ -8,14 +8,21 @@
 #include <fast_float/fast_float.h>
 #endif
 
-std::from_chars_result cell::detail::parseDoubleChars(
+std::from_chars_result cell::parseDoubleChars(
     const char* first, const char* last, double& value) noexcept {
 #ifdef CELL_USE_FAST_FLOAT
-    const auto parsed = fast_float::from_chars(first, last, value);
+    double candidate{};
+    const auto parsed = fast_float::from_chars(first, last, candidate);
+    if (parsed.ec == std::errc{}) value = candidate;
     return {parsed.ptr, parsed.ec};
 #else
     return std::from_chars(first, last, value);
 #endif
+}
+
+std::from_chars_result cell::detail::parseDoubleChars(
+    const char* first, const char* last, double& value) noexcept {
+    return cell::parseDoubleChars(first, last, value);
 }
 
 namespace cell::unicode {
