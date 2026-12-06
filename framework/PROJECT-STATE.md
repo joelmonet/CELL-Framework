@@ -11,3 +11,16 @@ Default project parsing derives admission budgets from the actual input size rat
 `xml::encodeBinary` and `decodeBinary` preserve the established host XML envelope. Its unsigned 32-bit length is a wire-format constraint. Direct project XML files do not inherit that envelope limit.
 
 Linux SDK contracts exercise 300,000 state entries, 5,000 nesting levels, exact binary payloads, numeric overflow/underflow and large identities. Product compatibility and host qualification are separate checks. Windows host, input, DPI and teardown qualification remain required. No Mac compilation is part of this migration checkpoint.
+
+## Legacy float32 migration
+
+`Cell::StateMigration` restores legacy parameter values through the original float32
+normalization and snapping steps. The products used to denormalize a value and
+compute a snap offset each round to float32 before adding the range origin.
+Optimized builds preserve those two rounding points so imported presets retain
+the same scalar values. DSP uses the compiler's usual arithmetic settings.
+
+The migration regression checks exact snapped and continuous values through
+the public API. The contraction-enabled variant builds the migration source
+with explicit FMA contraction, including `-mfma` on Linux x86-64. That test
+skips on x86-64 CPUs without FMA support.

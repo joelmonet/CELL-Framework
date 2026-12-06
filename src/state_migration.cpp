@@ -34,7 +34,12 @@ float legal(const Field& f, float input) {
         return std::clamp(value, f.minimum, f.maximum);
     }
     const float interval = f.kind == Kind::float32 ? f.interval : 1;
-    if (interval > 0) value = f.minimum + interval * std::floor((value - f.minimum) / interval + .5f);
+    if (interval > 0) {
+        // Reference state conversion rounds the product before adding the
+        // range origin. ARM64 contraction must not turn this into an FMA.
+        const volatile float offset = interval * std::floor((value - f.minimum) / interval + .5f);
+        value = f.minimum + offset;
+    }
     return std::clamp(value, f.minimum, f.maximum);
 }
 float restore(const Field& f, double input, float current) {
@@ -52,7 +57,8 @@ float restore(const Field& f, double input, float current) {
         if (f.skew != 1) normalized = std::pow(normalized, f.skew);
         auto proportion = normalized;
         if (f.skew != 1 && proportion > 0) proportion = std::exp(std::log(proportion) / f.skew);
-        return legal(f, f.minimum + width * proportion);
+        const volatile float offset = width * proportion;
+        return legal(f, f.minimum + offset);
     };
     // The processor stores the first conversion. The reference parameter-state
     // listener reads it back through the normalized API before publishing.

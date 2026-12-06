@@ -234,3 +234,18 @@ with no editor arguments keeps the host's parameter editor. The built-in
 bundle uses offline HTML with remote navigation and resource requests blocked.
 The [Cell Gain editor export](../examples/auv3_gain/Cell%20Gain%20Editor.html) is
 included in the standalone source package.
+
+## Verifying universal macOS installers
+
+Validate each native architecture before combining its binaries. After
+`lipo`, verify the slices and sign the finished bundles. Expand the installer
+and compare the payload against the staged files.
+
+When auditing a universal binary, `otool -L` and `otool -l` can print a file
+header for each architecture. For `-L`, read the indented dependency rows.
+For `-l`, match and skip the inspected file's header for each slice, then
+validate the actual load commands and install names. Audit dependencies
+against the system paths and any explicitly bundled libraries.
+
+If using `pkgbuild --compression latest`, supply `--min-os-version` matching
+the binary deployment target, such as `15.0` for a macOS 15 build.

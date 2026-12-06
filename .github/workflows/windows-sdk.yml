@@ -42,7 +42,7 @@ jobs:
           ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(file|pooled_file)$" --repeat until-fail:8
       - name: Verify convolution and portable C++ contracts on MSVC
         run: |
-          ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(convolution(_pair)?|joining_thread_(native|portable)|text)$"
+          ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(convolution(_pair)?|joining_thread_(native|portable)|state_migration_rounding|text)$"
       - name: Run Windows UDP network audio contracts
         run: |
           ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_network_audio(_loopback|_wave)?$"

@@ -31,6 +31,7 @@ FILES = {
     "examples/portable_graph/modulation.json", "examples/portable_graph/azimuth-modulation.json",
     "examples/sdk_gain/standalone.cpp", "framework/RASPBERRY-PI.md",
     "tests/convolution_tests.cpp", "tests/convolution_pair_tests.cpp", "tests/joining_thread_tests.cpp",
+    "tests/state_migration_rounding_tests.cpp",
     "framework/ANALYSIS-LEASE.md", "tests/analysis_lease_tests.cpp", "framework/RESONANCE-MASK.md", "framework/SYNTHESIS.md", "tests/resonance_mask_tests.cpp", "tests/physical_percussion_tests.cpp", "tests/wavetable_synthesis_tests.cpp",
     "src/graph_project.cpp", "tests/graph_project_tests.cpp",
     "src/network_audio_session.cpp", "examples/network_audio/paired_link.hpp", "src/android_ump.cpp",
