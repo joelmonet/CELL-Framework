@@ -44,7 +44,7 @@ constexpr UINT accessibilityWake=WM_APP+0x2c3;
 struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     Editor& editor;Surface surface;HWND handle{};bool dirty=true;
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
-    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
+    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;detail::LayerCompositor layers;
     std::unique_ptr<detail::UiaBridge> accessibility;
     detail::SystemAccessibilityWatch systemSettings;
     explicit Impl(Editor& e):editor(e){
@@ -104,8 +104,10 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         else if(!region.empty()){std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};const auto planned=region.paintPlan(storage);std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};}
         region.clear();dirty=false;
         const detail::FrameClock paintClock;
-        if(!rects.empty())detail::paintRegions(surface,editor,contentScale,rects);
+        detail::DirtyRegion changedArea;changedArea.setBounds(surface.width(),surface.height());
+        const auto drawn=layers.paint(surface,editor,contentScale,rects,changedArea);
         const double paintMilliseconds=paintClock.elapsedMilliseconds();
+        if(!changedArea.empty()){rects=changedArea.rects();stats.layerPaints+=drawn.layersDrawn;if(!drawn.painted)++stats.layerOnlyFrames;}
         if(!ownerAlive||!handle)return;
         const detail::FrameView frame{surface.pixels(),surface.stride(),surface.width(),surface.height()};
         if(auto* gdi=dynamic_cast<GdiPresenter*>(presenter.get()))gdi->dc=dc;
@@ -145,7 +147,7 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_TIMER:{if(!IsWindowVisible(window))return 0;const bool changed=self->editor.advanceFrame();if(!self->ownerAlive||!self->handle)return 0;
             // The paint that follows runs its own tick, which may report no
             // change; remember this one so the frame is not left stale.
-            if(changed)self->dirty=true;if(self->dirty)InvalidateRect(window,nullptr,FALSE);
+            if(changed)self->dirty=true;if(self->dirty||self->editor.layersPending())InvalidateRect(window,nullptr,FALSE);
             if(self->accessibility)self->accessibility->update(self->editor,self->contentScale);
             for(const auto& message:self->editor.takeAnnouncements())if(self->accessibility)self->accessibility->announce(message);
             return 0;}

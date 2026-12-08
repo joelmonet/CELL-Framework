@@ -10,7 +10,7 @@ namespace {thread_local Component*currentFocus{};}
 struct WidgetContext {
     WidgetHost*host;Component::SafePointer<Component>root,focused,captured,hovered;
     Point<float>mouse,down;Point<int>screen;
-    bool dirty=true,visible=true;int clicks=1;
+    bool dirty=true,visible=true,paintingBase=false;int clicks=1;
     std::unique_ptr<Component>overlay;
     Component::SafePointer<Component>beforeOverlay;
     explicit WidgetContext(WidgetHost&h,Component&r):host(&h),root(&r){}
@@ -92,12 +92,20 @@ void Component::setLookAndFeel(LookAndFeel*p){look_=p;lookAndFeelChanged();for(a
 LookAndFeel&Component::getLookAndFeel()const{return look_?*look_:parent_?parent_->getLookAndFeel():LookAndFeel::getDefaultLookAndFeel();}
 void Component::addMouseListener(MouseListener*l,bool recursive){if(l&&std::none_of(listeners_.begin(),listeners_.end(),[l](const auto&e){return e.listener==l;}))listeners_.push_back({l,recursive});}
 void Component::removeMouseListener(MouseListener*l){std::erase_if(listeners_,[l](const auto&e){return e.listener==l;});}
-void Component::repaint(){if(context_)context_->invalidate();}
-void Component::repaint(Rectangle<int>r){if(context_&&context_->host)context_->host->invalidateArea(r.transformedBy(localToRoot()));}
+void Component::repaint(){if(layerId_&&context_&&context_->host){context_->host->refreshLayer(layerId_);return;}if(context_)context_->invalidate();}
+void Component::setPaintsAsLayer(bool on){
+    static std::atomic<std::uint32_t> next{1};
+    if(on==paintsAsLayer())return;
+    layerId_=on?next.fetch_add(1):0;
+    // The layer list changes: the host repaints everything once.
+    if(context_)context_->invalidate();
+}
+void Component::repaint(Rectangle<int>r){if(layerId_&&context_&&context_->host){context_->host->refreshLayer(layerId_);return;}if(context_&&context_->host)context_->host->invalidateArea(r.transformedBy(localToRoot()));}
 WidgetHost*Component::getWidgetHost()const noexcept{return context_?context_->host:nullptr;}
 void Component::mouseWheelMove(const MouseEvent&e,const MouseWheelDetails&wheel){if(parent_)parent_->mouseWheelMove(e.getEventRelativeTo(parent_),wheel);}
 void Component::paintEntireComponent(Graphics&g,bool ignoreAlpha){
     if(!visible_||getWidth()<1||getHeight()<1)return;
+    if(layerId_&&context_&&context_->paintingBase)return;  // drawn by WidgetHost::paintLayer
     SafePointer<Component>self(this);Graphics::ScopedSaveState saved(g);
     g.reduceClipRegion(getLocalBounds());if(!ignoreAlpha&&alpha_<1)g.multiplyOpacity(alpha_);
     paint(g);if(!self)return;
@@ -111,10 +119,35 @@ MouseEvent MouseEvent::getEventRelativeTo(Component*c)const{if(!c)return *this;a
 Point<int>MouseEvent::getScreenPosition()const{return eventComponent?eventComponent->localPointToGlobal(getPosition()):getPosition();}
 struct WidgetHost::Impl {WidgetContext context;
     // Accessibility view of the tree, rebuilt when a screen reader asks.
-    std::vector<cell::ui::ControlInfo> accessible;std::vector<std::pair<std::uint64_t,Component::SafePointer<Component>>> targets;std::string title;explicit Impl(WidgetHost&h,Component&r):context(h,r){r.attachContext(&context);r.setVisible(true);}~Impl(){if(context.root)context.root->attachContext(nullptr);}};
+    std::vector<cell::ui::ControlInfo> accessible;std::vector<std::pair<std::uint64_t,Component::SafePointer<Component>>> targets;std::string title;
+    std::vector<cell::ui::LayerInfo> layers;std::vector<Component::SafePointer<Component>> layerTargets;
+    // Layer components in paint order, with bounds clipped by their ancestors.
+    void collectLayers(){
+        layers.clear();layerTargets.clear();auto*root=context.root.getComponent();if(!root||!context.visible)return;
+        const auto walk=[&](auto&&self,Component*c,Rectangle<float>clip)->void{
+            if(!c->isVisible()||c->getWidth()<1||c->getHeight()<1)return;
+            clip=clip.getIntersection(c->getLocalBounds().toFloat().transformedBy(c==root?AffineTransform{}:c->localToRoot()));
+            if(clip.isEmpty())return;
+            if(c->layerId_){layers.push_back({c->layerId_,{clip.getX(),clip.getY(),clip.getWidth(),clip.getHeight()}});layerTargets.emplace_back(c);return;}
+            if(const auto children=c->paintChildren_)for(const auto&weak:*children){auto life=weak.lock();auto*child=life?life->pointer.load():nullptr;if(child&&child->parent_==c)self(self,child,clip);}
+        };
+        walk(walk,root,root->getLocalBounds().toFloat());
+    }explicit Impl(WidgetHost&h,Component&r):context(h,r){r.attachContext(&context);r.setVisible(true);}~Impl(){if(context.root)context.root->attachContext(nullptr);}};
 WidgetHost::WidgetHost(Component&r):impl_(std::make_shared<Impl>(*this,r)){}
 WidgetHost::~WidgetHost(){impl_->context.host=nullptr;}
-void WidgetHost::paint(Canvas&c,cell::ui::Rect bounds){::cell::ControlScope control;auto lifetime=impl_;auto&state=lifetime->context;if(!state.root)return;auto*root=state.root.getComponent();if(root->getWidth()!=int(bounds.width)||root->getHeight()!=int(bounds.height))root->setSize(int(bounds.width),int(bounds.height));if(!state.host||!state.root)return;Graphics g(c,{0,0,float(bounds.width),float(bounds.height)});state.root->paintEntireComponent(g);state.dirty=false;}
+void WidgetHost::paint(Canvas&c,cell::ui::Rect bounds){::cell::ControlScope control;auto lifetime=impl_;auto&state=lifetime->context;if(!state.root)return;auto*root=state.root.getComponent();if(root->getWidth()!=int(bounds.width)||root->getHeight()!=int(bounds.height))root->setSize(int(bounds.width),int(bounds.height));if(!state.host||!state.root)return;Graphics g(c,{0,0,float(bounds.width),float(bounds.height)});
+    {struct Base{WidgetContext&c;Base(WidgetContext&x):c(x){c.paintingBase=true;}~Base(){c.paintingBase=false;}}base{state};state.root->paintEntireComponent(g);}
+    state.dirty=false;lifetime->collectLayers();}
+std::span<const cell::ui::LayerInfo> WidgetHost::layers()const noexcept{return impl_->layers;}
+void WidgetHost::paintLayer(std::uint32_t id,Canvas&c,cell::ui::Rect bounds){
+    ::cell::ControlScope control;auto lifetime=impl_;auto&p=*lifetime;
+    for(std::size_t i=0;i<p.layers.size();++i){
+        if(p.layers[i].id!=id)continue;auto*target=p.layerTargets[i].getComponent();if(!target||target->layerId_!=id)return;
+        Graphics g(c,{float(bounds.x),float(bounds.y),float(bounds.width),float(bounds.height)});
+        if(target!=p.context.root.getComponent())g.addTransform(target->localToRoot());
+        target->paintEntireComponent(g);return;  // paintingBase is false: the layer and its children paint
+    }
+}
 bool WidgetHost::pointer(const cell::ui::PointerEvent&e){::cell::ControlScope control;auto lifetime=impl_;auto&c=lifetime->context;if(!c.root)return false;if(e.action==PointerAction::cancel){cancelInput();return true;}c.mouse={float(e.position.x),float(e.position.y)};auto&input=detail::inputState();input.mouse=c.mouse;input.modifiers.flags=(input.modifiers.flags&112)|(e.fine?ModifierKeys::shiftModifier:0)|(e.control?ModifierKeys::ctrlModifier:0)|(e.alt?ModifierKeys::altModifier:0)|(e.command?ModifierKeys::commandModifier:0);auto*target=c.hit(c.root,c.mouse);
     if(e.action==PointerAction::move){if(c.hovered.getComponent()!=target){auto previous=c.hovered;c.hovered=target;if(previous)c.send(previous,[](MouseListener&l,const MouseEvent&m){l.mouseExit(m);});if(target)c.send(target,[](MouseListener&l,const MouseEvent&m){l.mouseEnter(m);});c.invalidate();}if(c.captured)c.send(c.captured,[](MouseListener&l,const MouseEvent&m){l.mouseDrag(m);});else if(target)c.send(target,[](MouseListener&l,const MouseEvent&m){l.mouseMove(m);});return bool(target);}
     if(e.action==PointerAction::down||e.action==PointerAction::context){input.modifiers.flags|=e.action==PointerAction::context?ModifierKeys::rightButtonModifier:e.button==PointerButton::middle?ModifierKeys::middleButtonModifier:ModifierKeys::leftButtonModifier;c.down=c.mouse;c.clicks=e.reset?2:1;c.captured=target;if(target){if(target->focusable_)c.focus(target);c.send(target,[](MouseListener&l,const MouseEvent&m){l.mouseDown(m);});if(e.reset&&c.captured)c.send(c.captured,[](MouseListener&l,const MouseEvent&m){l.mouseDoubleClick(m);});}if(e.action==PointerAction::context){c.captured=nullptr;input.modifiers.flags&=~ModifierKeys::rightButtonModifier;}c.invalidate();return bool(target);}
@@ -125,7 +158,7 @@ bool WidgetHost::keyboard(const cell::ui::KeyEvent&e){::cell::ControlScope contr
     if(e.key==KeyPress::tabKey&&c.root){std::vector<Component::SafePointer<Component>>order;std::function<void(Component*)>visit=[&](Component*n){if(!n->isShowing()||!n->isEnabled())return;if(n->getWantsKeyboardFocus())order.emplace_back(n);for(auto*child:n->getChildren())visit(child);};visit(c.root);if(!order.empty()){auto at=std::find_if(order.begin(),order.end(),[&](const auto&v){return v.getComponent()==c.focused.getComponent();});int next=at==order.end()?(e.shift?int(order.size())-1:0):(int(at-order.begin())+(e.shift?-1:1)+int(order.size()))%int(order.size());if(order[std::size_t(next)])order[std::size_t(next)]->grabKeyboardFocus();}return true;}return false;}
 bool WidgetHost::keyReleased(const cell::ui::KeyEvent&e){::cell::ControlScope control;int code=e.key;if(code>='A'&&code<='Z')code+='a'-'A';auto&state=detail::inputState();state.down.erase(code);state.modifiers=ModifierKeys{(e.shift?ModifierKeys::shiftModifier:0)|(e.control?ModifierKeys::ctrlModifier:0)|(e.alt?ModifierKeys::altModifier:0)|(e.command?ModifierKeys::commandModifier:0)|(state.modifiers.flags&112)};auto lifetime=impl_;auto&c=lifetime->context;if(c.root)return c.root->keyStateChanged(false);return false;}
 void WidgetHost::cancelInput(){::cell::ControlScope control;auto lifetime=impl_;auto&c=lifetime->context;if(c.root)c.release(c.root,true);detail::inputState().down.clear();detail::inputState().modifiers={};if(c.root)c.root->keyStateChanged(false);Desktop::getInstance().notifyFocus(nullptr);c.invalidate();}
-bool WidgetHost::tick(){::cell::ControlScope control;auto lifetime=impl_;Dispatcher::dispatch();Timer::dispatchPending();return lifetime->context.dirty;}
+bool WidgetHost::tick(){::cell::ControlScope control;auto lifetime=impl_;Dispatcher::dispatch();Timer::dispatchPending();lifetime->collectLayers();return lifetime->context.dirty;}
 int WidgetHost::pointerCursor()const noexcept{auto&c=impl_->context;auto*target=c.captured?c.captured.getComponent():c.hovered.getComponent();return target?int(target->getMouseCursor().type):0;}
 void WidgetHost::visibility(bool visible){::cell::ControlScope control;auto lifetime=impl_;auto&c=lifetime->context;c.visible=visible;if(!visible)cancelInput();if(c.root)c.root->setVisible(visible);if(c.host)Editor::visibility(visible);}
 Point<double>WidgetHost::mousePosition()const noexcept{return {impl_->context.mouse.x,impl_->context.mouse.y};}

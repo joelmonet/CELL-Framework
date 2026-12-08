@@ -64,7 +64,7 @@ class Component:public MouseListener {
     void rebuildPaintOrder();
     WidgetContext*context_{};
     bool visible_{},enabled_=true,opaque_{},focusable_{},interceptSelf_=true,interceptChildren_=true;
-    float alpha_=1;
+    float alpha_=1;std::uint32_t layerId_{};
     Text id_,name_,tooltip_;
     Properties properties_;
     std::map<int,Colour>colors_;
@@ -92,6 +92,11 @@ class Component:public MouseListener {
     void setVisible(bool);bool isVisible()const{return visible_;}bool isShowing()const;
     void setEnabled(bool);bool isEnabled()const{return enabled_&&(!parent_||parent_->isEnabled());}
     void setOpaque(bool v){opaque_=v;}bool isOpaque()const{return opaque_;}
+    // Paints this component (with its children) as its own layer: repaint()
+    // redraws only it, over a saved copy of what lies beneath, instead of
+    // repainting the whole editor. For meters, scopes and waveforms that
+    // repaint many times a second. Ancestor opacity does not apply to a layer.
+    void setPaintsAsLayer(bool);bool paintsAsLayer()const noexcept{return layerId_!=0;}
     void setAlpha(float a){alpha_=std::clamp(a,0.f,1.f);repaint();}float getAlpha()const{return alpha_;}
     void setTransform(AffineTransform t){transform_=t;repaint();}AffineTransform getTransform()const{return transform_;}
     void addChildComponent(Component&,int index=-1);void addChildComponent(Component*c,int index=-1){if(c)addChildComponent(*c,index);}
@@ -158,6 +163,9 @@ class WidgetHost:public cell::ui::Editor {
     bool accessibleAction(std::uint64_t,cell::ui::AccessibleAction,double)override;
     const char* title()const noexcept override;
     void systemAccessibilityChanged(const cell::ui::SystemAccessibility&)override;
+    // Components with setPaintsAsLayer(true), in paint order.
+    std::span<const cell::ui::LayerInfo> layers()const noexcept override;
+    void paintLayer(std::uint32_t,Canvas&,cell::ui::Rect)override;
     Point<double>mousePosition()const noexcept;
     void setScreenOrigin(Point<int>);
     void invalidateArea(Rectangle<int>);

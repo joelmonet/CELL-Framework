@@ -205,7 +205,7 @@ FILES = {
     'src/ui/presenter_d3d11.hpp', 'src/ui/presenter_d3d11.cpp', 'src/ui/uia_bridge.hpp', 'src/ui/uia_bridge.cpp', 'tests/windows_accessibility_tests.cpp',
     'src/ui/presenter_metal.hpp', 'src/ui/presenter_metal.mm', 'tests/macos_native_ui_tests.mm',
     'src/ui/atspi_bridge.hpp', 'src/ui/atspi_bridge.cpp', 'src/ui/dbus_runtime.hpp', 'src/ui/dbus_runtime.cpp', 'tests/atspi_tests.cpp',
-    'src/ui/system_accessibility_linux.cpp', 'tests/system_accessibility_tests.cpp',
+    'src/ui/system_accessibility_linux.cpp', 'tests/system_accessibility_tests.cpp', 'tests/ui_layers_tests.cpp',
     'framework/PRESENTATION.md', 'framework/ACCESSIBILITY.md', 'tests/widget_accessibility_tests.cpp',
     'src/realtime_guard.cpp', 'src/realtime_guard_hooks.cpp', 'tests/realtime_guard_tests.cpp', 'framework/REALTIME-GUARD.md',
     'src/ui/accessibility_audit.cpp', 'tests/ui_accessibility_audit_tests.cpp',

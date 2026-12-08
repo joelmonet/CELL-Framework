@@ -2,6 +2,7 @@
 
 #include <cell/plugin.hpp>
 #include <cell/commands.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -118,6 +119,9 @@ public:
     void resize(int width, int height);
     void render(const std::function<void(Canvas&)>&);
     std::unique_ptr<PaintSession> beginPaint();
+    // GUI thread, not while painting: the pixel memory for direct writes
+    // (premultiplied ARGB32, `stride()` bytes per row).
+    std::uint32_t* writablePixels();
     // GUI thread only. Packed premultiplied ARGB32, tightly packed input rows.
     void setPixels(std::span<const std::uint32_t>,int width,int height);
     bool writePng(const std::string& path) const;
@@ -187,6 +191,16 @@ struct SystemAccessibility {
 // the desktop portal, so prefer the value a Window passes to the editor.
 SystemAccessibility systemAccessibility();
 
+// A layer is a rectangle of the editor that redraws on its own, on top of
+// what Editor::paint drew there, without paint running again. Use layers for
+// content that changes every frame over a still background: level meters,
+// waveforms, scopes, playheads, gain-reduction needles. Ids are chosen by
+// the editor and must be unique; bounds are logical editor coordinates.
+struct LayerInfo {
+    std::uint32_t id{};
+    Rect bounds;
+};
+
 // Input, control inspection and accessibility actions run on the GUI thread.
 // Native bridges must copy snapshots and marshal calls from other threads.
 class Editor {
@@ -223,6 +237,25 @@ private:
     std::vector<Announcement> announcements_;
     std::string lastAnnouncement_;
     std::uint64_t lastAnnouncementTime_{};
+public:
+    // Layers, drawn in this order after paint. paint() draws what lies under
+    // a layer (its background) and not the layer's own content. Changing the
+    // list or a layer's bounds repaints the whole editor once, on the next
+    // frame that paints: call invalidate() after changing them.
+    virtual std::span<const LayerInfo> layers() const noexcept { return {}; }
+    // Draws one layer over its background. `bounds` are the layer's logical
+    // bounds; the canvas is clipped to them.
+    virtual void paintLayer(std::uint32_t id, Canvas&, Rect bounds) { (void)id; (void)bounds; }
+    // GUI thread: redraw a layer on the next frame. Cheap; call it from tick()
+    // when new meter or waveform data arrives, and return false from tick().
+    void refreshLayer(std::uint32_t id) {
+        if (std::find(layerRefreshes_.begin(), layerRefreshes_.end(), id) == layerRefreshes_.end()) layerRefreshes_.push_back(id);
+    }
+    bool layersPending() const noexcept { return !layerRefreshes_.empty(); }
+    // For windows: takes the requested layer ids.
+    std::vector<std::uint32_t> takeLayerRefreshes() { return std::exchange(layerRefreshes_, {}); }
+private:
+    std::vector<std::uint32_t> layerRefreshes_;
 public:
     virtual std::uint64_t focusedControl()const noexcept{return 0;}
     virtual bool tick() { return false; }
@@ -282,11 +315,18 @@ public:
 // requested-GPU failure. The CELL_UI_PRESENTER environment variable
 // ("software" or "gpu") overrides the requested value.
 enum class WindowPresentation { automatic, software, gpu };
+// Paints the whole editor, then each of its layers clipped to its bounds:
+// what a window shows. For screenshots, offscreen renders and tests.
+void paintWithLayers(Canvas&, Editor&, Rect bounds);
+
 struct WindowPresentationStats {
     std::string backend = "none";
     bool gpu{};
     std::string fallbackReason;
     std::uint64_t frames{}, partialFrames{};
+    // Frames that redrew only layers, without calling Editor::paint.
+    std::uint64_t layerOnlyFrames{};
+    std::uint64_t layerPaints{};
     std::uint64_t lastPresentedPixels{};
     double lastPaintMilliseconds{}, lastPresentMilliseconds{};
     double worstPaintMilliseconds{}, worstPresentMilliseconds{};

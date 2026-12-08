@@ -469,6 +469,11 @@ void Surface::render(const std::function<void(Canvas&)>& paint) {
 }
 bool Surface::writePng(const std::string& path) const { return impl_->image.write_to_file(path.c_str())==BL_SUCCESS; }
 const void* Surface::pixels() const { return impl_->data.pixel_data; }
+std::uint32_t* Surface::writablePixels() {
+    if (impl_->painting) throw std::logic_error("A surface cannot be written while it is being painted");
+    if (impl_->image.make_mutable(&impl_->data) != BL_SUCCESS) return nullptr;
+    return static_cast<std::uint32_t*>(impl_->data.pixel_data);
+}
 std::intptr_t Surface::stride() const { return impl_->data.stride; }
 int Surface::width() const { return impl_->image.width(); }
 int Surface::height() const { return impl_->image.height(); }

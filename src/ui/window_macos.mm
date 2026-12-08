@@ -19,7 +19,7 @@ struct MacState {
     bool open{},standalone{},dirty=true;double contentScale=1;
     // Presentation: Metal when available, CoreGraphics (drawRect) otherwise.
     cell::ui::WindowPresentation requestedPresentation=cell::ui::WindowPresentation::automatic;
-    std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;double backing=1;
+    std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;detail::LayerCompositor layers;double backing=1;
     // Accessibility stays dormant until an assistive client asks the view.
     detail::AccessibilityModel accessibility;bool accessibilityConnected{};
     detail::SystemAccessibilityWatch systemSettings;unsigned settingsTicks{};
@@ -135,8 +135,10 @@ struct MacState {
     else if(!s->region.empty()){std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};const auto planned=s->region.paintPlan(storage);std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};}
     s->region.clear();s->dirty=false;
     const detail::FrameClock paintClock;
-    if(!rects.empty())detail::paintRegions(s->surface,s->editor,s->pixelScale(),rects);
+    detail::DirtyRegion changedArea;changedArea.setBounds(width,height);
+    const auto drawn=s->layers.paint(s->surface,s->editor,s->pixelScale(),rects,changedArea);
     const double paintMilliseconds=paintClock.elapsedMilliseconds();
+    if(!changedArea.empty()){rects=changedArea.rects();s->stats.layerPaints+=drawn.layersDrawn;if(!drawn.painted)++s->stats.layerOnlyFrames;}
     const detail::FrameView frame{s->surface.pixels(),s->surface.stride(),width,height};
     const detail::FrameClock presentClock;
     if(viaLayer&&s->metal){
@@ -165,7 +167,7 @@ struct MacState {
     (void)timer;auto* s=static_cast<MacState*>(self.state);if(!s||self.hidden||!self.window.visible)return;
     // Remember a tick's change: the render's own tick may report none.
     if(s->editor.advanceFrame())s->dirty=true;
-    if(s->dirty||!s->region.empty())[self setNeedsDisplay:YES];
+    if(s->dirty||!s->region.empty()||s->editor.layersPending())[self setNeedsDisplay:YES];
     [self cellAccessibilityUpdate];
     for(const auto& message:s->editor.takeAnnouncements()){
         NSString* text=[NSString stringWithUTF8String:message.text.c_str()];if(!text)continue;
@@ -304,7 +306,7 @@ bool Window::resize(int width,int height){auto& p=*impl_;if(!p.open||width<1||he
     if(p.window)[p.window setContentSize:NSMakeSize(width,height)];else[p.view setFrameSize:NSMakeSize(width,height)];p.dirty=true;return true;}
 void Window::poll(){auto& p=*impl_;if(!p.open)return;
     if(p.standalone){NSEvent* event;while((event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]))[NSApp sendEvent:event];[NSApp updateWindows];}
-    if(p.view){if(p.editor.advanceFrame())p.dirty=true;if(p.dirty||!p.region.empty())[p.view setNeedsDisplay:YES];[p.view cellAccessibilityUpdate];}}
+    if(p.view){if(p.editor.advanceFrame())p.dirty=true;if(p.dirty||!p.region.empty()||p.editor.layersPending())[p.view setNeedsDisplay:YES];[p.view cellAccessibilityUpdate];}}
 bool Window::isOpen()const{return impl_->open;}
 std::uintptr_t Window::nativeHandle()const{return reinterpret_cast<std::uintptr_t>((__bridge void*)impl_->view);}
 bool Window::setContentScaleFactor(double factor){

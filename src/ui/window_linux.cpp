@@ -81,7 +81,7 @@ struct Window::Impl {
     Display* display{};::Window handle{};std::uint32_t gc{};Atom closeAtom{};bool xi2{};int xiOpcode{};
     Visual*visual{};int depth{};
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
-    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
+    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;detail::LayerCompositor layers;
     // AT-SPI (Orca). Null unless accessibility is on for this session.
     std::unique_ptr<detail::AtspiBridge> accessibility;bool keyboardFocus{};
     detail::SystemAccessibilityWatch systemSettings;
@@ -207,12 +207,15 @@ struct Window::Impl {
             const auto planned=region.paintPlan(storage);
             std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};
         }
-        else return;
         // Invalidations issued while painting belong to the next frame.
         region.clear();dirty=false;
         const detail::FrameClock paintClock;
-        detail::paintRegions(surface,editor,contentScale,rects);
+        detail::DirtyRegion changed;changed.setBounds(surface.width(),surface.height());
+        const auto drawn=layers.paint(surface,editor,contentScale,rects,changed);
         const double paintMilliseconds=paintClock.elapsedMilliseconds();
+        if(changed.empty())return;
+        stats.layerPaints+=drawn.layersDrawn;if(!drawn.painted)++stats.layerOnlyFrames;
+        rects=changed.rects();
         if(!alive||closePending)return;
         if(!presenter)createPresenter();
         const detail::FrameView frame{surface.pixels(),surface.stride(),surface.width(),surface.height()};
@@ -394,7 +397,7 @@ void Window::poll() {
     }
     // Data synchronization runs even when native exposes/input already marked
     // the surface dirty. Short-circuiting here freezes data during interaction.
-    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()))p.paint(changed);
+    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()||p.editor.layersPending()))p.paint(changed);
         if(p.accessibility&&p.alive&&!p.closePending)p.accessibility->poll(p.editor,p.contentScale,p.keyboardFocus);
         if(p.alive&&!p.closePending)for(const auto& message:p.editor.takeAnnouncements())if(p.accessibility)p.accessibility->announce(message);}
 }

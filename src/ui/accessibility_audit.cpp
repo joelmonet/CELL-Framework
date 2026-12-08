@@ -126,7 +126,7 @@ AccessibilityAudit auditAccessibility(Editor& editor, Point size, AccessibilityA
     Surface surface;
     surface.resize(width, height);
     const Rect bounds{0, 0, double(width), double(height)};
-    const auto paint = [&] { surface.render([&](Canvas& canvas) { editor.paint(canvas, bounds); }); };
+    const auto paint = [&] { surface.render([&](Canvas& canvas) { paintWithLayers(canvas, editor, bounds); }); };
     // Many editors build their control list while painting.
     editor.advanceFrame();
     paint();

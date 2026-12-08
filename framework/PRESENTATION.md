@@ -42,6 +42,62 @@ Partial repaint only helps editors that paint opaquely. An editor that
 draws translucent layers over the previous frame without first painting
 its background behaves the same as with a full repaint today.
 
+## Layers
+
+A partial repaint still calls `paint` for the whole editor, which walks the
+whole scene. Content that changes every frame over a still background
+(meters, waveforms, scopes, playheads) can be a **layer** instead. The
+window keeps a copy of the pixels `paint` drew under each layer. A layer
+refresh writes that copy back and draws only the layer, and `paint` is not
+called.
+
+```cpp
+std::vector<cell::ui::LayerInfo> layerList{{1, meterBounds}, {2, scopeBounds}};
+std::span<const cell::ui::LayerInfo> layers() const noexcept override { return layerList; }
+void paint(Canvas& c, Rect bounds) override { /* background, frames, labels; not the meter */ }
+void paintLayer(std::uint32_t id, Canvas& c, Rect bounds) override {
+    if (id == 1) drawMeter(c, bounds, level);
+    else drawScope(c, bounds, samples);
+}
+bool tick() override {
+    if (pullMeter()) refreshLayer(1);
+    if (pullScope()) refreshLayer(2);
+    return false;
+}
+```
+
+- Layers may be translucent. They always draw over a clean copy of the
+  background, so they never pile up on their own previous frame.
+- When `paint` repaints any area under a layer, the window saves the new
+  background and redraws the layer on top.
+- Overlapping layers redraw together.
+- Changing the layer list or a layer's bounds repaints the whole editor
+  once. Call `invalidate()` after such a change.
+- Screenshots and offscreen renders use `cell::ui::paintWithLayers`, which
+  draws the same picture. `auditAccessibility` uses it as well.
+- `presentationStats()` reports `layerOnlyFrames` and `layerPaints`.
+
+**Widget editors** call `component.setPaintsAsLayer(true)` on a meter or
+scope component. Its `repaint()` then redraws only that component and its
+children, clipped by their ancestors, instead of repainting the whole widget
+tree. Ancestor opacity does not apply to a layer.
+
+On an editor whose background is 1,500 shapes, measured on Linux at 1x:
+
+| Meter update | Time |
+| --- | --- |
+| `invalidateRegion(meter)` | 2.0 ms |
+| `refreshLayer(meter)` | 0.011 ms |
+
+Compositing still runs on the CPU. Only the layer's rectangle is uploaded to
+the GPU presenter, so layers work the same with every backend.
+
+`cell_ui_layers` covers layer-only refreshes, partial repaints under a
+layer, overlap, moves, removal, fractional scale, and widget layers. In
+every case it compares the result with a fresh full render. On Linux it also
+checks layer-only frames in the X11 and OpenGL windows. The Windows and
+macOS windows use the same compositor, but have not yet been run.
+
 ## Choosing and observing the backend
 
 ```cpp

@@ -63,6 +63,41 @@ private:
 // canvas is clipped to each rectangle in device space before scaling.
 void paintRegions(Surface&, Editor&, double contentScale, std::span<const PixelRect>);
 
+// Keeps what Editor::paint drew under each layer, so a layer can redraw
+// over its background without the editor painting again.
+//
+// Each frame: layers touched by the repainted rectangles, layers the editor
+// refreshed, and any layer overlapping one of those are redrawn. Their saved
+// backgrounds are written back first (top layer first), the rectangles are
+// painted, backgrounds under touched layers are saved again, and the layers
+// are drawn in order. A changed layer list, layer bounds, scale or size
+// repaints the whole editor once.
+class LayerCompositor {
+public:
+    struct Result { bool painted{}; std::size_t layersDrawn{}; };
+    // `rects` may be empty when only layers changed. Every device rectangle
+    // that changed is added to `presented`.
+    Result paint(Surface&, Editor&, double scale, std::span<const PixelRect> rects, DirtyRegion& presented);
+    void reset() noexcept { layers_.clear(); width_ = height_ = 0; }
+    std::size_t layerCount() const noexcept { return layers_.size(); }
+private:
+    struct Saved {
+        std::uint32_t id{};
+        Rect logical;
+        PixelRect device;
+        std::vector<std::uint32_t> background;
+        bool valid{};
+    };
+    void save(Surface&, Saved&);
+    void restore(Surface&, const Saved&);
+    std::vector<Saved> layers_;
+    double scale_{};
+    int width_{}, height_{};
+};
+
+// The layer's device rectangle: every pixel it can touch at `scale`.
+PixelRect layerPixels(Rect logical, double scale, int width, int height) noexcept;
+
 struct FrameView {
     const void* pixels{};
     std::intptr_t stride{};
