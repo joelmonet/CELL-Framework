@@ -30,6 +30,7 @@ endif()
 add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/midi_devices.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/pitch_detection.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/memory.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/midi_tools.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/plugin.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/realtime_guard.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
@@ -93,6 +94,15 @@ target_link_libraries(cell_wrappers PUBLIC cell_core)
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CellGraphics.cmake")
 cell_add_graphics("${CELL_FRAMEWORK_SOURCE_ROOT}")
 set(CELL_SDK_EXPORTS cell_core cell_audio_files cell_dsp cell_wrappers cell_graphics)
+# Real-time guard hooks: an object library, so linking it always installs
+# the hooks (a static archive member could be dropped). Products add it to
+# checking builds only, with cell_enable_realtime_guard(<target>).
+add_library(cell_realtime_guard OBJECT "${CELL_FRAMEWORK_SOURCE_ROOT}/src/realtime_guard_hooks.cpp")
+add_library(Cell::RealtimeGuard ALIAS cell_realtime_guard)
+set_target_properties(cell_realtime_guard PROPERTIES EXPORT_NAME RealtimeGuard POSITION_INDEPENDENT_CODE ON)
+cell_apply_compiler_contract(cell_realtime_guard)
+target_link_libraries(cell_realtime_guard PUBLIC cell_core ${CMAKE_DL_LIBS})
+list(APPEND CELL_SDK_EXPORTS cell_realtime_guard)
 set(CELL_SDK_ANDROID_MIDI OFF)
 if(ANDROID AND (CMAKE_SYSTEM_VERSION VERSION_GREATER_EQUAL 33 OR ANDROID_PLATFORM_LEVEL VERSION_GREATER_EQUAL 33))
     set(CELL_SDK_ANDROID_MIDI ON)
@@ -407,6 +417,9 @@ if(CELL_SDK_TESTS)
     add_executable(cell_module_jobs_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/module_jobs_tests.cpp")
     target_link_libraries(cell_module_jobs_tests PRIVATE Cell::Core)
     add_test(NAME cell_module_workers COMMAND cell_module_jobs_tests)
+    add_executable(cell_realtime_guard_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/realtime_guard_tests.cpp")
+    target_link_libraries(cell_realtime_guard_tests PRIVATE Cell::Core Cell::RealtimeGuard Threads::Threads)
+    add_test(NAME cell_realtime_guard COMMAND cell_realtime_guard_tests)
     if(CELL_SDK_UI AND WIN32)
         add_executable(cell_native_windows_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/native_windows_window_tests.cpp")
         target_link_libraries(cell_native_windows_tests PRIVATE Cell::UI)
@@ -823,6 +836,7 @@ write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/CellConfigVersion.
     VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMinorVersion)
 install(TARGETS ${CELL_SDK_EXPORTS} EXPORT CellTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    OBJECTS DESTINATION "${CMAKE_INSTALL_LIBDIR}/cell-objects"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 install(EXPORT CellTargets NAMESPACE Cell:: DESTINATION "${CELL_SDK_CMAKE_DIR}")
 install(DIRECTORY "${CELL_FRAMEWORK_SOURCE_ROOT}/include/cell" DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}"

@@ -198,7 +198,9 @@ public:
         samples_.push_back(elapsed.count());
         return status;
     }
-    void write(std::ostream& out, bool allocationProbe) {
+    // `guardJson` is the plug-in's real-time guard report, or empty.
+    void write(std::ostream& out, bool allocationProbe, const std::string& guardJson = {}, std::uint64_t guardAllocations = 0) {
+        if (!guardJson.empty() && !allocationProbe) { allocationProbe = true; allocations_ = guardAllocations; }
         if (!enabled_) return;
         std::ranges::sort(samples_);
         const auto percentile = [&](std::size_t numerator, std::size_t denominator) {
@@ -223,13 +225,14 @@ public:
         percentile(1, 1);
         out << ",\n    \"deadline_misses\": " << misses_
             << ",\n    \"allocation_scope\": "
-            << (allocationProbe ? "\"plugin-cpp-new-on-callback-thread\"" : "null")
+            << (!guardJson.empty() ? "\"realtime-guard-cpp-new-in-audio-callbacks\"" : allocationProbe ? "\"plugin-cpp-new-on-callback-thread\"" : "null")
             << ",\n    \"allocations\": ";
         if (allocationProbe) out << allocations_; else out << "null";
         out << ",\n    \"underruns\": ";
         if (pacedCallbacks_) out << underruns_; else out << "null";
         out << ",\n    \"underrun_source\": \"simulated-playback-scheduler\""
-            << ",\n    \"device_underruns\": null\n  }";
+            << ",\n    \"device_underruns\": null"
+            << ",\n    \"guard\": " << (guardJson.empty() ? std::string("null") : guardJson) << "\n  }";
     }
 private:
     bool enabled_;
@@ -273,6 +276,9 @@ struct Replay {
         if (profiling) {
             probe = extension<AllocationProbe>(allocationExtension);
             if (probe) probe->enable(plugin, true);
+            // Checking builds report every unsafe call, not only allocations.
+            guard = extension<RealtimeGuardProbe>(realtimeGuardExtension);
+            if (guard) guard->reset(plugin);
         }
     }
 
@@ -298,6 +304,7 @@ struct Replay {
     Profile profile;
     bool profiling;
     const AllocationProbe* probe{};
+    const RealtimeGuardProbe* guard{};
     InputEvents events;
     Bus output;
     std::array<Bus, 2> inputs;
@@ -559,7 +566,16 @@ int run(std::span<const std::string> args) try {
     }
     if (!replay.configurations.empty()) report << "\n  ";
     report << ']';
-    replay.profile.write(report, replay.probe != nullptr);
+    std::string guardJson;
+    std::uint64_t guardAllocations = 0;
+    if (replay.guard && replay.plugin) {
+        std::vector<char> buffer(replay.guard->report(replay.plugin, nullptr, 0) + 1u);
+        replay.guard->report(replay.plugin, buffer.data(), std::uint32_t(buffer.size()));
+        guardJson = buffer.data();
+        guardAllocations = replay.guard->count(replay.plugin, 0 /* allocation */);
+    }
+    replay.profile.write(report, replay.probe != nullptr, guardJson, guardAllocations);
+    if (!guardJson.empty()) std::cout << "Real-time guard: " << guardJson << '\n';
     report << "\n}\n";
     report.close();
     require(bool(report), "Could not write the CLAP replay report");

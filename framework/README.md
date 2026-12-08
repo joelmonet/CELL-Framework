@@ -29,6 +29,7 @@ commercial licenses.
 | Shadows, glows, blur and cached layers | [GRAPHICS-EFFECTS.md](GRAPHICS-EFFECTS.md) |
 | GPU presentation, partial repaint and frame statistics | [PRESENTATION.md](PRESENTATION.md) |
 | Screen readers: UI Automation, NSAccessibility, AT-SPI | [ACCESSIBILITY.md](ACCESSIBILITY.md) |
+| Find allocation, locks and sleeps on the audio thread | [REALTIME-GUARD.md](REALTIME-GUARD.md) |
 | Format adapters and remaining qualification gates | [wrappers.json](wrappers.json) |
 | Build the AAX Native reference effect | [AAX.md](AAX.md) |
 | Cross-compile and embed Cell on Android | [ANDROID.md](ANDROID.md) |

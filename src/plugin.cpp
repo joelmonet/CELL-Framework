@@ -1,3 +1,5 @@
+#include <cell/realtime_guard.hpp>
+#include <optional>
 #include <cell/plugin.hpp>
 #include <cell/realtime.hpp>
 #include <cell/state_transfer.hpp>
@@ -215,10 +217,16 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
                      const Transport& transport, std::span<const MidiEvent> midi, AudioBlock<float> sidechain,
                      midi::Output* output, std::span<const TransportEvent> transportEvents) noexcept {
     ScopedNoDenormals denormals;
+    // Everything below runs on the host's audio thread. With the real-time
+    // guard linked in, unsafe calls are attributed to the sections below.
+    const realtime::AudioThreadScope audioThread;
+    const realtime::Section engineSection("engine");
     if (!prepared_ || block.frames > spec_.maxFrames || block.channelCount != spec_.channels) {
         block.clear();
         return;
     }
+    std::optional<realtime::Section> midiInput;
+    if((padInput_&&padInput_->active())||controllerInput_)midiInput.emplace("MIDI input");
     if(padInput_&&padInput_->active()){
         std::size_t count{};
         if(!padInput_->process(midi,hardwareScratch_,block.frames,count)){padInput_->resetAudio();processor_->reset();return;}
@@ -233,6 +241,7 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
             midi={controllerScratch_.data(),controller.size()+midi.size()};
         }
     }
+    midiInput.reset();
     const bool routed=processor_->routesMidi();
     if(routed&&midi.size()>midi::eventCapacity){
         processor_->reset();if(output){output->reject();for(unsigned ch=0;ch<16;++ch)for(unsigned cc:{64u,120u,123u})output->push({0,{std::uint8_t(0xb0|ch),std::uint8_t(cc),0},3});}return;
@@ -243,6 +252,7 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
     std::uint32_t anchorFrame{};
     auto render = [&](std::uint32_t begin, std::uint32_t end) noexcept {
         if (begin == end) return;
+        const realtime::Section processing("processor");
         std::span<const MidiEvent> segmentMidi;
         // The common unsplit quantum can borrow its original timestamps. This
         // avoids copying and preserves dense MIDI beyond the rebasing scratch.
@@ -288,6 +298,7 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
             (event.type == EditType::value && !std::isfinite(event.value)) ||
             !parameters_.find(event.id)) continue;
         renderThrough(event.frame);
+        const realtime::Section parameterEvents("parameter events");
         applyParameterEvent({event.type, event.id, event.value});
     }
     renderThrough(block.frames);

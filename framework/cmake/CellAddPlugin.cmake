@@ -939,3 +939,24 @@ function(cell_add_ladspa_plugin target)
         "CELL_LADSPA_LABEL=\"${L_LABEL}\"" "CELL_HAS_DSSI=$<BOOL:${L_DSSI}>")
     set_target_properties(${target} PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 endfunction()
+
+# Links the real-time guard hooks into a checking build of a product, for
+# example: if(MYPLUGIN_CHECK_REALTIME) cell_enable_realtime_guard(MyPlugin_CLAP) endif()
+# The guard reports allocation, locks, waits and sleeps on the audio thread
+# (see REALTIME-GUARD.md). Leave it out of release builds.
+function(cell_enable_realtime_guard target)
+    if(NOT TARGET Cell::RealtimeGuard)
+        message(FATAL_ERROR "cell_enable_realtime_guard: Cell::RealtimeGuard is not available in this SDK build")
+    endif()
+    get_target_property(_cell_guard_probe ${target} COMPILE_DEFINITIONS)
+    if(_cell_guard_probe MATCHES "CELL_CLAP_DOCTOR_ALLOCATIONS")
+        message(FATAL_ERROR "cell_enable_realtime_guard: ${target} already uses CLAP_DOCTOR_ALLOCATIONS; the guard replaces it")
+    endif()
+    target_link_libraries(${target} PRIVATE Cell::RealtimeGuard)
+    # ELF: bind the plug-in's own operator new to the hooks, not to an
+    # earlier definition in the host process.
+    get_target_property(_cell_guard_type ${target} TYPE)
+    if(CMAKE_SYSTEM_NAME MATCHES "Linux|Android|FreeBSD" AND _cell_guard_type MATCHES "SHARED_LIBRARY|MODULE_LIBRARY")
+        target_link_options(${target} PRIVATE "LINKER:-Bsymbolic-functions")
+    endif()
+endfunction()

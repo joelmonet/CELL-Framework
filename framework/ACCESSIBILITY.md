@@ -84,5 +84,25 @@ everything except focus.
   NSAccessibility interface in-process, the way VoiceOver calls it.
 - Not yet: listening tests with Narrator, NVDA, JAWS, VoiceOver and Orca
   inside real DAW hosts, and focus hand-off between a host and an embedded
-  editor. The widgets layer (`cell/widgets`) does not produce
-  `ControlInfo` yet.
+  editor.
+
+## Widget editors
+
+Editors built with `cell/widgets` need no accessibility code: `WidgetHost`
+builds the controls from the visible component tree in reading order.
+
+| Widget | Exposed as |
+| --- | --- |
+| `Slider` | slider with its range and value text (`getTextFromValue`) |
+| `TextButton`, `Button` | button |
+| `ToggleButton`, or a button with `setClickingTogglesState(true)` | checkable button |
+| any button with a radio group | choice (selected state) |
+| `ComboBox` | button whose value is the current choice; activate opens it, increment/decrement step through it |
+| `TextEditor` | text field (disabled when read-only) |
+
+Names come from the component's `title` property (`setTitle`), then its
+name, a button's text, then its tooltip. Plain containers are walked into,
+and a control's own parts (a slider's text box) are not exposed separately.
+Static `Label`s are not controls. Screen-reader edits to a slider are one
+complete gesture (`onDragStart`/`onDragEnd`), so a host records a single
+automation change. Tested by `cell_widget_accessibility`.

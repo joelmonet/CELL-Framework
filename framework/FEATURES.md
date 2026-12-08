@@ -62,6 +62,8 @@ Prepared planar float processing; transport with tempo/loop availability; proces
 
 **Public APIs:** [`audio.hpp`](../include/cell/audio.hpp), [`plugin.hpp`](../include/cell/plugin.hpp), [`wrapper.hpp`](../include/cell/wrapper.hpp), [`process_buffer.hpp`](../include/cell/process_buffer.hpp), [`owned_audio.hpp`](../include/cell/owned_audio.hpp), [`realtime.hpp`](../include/cell/realtime.hpp), [`sample_clock.hpp`](../include/cell/sample_clock.hpp), [`parameter_timeline.hpp`](../include/cell/parameter_timeline.hpp).
 
+A real-time guard for checking builds reports allocation, locks, waits and sleeps on the audio thread, attributed to adapter, engine, processor, parameter-event and product sections, and through `cell doctor --realtime` ([REALTIME-GUARD.md](REALTIME-GUARD.md), [`realtime_guard.hpp`](../include/cell/realtime_guard.hpp), target `Cell::RealtimeGuard`).
+
 Contract: [TRANSPORT.md](TRANSPORT.md).
 
 ## Parameters and gestures

@@ -1,4 +1,5 @@
 #if defined(CELL_VST3_WEB_EDITOR) && defined(_WIN32)
+#include <cell/realtime_guard.hpp>
 #include "webview2_plugin.hpp"
 #elif defined(CELL_VST3_WEB_EDITOR) && defined(__APPLE__)
 #include "cocoa_web_editor.hpp"
@@ -415,6 +416,9 @@ public:
     tresult PLUGIN_API setState(IBStream* state) override {
         try{cell::CallbackGate::PauseScope pause(callbacks_,engine_.stateRequiresStoppedProcessing());return pause&&readState(state,engine_)?kResultOk:kResultFalse;}catch(...){return kResultFalse;}}
     tresult PLUGIN_API process(ProcessData& data) override {
+        // Host audio thread: checked by the real-time guard when linked in.
+        const cell::realtime::AudioThreadScope audioThread;
+        const cell::realtime::Section adapterSection("VST3 adapter");
         cell::CallbackGate::AudioScope callback(callbacks_);
         if(!callback){
             midiDelivery_.reset();

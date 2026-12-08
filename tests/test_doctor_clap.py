@@ -39,6 +39,12 @@ def test(cell, build, instrumented):
         assert rt["callback_count"] == rt["paced_callback_count"] == 2, rt
         assert 0 < rt["p50_callback_ns"] <= rt["p99_callback_ns"] <= rt["p99_9_callback_ns"] <= rt["worst_callback_ns"], rt
         assert rt["allocations"] == (0 if instrumented else None), rt
+        if instrumented:
+            # Built with the real-time guard: no allocation, lock, wait or
+            # sleep anywhere in Cell's CLAP audio path.
+            assert rt["guard"]["hooks_installed"] and rt["guard"]["total"] == 0, rt["guard"]
+        else:
+            assert rt["guard"] is None, rt
         assert isinstance(rt["underruns"], int) and rt["device_underruns"] is None, rt
         assert isinstance(rt["deadline_misses"], int), rt
         invalid = root / "truncated.celltrace"

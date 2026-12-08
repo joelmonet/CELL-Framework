@@ -651,7 +651,8 @@ def doctor(args):
     print(f"Doctor report directory: {report_dir}", flush=True)
     stages, passed = [], True
     if not args.plugin:
-        generated_probe = ("-DCELL_PROJECT_DOCTOR_ALLOCATIONS=ON",) if args.realtime and (
+        # The real-time guard reports allocations, locks, waits and sleeps.
+        generated_probe = ("-DCELL_PROJECT_REALTIME_GUARD=ON",) if args.realtime and (
             project / "cell-project.json").is_file() else ()
         pipeline = desktop_pipeline(args, project, build, junit, generated_probe)
         stages, passed = run_pipeline(pipeline, report_dir)

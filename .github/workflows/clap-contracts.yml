@@ -65,7 +65,7 @@ jobs:
           "$cell" new BankedTrim --template banked --output "$RUNNER_TEMP/BankedTrim"
           "$cell" new PolySine --template instrument --output "$RUNNER_TEMP/PolySine"
           "$cell" run "$RUNNER_TEMP/BankedTrim" --build-only --build-dir "$RUNNER_TEMP/cell-banked-build" \
-            --cmake-arg=-DCELL_PROJECT_DOCTOR_ALLOCATIONS=ON
+            --cmake-arg=-DCELL_PROJECT_REALTIME_GUARD=ON
           python3 tests/test_doctor_clap.py "$cell" "$RUNNER_TEMP/cell-banked-build" --instrumented
           "$cell" run "$RUNNER_TEMP/PolySine" --build-only --build-dir "$RUNNER_TEMP/cell-instrument-build"
           python3 tests/test_project_generator.py "$cell"

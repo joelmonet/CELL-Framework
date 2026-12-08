@@ -1,3 +1,5 @@
+#include <cell/realtime_guard.hpp>
+#include <algorithm>
 #include <cell/joining_thread.hpp>
 #include <cell/text.hpp>
 #include <cell/jobs.hpp>
@@ -744,6 +746,9 @@ clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* bl
 }
 
 clap_process_status CLAP_ABI process(const clap_plugin_t* p, const clap_process_t* block) {
+    // Host audio thread: checked by the real-time guard when it is linked in.
+    const cell::realtime::AudioThreadScope audioThread;
+    const cell::realtime::Section adapterSection("CLAP adapter");
     auto& instance = Instance::get(p);
     clap_trace::Capture::Call call(instance.trace.get());
     call.record(clap_trace::Op::process, [&](clap_trace::Writer& out) {
@@ -1565,6 +1570,27 @@ const void* CLAP_ABI extension(const clap_plugin_t*,const char* id) {
         }
     };
     if (!std::strcmp(id, clap_trace::editorExtension)) return &editorProbe;
+    // Doctor reads the real-time guard's findings; only checking builds
+    // (cell_enable_realtime_guard) have the hooks that produce them.
+    static const clap_trace::RealtimeGuardProbe guardProbe{
+        [](const clap_plugin_t*) { cell::realtime::reset(); },
+        [](const clap_plugin_t*, char* buffer, std::uint32_t capacity) -> std::uint32_t {
+            const auto json = cell::realtime::report().json();
+            if (buffer && capacity) {
+                const auto count = std::min<std::size_t>(json.size(), capacity - 1);
+                std::memcpy(buffer, json.data(), count);
+                buffer[count] = 0;
+            }
+            return std::uint32_t(json.size());
+        },
+        [](const clap_plugin_t*, std::uint32_t kind) -> std::uint64_t {
+            std::uint64_t total = 0;
+            for (const auto& finding : cell::realtime::report().findings)
+                if (std::uint32_t(finding.kind) == kind) total += finding.count;
+            return total;
+        }
+    };
+    if (!std::strcmp(id, clap_trace::realtimeGuardExtension) && cell::realtime::hooksInstalled()) return &guardProbe;
 #if defined(CELL_CLAP_DOCTOR_ALLOCATIONS)
     static const clap_trace::AllocationProbe allocationProbe{
         [](const clap_plugin_t* p, bool enabled) {
