@@ -6,12 +6,14 @@
 namespace {
 void need(bool yes,const char*message){if(!yes)throw std::runtime_error(message);}
 struct Editor final:cell::ui::Editor {
- std::function<void()>duringTick,duringPaint;std::vector<char32_t>characters;int cursor{};
+ std::function<void()>duringTick,duringPaint,duringPointer,duringVisibility;std::vector<char32_t>characters;int cursor{};
+ unsigned ticks{},paints{};cell::ui::Rect lastBounds{};
  int pointerCursor()const noexcept override{return cursor;}
  std::vector<cell::ui::PointerEvent>pointers;unsigned cancellations{};
- bool pointer(const cell::ui::PointerEvent&event)override{pointers.push_back(event);if(event.action==cell::ui::PointerAction::cancel)++cancellations;return false;}
- void paint(cell::ui::Canvas&canvas,cell::ui::Rect area)override{canvas.fill(area,cell::ui::Color(0xff294852));if(duringPaint){auto action=std::move(duringPaint);action();}}
- bool tick()override{if(duringTick){auto action=std::move(duringTick);action();return true;}return false;}
+ bool pointer(const cell::ui::PointerEvent&event)override{pointers.push_back(event);if(event.action==cell::ui::PointerAction::cancel)++cancellations;if(duringPointer){auto action=std::move(duringPointer);action();}return false;}
+ void paint(cell::ui::Canvas&canvas,cell::ui::Rect area)override{++paints;lastBounds=area;canvas.fill(area,cell::ui::Color(0xff294852));if(duringPaint){auto action=std::move(duringPaint);action();}}
+ bool tick()override{++ticks;if(duringTick){auto action=std::move(duringTick);action();return true;}return false;}
+ void visibility(bool visible)override{if(duringVisibility){auto action=std::move(duringVisibility);action();}cell::ui::Editor::visibility(visible);}
  bool keyboard(const cell::ui::KeyEvent&key)override{characters.push_back(key.text);return true;}
  cell::ui::Point constrainSize(cell::ui::Point p)const noexcept override{return p;}
  bool preserveAspectRatio()const noexcept override{return false;}
@@ -58,6 +60,61 @@ void checkPointerModifiers(HWND handle,Editor&editor,double scale){
 }
 }
 int main(){try{
+ // Fault injection crosses the actual Win32 callback ABI. A GUI exception
+ // must leave the host alive, stop repeat calls into the failed editor, finish
+ // BeginPaint/EndPaint and permit closing/reopening the same native wrapper.
+ for(unsigned fault=0;fault<4;++fault){
+  Editor e;cell::ui::Window view(e);need(view.open(0,320,200),"Cannot open exception fixture");view.show(true);view.poll();
+  const auto hwnd=reinterpret_cast<HWND>(view.nativeHandle());
+  if(fault==0){e.duringTick=[]{throw std::runtime_error("Injected GUI tick failure");};SendMessageW(hwnd,WM_TIMER,1,0);}
+  if(fault==1){e.duringPaint=[]{throw std::runtime_error("Injected GUI paint failure");};e.invalidate();UpdateWindow(hwnd);}
+  if(fault==2){e.duringPointer=[]{throw std::runtime_error("Injected GUI input failure");};SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(50,50));}
+  if(fault==3){e.duringTick=[]{throw 42;};SendMessageW(hwnd,WM_TIMER,1,0);}
+  need(IsWindow(hwnd)&&view.isOpen(),"GUI failure destroyed the host-owned view");
+  const auto ticks=e.ticks,paints=e.paints;const auto pointers=e.pointers.size();
+  SendMessageW(hwnd,WM_TIMER,1,0);SendMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(60,60));UpdateWindow(hwnd);
+  need(e.ticks==ticks&&e.paints==paints&&e.pointers.size()==pointers,"Failed editor kept receiving timer/paint/input callbacks");
+  need(!GetUpdateRect(hwnd,nullptr,FALSE),"Exception left the Windows paint region unvalidated");
+  need(GetCapture()!=hwnd,"GUI failure retained mouse capture");
+  view.close();need(!IsWindow(hwnd)&&e.nativeWindowHandle==0,"Failed view did not close cleanly");
+  need(view.open(0,320,200),"Failed native wrapper could not reopen");view.show(true);view.poll();need(e.ticks>ticks&&e.paints>paints,"Reopened window retained failed state");view.close();
+ }
+ {
+  Editor e;cell::ui::Window view(e);need(view.open(0,320,200),"Cannot open close exception fixture");view.show(true);view.poll();
+  unsigned notifications = 0;
+  bool closedBeforeNotification = false;
+  e.duringVisibility = [&] {
+   ++notifications;
+   closedBeforeNotification = !view.isOpen() && e.nativeWindowHandle == 0;
+   view.close();
+   throw std::runtime_error("Injected editor visibility/close failure");
+  };
+  view.close();
+  need(!view.isOpen() && e.nativeWindowHandle == 0 && notifications == 1 && closedBeforeNotification,
+       "A reentrant close repeated visibility notification or skipped native cleanup");
+ }
+ {
+  Editor e;cell::ui::Window view(e);need(view.open(0,320,200),"Cannot open reentrant frame fixture");view.show(true);view.poll();
+  const auto hwnd=reinterpret_cast<HWND>(view.nativeHandle());const auto ticks=e.ticks,paints=e.paints;
+  bool deferredResizeRequested = false;
+  bool resizeFromCancellationRequested = false;
+  e.duringPaint = [&] {
+   deferredResizeRequested = view.resize(333, 211);
+   SendMessageW(hwnd, WM_TIMER, 1, 0);
+   RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_UPDATENOW);
+   e.duringPointer = [&] { resizeFromCancellationRequested = view.resize(347, 217); };
+  };
+  e.invalidate();UpdateWindow(hwnd);
+  need(deferredResizeRequested && e.ticks == ticks + 1 && e.paints == paints + 1,
+       "Reentrant native messages ticked or painted an active frame");
+  view.poll();
+  RECT client{};
+  need(GetClientRect(hwnd, &client) && resizeFromCancellationRequested && e.paints > paints + 1 &&
+           std::abs(e.lastBounds.width - (client.right - client.left) / view.contentScaleFactor()) < 1.e-9 &&
+           std::abs(e.lastBounds.height - (client.bottom - client.top) / view.contentScaleFactor()) < 1.e-9,
+       "Most recent deferred resize never reached the raster");
+  view.close();
+ }
  for(int mode=0;mode<2;++mode)for(int attempt=0;attempt<20;++attempt){
   Editor editor;auto window=std::make_unique<cell::ui::Window>(editor);need(window->open(0,320,200),"Cannot create native Windows fixture");window->show(true);window->poll();const auto handle=reinterpret_cast<HWND>(window->nativeHandle());
   if(mode==0){editor.duringTick=[&]{window.reset();};PostMessageW(handle,WM_TIMER,1,0);auto*borrow=window.get();borrow->poll();}
@@ -82,5 +139,5 @@ int main(){try{
  cell::ui::shutdownNativePlatformServices();
  cell::ui::widgets::Clipboard::setText(text);need(cell::ui::widgets::Clipboard::getText()==text,"Native Windows clipboard failed after module service reentry");
  cell::ui::shutdownNativePlatformServices();
- std::cout<<"PASS native Windows UI: reentrant window deletion during timer and paint, userdata/handle cleanup, supplementary Unicode input, system clipboard and fractional DPI\n";return 0;
+ std::cout<<"PASS native Windows UI: callback exception containment/reopen, reentrant frame/resize deferral, reentrant deletion, handle cleanup, Unicode, clipboard and fractional DPI\n";return 0;
 }catch(const std::exception&e){std::cerr<<"FAIL native Windows UI: "<<e.what()<<'\n';return 1;}}

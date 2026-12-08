@@ -6,11 +6,42 @@
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <algorithm>
 #include <climits>
+#include <cstdio>
+#include <exception>
+#include <iterator>
+#include <utility>
 
 namespace cell::ui {
+namespace {
+// This runs only after a GUI callback fails, never from the audio callback.
+// Keep reporting independent of the editor, renderer and C++ heap: any one of
+// those may be the source of the exception. No modal dialog during recording.
+void reportWindowFailure(UINT message,const char* detail)noexcept{
+    HMODULE module{};char modulePath[MAX_PATH]{};
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&reportWindowFailure),&module);
+    GetModuleFileNameA(module,modulePath,MAX_PATH);
+    SYSTEMTIME time{};GetLocalTime(&time);char line[1400]{};
+    const int count=std::snprintf(line,sizeof(line),
+        "%04u-%02u-%02u %02u:%02u:%02u Cell UI pid=%lu tid=%lu message=0x%04x module=%.260s error=%.600s\r\n",
+        unsigned(time.wYear),unsigned(time.wMonth),unsigned(time.wDay),unsigned(time.wHour),unsigned(time.wMinute),unsigned(time.wSecond),
+        GetCurrentProcessId(),GetCurrentThreadId(),unsigned(message),modulePath,detail?detail:"Unknown C++ exception");
+    if(count<0)return;OutputDebugStringA(line);
+    wchar_t path[MAX_PATH]{};constexpr wchar_t filename[]=L"Cell-UI-errors.log";
+    const auto length=GetTempPathW(MAX_PATH,path);
+    if(!length||length+std::size(filename)>MAX_PATH)return;
+    std::copy_n(filename,std::size(filename),path+length);
+    const auto file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE)return;
+    DWORD written{};WriteFile(file,line,DWORD(std::min<std::size_t>(std::size(line)-1,std::size_t(count))),&written,nullptr);CloseHandle(file);
+}
+}
 struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     Editor& editor;Surface surface;HWND handle{};bool dirty=true;
+    bool failed{},frameActive{},cancelPending{};
+    int pendingWidth{},pendingHeight{};
     explicit Impl(Editor& e):editor(e){editor.invalidate=[this]{dirty=true;if(handle)InvalidateRect(handle,nullptr,FALSE);};}
     void*dropTarget{};char16_t highSurrogate{};bool embedded{},ownerAlive=true,mouseDown{};
     double contentScale=1;int minWidth=1,minHeight=1,maxWidth=INT_MAX,maxHeight=INT_MAX;
@@ -19,6 +50,8 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     void updateCursor(){const int type=editor.pointerCursor();const auto id=type==2?IDC_WAIT:type==3?IDC_IBEAM:type==4||type==5?IDC_CROSS:type==6?IDC_HAND:type==8?IDC_SIZEWE:type==9?IDC_SIZENS:type==7||type>=10?IDC_SIZEALL:IDC_ARROW;SetCursor(LoadCursorW(nullptr,reinterpret_cast<LPCWSTR>(id)));}
     void forwardKey(UINT message,WPARAM key,LPARAM flags){if(auto parent=GetParent(handle))PostMessageW(parent,message,key,flags);}
     void pointer(PointerEvent event,std::optional<WPARAM> nativeKeys={}){
+        const auto window = handle;
+        if (!window || !active(window)) return;
         event.position=logicalPoint(event.position,contentScale);
         // Sample the complete native modifier state for every pointer action.
         // WidgetHost replaces its modifier snapshot from this event: carrying
@@ -29,16 +62,108 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         event.control=nativeKeys?(*nativeKeys&MK_CONTROL)!=0:(GetKeyState(VK_CONTROL)&0x8000)!=0;
         event.alt=(GetKeyState(VK_MENU)&0x8000)!=0;
         editor.pointer(event);
-        if(ownerAlive&&handle&&event.identity.kind==PointerKind::mouse)updateCursor();
+        if (active(window) && event.identity.kind == PointerKind::mouse) updateCursor();
     }
-    ~Impl(){native::unregisterDropTarget(dropTarget);dropTarget=nullptr;if(ownerAlive){editor.invalidate={};editor.visibility(false);}if(handle){SetWindowLongPtrW(handle,GWLP_USERDATA,0);DestroyWindow(handle);}}
-    void paint(HDC dc) {
-        const bool changed=editor.advanceFrame();
-        if(!ownerAlive||!handle)return;
-        if(dirty||changed) {
-            surface.render([&](Canvas& c){c.scale(contentScale,contentScale);editor.paint(c,{0,0,surface.width()/contentScale,surface.height()/contentScale});});dirty=false;
+    bool owns(HWND window) const noexcept { return ownerAlive && handle == window; }
+    bool active(HWND window) const noexcept { return owns(window) && !failed; }
+
+    void releaseDropTarget() noexcept {
+        native::unregisterDropTarget(std::exchange(dropTarget, nullptr));
+    }
+
+    void releaseNativeWindow(HWND window) noexcept {
+        handle = nullptr;
+        editor.nativeWindowHandle = 0;
+        if (window) {
+            SetWindowLongPtrW(window, GWLP_USERDATA, 0);
+            KillTimer(window, 1);
         }
-        if(!ownerAlive||!handle)return;
+        releaseDropTarget();
+    }
+
+    void notifyHidden() noexcept {
+        try { editor.visibility(false); }
+        catch (const std::exception& error) { reportWindowFailure(WM_DESTROY, error.what()); }
+        catch (...) { reportWindowFailure(WM_DESTROY, "Unknown C++ exception during editor close"); }
+    }
+
+    ~Impl() {
+        if (!ownerAlive) return;
+        editor.invalidate = {};
+        const auto window = handle;
+        releaseNativeWindow(window);
+        if (window) DestroyWindow(window);
+    }
+
+    void failure(HWND window, UINT message, const char* detail) noexcept {
+        reportWindowFailure(message, detail);
+        if (!active(window)) return;
+        // Releasing capture and unregistering drag/drop can reenter the window.
+        failed = true;
+        mouseDown = false;
+        KillTimer(window, 1);
+        if (GetCapture() == window) ReleaseCapture();
+        if (!owns(window)) return;
+        releaseDropTarget();
+        if (owns(window)) InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void scheduleInputCancellation() noexcept {
+        cancelPending = true;
+        dirty = true;
+        if (!frameActive && handle) InvalidateRect(handle, nullptr, FALSE);
+    }
+
+    void cancelInput() {
+        if (frameActive) scheduleInputCancellation();
+        else editor.cancelInput();
+    }
+    void paintFailure(HDC dc)noexcept{
+        RECT area{};GetClientRect(handle,&area);FillRect(dc,&area,GetSysColorBrush(COLOR_WINDOW));
+        const int oldMode=SetBkMode(dc,TRANSPARENT);const auto oldColor=SetTextColor(dc,GetSysColor(COLOR_WINDOWTEXT));
+        const auto oldFont=SelectObject(dc,GetStockObject(DEFAULT_GUI_FONT));
+        DrawTextW(dc,L"EDITOR ERROR\nClose and reopen the plugin window.\nDetails: %TEMP%\\Cell-UI-errors.log",-1,&area,DT_CENTER|DT_VCENTER|DT_WORDBREAK|DT_NOPREFIX);
+        SelectObject(dc,oldFont);SetTextColor(dc,oldColor);SetBkMode(dc,oldMode);
+    }
+    struct FrameScope {
+        Impl& self;
+        explicit FrameScope(Impl& window) noexcept : self(window) { self.frameActive = true; }
+        ~FrameScope() {
+            self.frameActive = false;
+            if (self.handle && self.active(self.handle) && (self.cancelPending || self.dirty))
+                InvalidateRect(self.handle, nullptr, FALSE);
+        }
+    };
+
+    void paint(HWND window, HDC dc) {
+        if (failed) { paintFailure(dc); return; }
+        // A synchronous host call can pump messages while a frame is active.
+        if (frameActive) {
+            dirty = true;
+            return;
+        }
+        FrameScope frame(*this);
+        const int width = std::exchange(pendingWidth, 0);
+        const int height = std::exchange(pendingHeight, 0);
+        if (std::exchange(cancelPending, false)) {
+            editor.cancelInput();
+            if (!active(window)) return;
+        }
+        if (width) {
+            surface.resize(width, height);
+            dirty = true;
+        }
+        const bool changed = editor.advanceFrame();
+        if (!active(window)) return;
+        if (dirty || changed) {
+            dirty = false;
+            const double scale = contentScale;
+            surface.render([&](Canvas& canvas) {
+                canvas.scale(scale, scale);
+                editor.paint(canvas, {0, 0, surface.width() / scale, surface.height() / scale});
+            });
+        }
+        if (!active(window)) return;
         BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
         // Blend2D aligns scanlines independently of the visible width. GDI
         // derives row pitch from biWidth: describing only visible pixels
@@ -58,20 +183,50 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
 #endif
     }
     static KeyEvent keyEvent(int key)noexcept{return {key,(GetKeyState(VK_SHIFT)&0x8000)!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0,(GetKeyState(VK_MENU)&0x8000)!=0,false,false};}
-    static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l) {
+    static LRESULT CALLBACK proc(HWND window,UINT message,WPARAM w,LPARAM l)noexcept {
         auto* self=reinterpret_cast<Impl*>(GetWindowLongPtrW(window,GWLP_USERDATA));
         if(message==WM_NCCREATE) {
             self=static_cast<Impl*>(reinterpret_cast<CREATESTRUCTW*>(l)->lpCreateParams);
+            if (!self) return FALSE;
             SetWindowLongPtrW(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(self));self->handle=window;self->editor.nativeWindowHandle=reinterpret_cast<std::uintptr_t>(window);
         }
-        if(!self||!self->ownerAlive)return DefWindowProcW(window,message,w,l);
-        auto lifetime=self->weak_from_this().lock();
+        if (!self) return DefWindowProcW(window, message, w, l);
+        const auto lifetime = self->weak_from_this().lock();
+        if (!lifetime || !self->owns(window)) return DefWindowProcW(window, message, w, l);
+        try { return dispatch(self, window, message, w, l); }
+        catch (const std::exception& error) { self->failure(window, message, error.what()); }
+        catch (...) { self->failure(window, message, "Unknown C++ exception"); }
+        return message == WM_NCCREATE ? FALSE : message == WM_CREATE ? -1 : 0;
+    }
+
+    static LRESULT dispatch(Impl* self, HWND window, UINT message, WPARAM w, LPARAM l) {
+        if (self->failed && message != WM_PAINT && message != WM_CLOSE &&
+            message != WM_DESTROY && message != WM_NCDESTROY)
+            return DefWindowProcW(window, message, w, l);
         switch(message) {
-        case WM_PAINT:{PAINTSTRUCT paint{};HDC dc=BeginPaint(window,&paint);self->paint(dc);EndPaint(window,&paint);return 0;}
+        case WM_PAINT:{
+            PAINTSTRUCT paint{};HDC dc=BeginPaint(window,&paint);
+            struct End{HWND window;PAINTSTRUCT& paint;~End(){EndPaint(window,&paint);}}end{window,paint};
+            if (dc) self->paint(window, dc);
+            return 0;
+        }
         case WM_ERASEBKGND:return 1;
         case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){self->updateCursor();return TRUE;}break;
-        case WM_SIZE:{self->editor.cancelInput();if(!self->ownerAlive)return 0;const int width=LOWORD(l),height=HIWORD(l);if(width>0&&height>0&&width<=8192&&height<=8192){self->surface.resize(width,height);self->dirty=true;}return 0;}
-        case WM_TIMER:{if(!IsWindowVisible(window))return 0;const bool changed=self->editor.advanceFrame();if(self->ownerAlive&&self->handle&&(changed||self->dirty))InvalidateRect(window,nullptr,FALSE);return 0;}
+        case WM_SIZE: {
+            const int width = LOWORD(l), height = HIWORD(l);
+            if (width > 0 && height > 0 && width <= 8192 && height <= 8192) {
+                self->pendingWidth = width;
+                self->pendingHeight = height;
+            }
+            self->scheduleInputCancellation();
+            return 0;
+        }
+        case WM_TIMER: {
+            if (!IsWindowVisible(window) || self->frameActive) return 0;
+            FrameScope frame(*self);
+            if (self->editor.advanceFrame() && self->active(window)) self->dirty = true;
+            return 0;
+        }
         case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:
             if(promotedMouse())return 0;self->mouseDown=true;SetFocus(window);SetCapture(window);
             self->pointer({PointerAction::down,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,message==WM_LBUTTONDBLCLK});return 0;
@@ -79,7 +234,18 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_MOUSEMOVE:if(promotedMouse())return 0;self->pointer({PointerAction::move,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,false});return 0;
         case WM_LBUTTONUP:if(promotedMouse())return 0;self->mouseDown=false;self->pointer({PointerAction::up,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,false});if(GetCapture()==window)ReleaseCapture();return 0;
         case WM_MOUSEWHEEL:{POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(window,&point);self->pointer({PointerAction::wheel,{double(point.x),double(point.y)},double(GET_WHEEL_DELTA_WPARAM(w))/WHEEL_DELTA,(GetKeyState(VK_SHIFT)&0x8000)!=0,false},GET_KEYSTATE_WPARAM(w));return 0;}
-        case WM_DPICHANGED:if(!self->embedded){self->contentScale=double(HIWORD(w))/96.;self->editor.nativeWindowScale=self->contentScale;self->editor.cancelInput();const auto*next=reinterpret_cast<const RECT*>(l);SetWindowPos(window,nullptr,next->left,next->top,next->right-next->left,next->bottom-next->top,SWP_NOZORDER|SWP_NOACTIVATE);self->dirty=true;return 0;}break;
+        case WM_DPICHANGED:
+            if (!self->embedded) {
+                self->contentScale = double(HIWORD(w)) / 96.;
+                self->editor.nativeWindowScale = self->contentScale;
+                self->scheduleInputCancellation();
+                const auto* next = reinterpret_cast<const RECT*>(l);
+                SetWindowPos(window, nullptr, next->left, next->top,
+                             next->right - next->left, next->bottom - next->top,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+                return 0;
+            }
+            break;
         case WM_GETMINMAXINFO:{
             auto*info=reinterpret_cast<MINMAXINFO*>(l);RECT frame{0,0,0,0};
             const auto style=DWORD(GetWindowLongPtrW(window,GWL_STYLE));
@@ -111,7 +277,7 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
             if(key&&key<256&&!self->forwardedDown[key]){self->forwardedChar[key]=true;self->forwardKey(WM_KEYDOWN,key,l);}return 0;
         }
         case WM_UNICHAR:{if(w==UNICODE_NOCHAR)return TRUE;auto event=keyEvent(int(w));event.text=char32_t(w);return self->editor.keyboard(event)?0:DefWindowProcW(window,message,w,l);}
-        case WM_KILLFOCUS:case WM_CANCELMODE:self->mouseDown=false;self->highSurrogate=0;self->editor.cancelInput();return 0;
+        case WM_KILLFOCUS:case WM_CANCELMODE:self->mouseDown=false;self->highSurrogate=0;self->cancelInput();return 0;
         // A normal mouse-up already ended its gesture. ReleaseCapture sends this
         // message too; treating it as cancellation clears keyboard focus after
         // every click. Only an unfinished press needs capture-loss cancellation.
@@ -128,7 +294,13 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_POINTERCAPTURECHANGED:{const auto id=GET_POINTERID_WPARAM(w);for(auto kind:{PointerKind::touch,PointerKind::pen})self->pointer({PointerAction::cancel,{},0,false,false,{id,kind}});return 0;}
 #endif
         case WM_CLOSE:DestroyWindow(window);return 0;
-        case WM_DESTROY:SetWindowLongPtrW(window,GWLP_USERDATA,0);self->editor.nativeWindowHandle=0;native::unregisterDropTarget(self->dropTarget);self->dropTarget=nullptr;self->editor.visibility(false);KillTimer(window,1);self->handle=nullptr;return 0;
+        case WM_DESTROY:
+            self->releaseNativeWindow(window);
+            if (self->ownerAlive && !self->handle) self->notifyHidden();
+            return 0;
+        case WM_NCDESTROY:
+            self->releaseNativeWindow(window);
+            break;
         }
         return DefWindowProcW(window,message,w,l);
     }
@@ -145,28 +317,66 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     static Registration& registration(){static Registration value;return value;}
 };
 Window::Window(Editor& e):impl_(std::make_shared<Impl>(e)){}
-Window::~Window(){auto lifetime=std::move(impl_);if(!lifetime)return;lifetime->ownerAlive=false;lifetime->editor.invalidate={};lifetime->editor.nativeWindowHandle=0;native::unregisterDropTarget(lifetime->dropTarget);lifetime->dropTarget=nullptr;if(lifetime->handle){const auto window=lifetime->handle;lifetime->handle=nullptr;SetWindowLongPtrW(window,GWLP_USERDATA,0);KillTimer(window,1);DestroyWindow(window);}}
+Window::~Window() {
+    auto lifetime = std::move(impl_);
+    if (!lifetime) return;
+    lifetime->ownerAlive = false;
+    lifetime->editor.invalidate = {};
+    const auto window = lifetime->handle;
+    lifetime->releaseNativeWindow(window);
+    if (window) DestroyWindow(window);
+}
 bool Window::open(std::uintptr_t parent,int width,int height){
-    auto lifetime=impl_;auto& p=*lifetime;if(p.handle||width<1||height<1||width>8192||height>8192)return false;
+    auto lifetime=impl_;auto& p=*lifetime;if(p.handle||p.frameActive||width<1||height<1||width>8192||height>8192)return false;
+    p.failed = p.cancelPending = p.mouseDown = false;
+    p.dirty = true;
+    p.highSurrogate = 0;
+    p.forwardedDown.fill(false);
+    p.forwardedChar.fill(false);
+    p.handledDown.fill(false);
+    p.pendingWidth = p.pendingHeight = 0;
     p.embedded=parent!=0;p.surface.resize(width,height);const DWORD style=parent?WS_CHILD:WS_OVERLAPPEDWINDOW;
     RECT r{0,0,width,height};if(!parent)AdjustWindowRect(&r,style,FALSE);
     const auto* utf8=p.editor.title();const auto length=MultiByteToWideChar(CP_UTF8,0,utf8,-1,nullptr,0);
     std::wstring title(std::size_t(std::max(1,length)),L'\0');MultiByteToWideChar(CP_UTF8,0,utf8,-1,title.data(),length);
-    p.handle=CreateWindowExW(0,L"CellFrameworkNativeEditor01",title.c_str(),style,
+    const auto window=CreateWindowExW(0,L"CellFrameworkNativeEditor01",title.c_str(),style,
         parent?0:CW_USEDEFAULT,parent?0:CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,
         reinterpret_cast<HWND>(parent),nullptr,Impl::registration().module,&p);
-    if(!p.ownerAlive)return false;
-    if(p.handle&&!parent){const auto scale=Impl::monitorScale(p.handle);if(scale!=p.contentScale){p.contentScale=scale;p.editor.nativeWindowScale=scale;resize(int(std::lround(width*scale)),int(std::lround(height*scale)));}}
-    if(!p.ownerAlive)return false;
-    if(p.handle)p.dropTarget=native::registerDropTarget(reinterpret_cast<std::uintptr_t>(p.handle),p.editor);
-    return p.handle!=nullptr;
+    if (!window || !p.owns(window)) return false;
+    if (!parent){const auto scale=Impl::monitorScale(p.handle);if(scale!=p.contentScale){p.contentScale=scale;p.editor.nativeWindowScale=scale;resize(int(std::lround(width*scale)),int(std::lround(height*scale)));}}
+    if (!p.owns(window)) return false;
+    if (p.failed) {
+        DestroyWindow(window);
+        return false;
+    }
+    auto* target = native::registerDropTarget(reinterpret_cast<std::uintptr_t>(window), p.editor);
+    if (!p.active(window)) {
+        native::unregisterDropTarget(target);
+        if (p.owns(window)) DestroyWindow(window);
+        return false;
+    }
+    p.dropTarget = target;
+    return true;
 }
-void Window::close(){auto lifetime=impl_;lifetime->editor.nativeWindowHandle=0;lifetime->editor.visibility(false);if(lifetime->handle)DestroyWindow(lifetime->handle);}
+void Window::close() {
+    const auto lifetime = impl_;
+    if (const auto window = lifetime->handle) DestroyWindow(window);
+}
 void Window::setPosition(int x,int y){auto&p=*impl_;if(p.handle)SetWindowPos(p.handle,nullptr,x,y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);}
 void Window::setSizeLimits(int a,int b,int c,int d){auto&p=*impl_;p.minWidth=std::max(1,a);p.minHeight=std::max(1,b);p.maxWidth=std::max(p.minWidth,c);p.maxHeight=std::max(p.minHeight,d);}
-void Window::show(bool visible){auto lifetime=impl_;auto& p=*lifetime;if(!p.handle)return;ShowWindow(p.handle,visible?SW_SHOW:SW_HIDE);if(!p.ownerAlive||!p.handle)return;
-    p.editor.visibility(visible);if(!p.ownerAlive||!p.handle)return;
-    if(visible)SetTimer(p.handle,1,33,nullptr);else KillTimer(p.handle,1);}
+void Window::show(bool visible) {
+    auto lifetime = impl_;
+    auto& p = *lifetime;
+    const auto window = p.handle;
+    if (!window) return;
+    if (!visible) KillTimer(window, 1);
+    ShowWindow(window, visible ? SW_SHOW : SW_HIDE);
+    if (!p.active(window)) return;
+    try { p.editor.visibility(visible); }
+    catch (const std::exception& error) { p.failure(window, WM_SHOWWINDOW, error.what()); }
+    catch (...) { p.failure(window, WM_SHOWWINDOW, "Unknown C++ exception during editor visibility change"); }
+    if (visible && p.active(window) && IsWindowVisible(window)) SetTimer(window, 1, 33, nullptr);
+}
 bool Window::resize(int width,int height){auto& p=*impl_;if(!p.handle||width<1||height<1||width>8192||height>8192)return false;
     RECT rect{0,0,width,height};AdjustWindowRect(&rect,DWORD(GetWindowLongPtrW(p.handle,GWL_STYLE)),FALSE);
     return SetWindowPos(p.handle,nullptr,0,0,rect.right-rect.left,rect.bottom-rect.top,SWP_NOMOVE|SWP_NOZORDER)!=0;}
@@ -175,10 +385,23 @@ bool Window::isOpen()const{return impl_->handle!=nullptr;}
 std::uintptr_t Window::nativeHandle()const{return reinterpret_cast<std::uintptr_t>(impl_->handle);}
 bool Window::setContentScaleFactor(double factor){
     auto lifetime=impl_;auto& p=*lifetime;if(!validContentScale(factor))return false;if(factor==p.contentScale)return true;
-    p.editor.cancelInput();if(!p.ownerAlive)return false;p.contentScale=factor;p.editor.nativeWindowScale=factor;p.dirty=true;if(p.handle)InvalidateRect(p.handle,nullptr,FALSE);return true;
+    if (!p.failed) p.cancelInput();
+    if (!p.ownerAlive) return false;
+    p.contentScale=factor;p.editor.nativeWindowScale=factor;p.dirty=true;if(p.handle)InvalidateRect(p.handle,nullptr,FALSE);return true;
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }
 
-namespace cell::ui {bool Window::beginFileDrag(std::span<const std::string>files,bool move){auto lifetime=impl_;if(!lifetime->handle)return false;ReleaseCapture();lifetime->editor.cancelInput();return native::beginFileDrag(reinterpret_cast<std::uintptr_t>(lifetime->handle),files,move);}}
+namespace cell::ui {
+bool Window::beginFileDrag(std::span<const std::string> files, bool move) {
+    const auto lifetime = impl_;
+    const auto window = lifetime->handle;
+    if (!window || !lifetime->active(window)) return false;
+    ReleaseCapture();
+    if (!lifetime->active(window)) return false;
+    lifetime->cancelInput();
+    if (!lifetime->active(window)) return false;
+    return native::beginFileDrag(reinterpret_cast<std::uintptr_t>(window), files, move);
+}
+}
