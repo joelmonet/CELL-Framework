@@ -2,6 +2,7 @@
 #include "accessibility.hpp"
 #include <cell/text.hpp>
 #include <algorithm>
+#include <cstdlib>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -224,6 +225,29 @@ void AccessibilityModel::reset() {
     std::lock_guard lock(mutex_);
     snapshot_.reset();
     pending_.clear();
+}
+
+bool systemAccessibilityOverride(SystemAccessibility& settings) {
+    const char* value = std::getenv("CELL_SYSTEM_ACCESSIBILITY");
+    if (!value) return false;
+    settings = {};
+    std::string_view list(value);
+    while (!list.empty()) {
+        const auto comma = list.find(',');
+        const auto item = trim(list.substr(0, comma));
+        list = comma == std::string_view::npos ? std::string_view{} : list.substr(comma + 1);
+        if (item == "high-contrast") settings.highContrast = true;
+        else if (item == "reduce-motion") settings.reduceMotion = true;
+        else if (item == "reduce-transparency") settings.reduceTransparency = true;
+        else if (item == "dark") settings.darkMode = true;
+        else if (item.starts_with("text-scale=")) {
+            double scale{};
+            const auto text = item.substr(11);
+            if (cell::detail::parseDoubleChars(text.data(), text.data() + text.size(), scale).ec == std::errc{} && scale >= 0.5 && scale <= 4)
+                settings.textScale = scale;
+        }
+    }
+    return true;
 }
 
 } // namespace cell::ui::detail

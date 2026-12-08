@@ -22,6 +22,7 @@ struct MacState {
     std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;double backing=1;
     // Accessibility stays dormant until an assistive client asks the view.
     detail::AccessibilityModel accessibility;bool accessibilityConnected{};
+    detail::SystemAccessibilityWatch systemSettings;unsigned settingsTicks{};
     __strong NSMutableDictionary<NSNumber*,id>* elements=nil;__strong NSArray* children=nil;std::uint64_t childGeneration{};
     explicit MacState(cell::ui::Editor& e):editor(e){}
     double pixelScale()const noexcept{return backing*contentScale;}
@@ -166,6 +167,8 @@ struct MacState {
     if(s->editor.advanceFrame())s->dirty=true;
     if(s->dirty||!s->region.empty())[self setNeedsDisplay:YES];
     [self cellAccessibilityUpdate];
+    // Accessibility display settings: cheap reads, checked every two seconds.
+    if(++s->settingsTicks>=60){s->settingsTicks=0;s->systemSettings.refresh(s->editor);}
 }
 
 // The view is the editor's accessibility container.
@@ -278,7 +281,8 @@ bool Window::open(std::uintptr_t parent,int width,int height){
         if(p.metal){p.stats.backend=p.metal->name();p.stats.gpu=true;p.metal->layout(width,height,backing);}
         else p.useSoftware((mode==WindowPresentation::gpu?"GPU presentation was requested but ":"GPU presentation unavailable: ")+failure);
     } else p.useSoftware({});
-    p.editor.nativeWindowHandle=reinterpret_cast<std::uintptr_t>((__bridge void*)p.view);p.open=true;p.dirty=true;return true;
+    p.editor.nativeWindowHandle=reinterpret_cast<std::uintptr_t>((__bridge void*)p.view);p.open=true;p.dirty=true;
+    p.systemSettings.forget();p.systemSettings.refresh(p.editor);return true;
 }
 void Window::close(){impl_->close();}
 void Window::setPosition(int x,int y){auto&p=*impl_;if(p.window){const auto frame=p.window.frame;const auto screen=p.window.screen?:NSScreen.mainScreen;[p.window setFrameOrigin:NSMakePoint(x,NSMaxY(screen.frame)-y-frame.size.height)];}else if(p.view)[p.view setFrameOrigin:NSMakePoint(x,y)];}
@@ -302,6 +306,17 @@ bool Window::setContentScaleFactor(double factor){
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
+SystemAccessibility systemAccessibility(){
+    SystemAccessibility settings;
+    if(detail::systemAccessibilityOverride(settings))return settings;
+    NSWorkspace* workspace=NSWorkspace.sharedWorkspace;
+    settings.highContrast=workspace.accessibilityDisplayShouldIncreaseContrast;
+    settings.reduceMotion=workspace.accessibilityDisplayShouldReduceMotion;
+    settings.reduceTransparency=workspace.accessibilityDisplayShouldReduceTransparency;
+    NSAppearance* appearance=NSApp?NSApp.effectiveAppearance:NSAppearance.currentDrawingAppearance;
+    settings.darkMode=[[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqualToString:NSAppearanceNameDarkAqua];
+    return settings;  // macOS has no system-wide text size for custom views
+}
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }

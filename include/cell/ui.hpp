@@ -168,6 +168,23 @@ struct ControlInfo {
     bool hasValue{};
 };
 
+// The user's operating-system accessibility and display settings. Native
+// windows read them when they open and again when they change, and pass
+// them to Editor::systemAccessibilityChanged. CELL_SYSTEM_ACCESSIBILITY
+// ("high-contrast,reduce-motion,reduce-transparency,dark,text-scale=1.5")
+// overrides the system, for testing and for desktops that do not report them.
+struct SystemAccessibility {
+    bool highContrast{};        // the user asked for stronger contrast
+    bool reduceMotion{};        // avoid animation that is not essential
+    bool reduceTransparency{};  // prefer opaque surfaces over glow and blur
+    bool darkMode{};
+    double textScale = 1;       // 1 = normal; Windows text size, GNOME text scaling
+    bool operator==(const SystemAccessibility&) const = default;
+};
+// GUI thread. Reads the current settings; on Linux this is a D-Bus call to
+// the desktop portal, so prefer the value a Window passes to the editor.
+SystemAccessibility systemAccessibility();
+
 // Input, control inspection and accessibility actions run on the GUI thread.
 // Native bridges must copy snapshots and marshal calls from other threads.
 class Editor {
@@ -184,6 +201,10 @@ public:
     virtual bool keyReleased(const KeyEvent&) { return false; }
     virtual void cancelInput() { pointer({PointerAction::cancel}); }
     virtual bool accessibleAction(std::uint64_t,AccessibleAction,double=0) { return false; }
+    // GUI thread: the window read new system settings (and once when it
+    // opens). The default stores them in `accessibilitySettings` and repaints.
+    virtual void systemAccessibilityChanged(const SystemAccessibility& settings) { accessibilitySettings = settings; if (invalidate) invalidate(); }
+    SystemAccessibility accessibilitySettings;
     virtual std::uint64_t focusedControl()const noexcept{return 0;}
     virtual bool tick() { return false; }
     virtual int pointerCursor()const noexcept{return 0;}

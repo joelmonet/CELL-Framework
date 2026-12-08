@@ -9,6 +9,7 @@
 #include <charconv>
 #include <cmath>
 #include <filesystem>
+#include <span>
 #include <string>
 namespace cell::ui::themes {
 enum class Material { classic, sculpted, modern };
@@ -180,6 +181,65 @@ inline Color mix(Color a, Color b, double amount) {
                                ((b.argb >> shift) & 255) * amount + .5)
                  << shift;
     return Color(value);
+}
+// WCAG relative luminance and contrast ratio (alpha ignored).
+inline double relativeLuminance(Color color) noexcept {
+    const auto channel = [&](unsigned shift) {
+        const double v = ((color.argb >> shift) & 255) / 255.;
+        return v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
+    };
+    return .2126 * channel(16) + .7152 * channel(8) + .0722 * channel(0);
+}
+inline double contrast(Color a, Color b) noexcept {
+    const double x = relativeLuminance(a), y = relativeLuminance(b);
+    return (std::max(x, y) + .05) / (std::min(x, y) + .05);
+}
+// Moves `color` toward black or white, as little as possible, until it
+// reaches `minimum` contrast against every surface. Keeps the hue where it can.
+inline Color strengthen(Color color, std::span<const Color> surfaces, double minimum) {
+    const auto worst = [&](Color c) {
+        double ratio = 21;
+        for (auto s : surfaces) ratio = std::min(ratio, contrast(c, s));
+        return ratio;
+    };
+    if (worst(color) >= minimum) return color;
+    double surfaceLight = 0;
+    for (auto s : surfaces) surfaceLight += relativeLuminance(s) / double(surfaces.size());
+    const Color opaque((color.argb | 0xff000000u));
+    Color best = opaque;
+    for (Color target : {Color(surfaceLight < .18 ? 0xffffffffu : 0xff000000u), Color(surfaceLight < .18 ? 0xff000000u : 0xffffffffu)}) {
+        if (worst(target) < minimum) { if (worst(target) > worst(best)) best = target; continue; }
+        double low = 0, high = 1;
+        for (int i = 0; i < 20; ++i) {
+            const double middle = (low + high) / 2;
+            (worst(mix(opaque, target, middle)) >= minimum ? high : low) = middle;
+        }
+        return mix(opaque, target, high);
+    }
+    return best;
+}
+// Returns `theme` adjusted for the user's system settings:
+//  - high contrast: text reaches 7:1 (WCAG 1.4.6) and secondary text, edges,
+//    value indicators and graph lines reach 4.5:1 against every surface;
+//    glow and texture are removed.
+//  - reduce transparency: glow and texture are removed.
+//  - text scale multiplies fontScale, within the valid theme range (.75-1.5).
+// Reduce motion has no theme property; editors read it from
+// Editor::accessibilitySettings and skip non-essential animation.
+inline Theme adaptToSystem(Theme theme, const SystemAccessibility& system) {
+    if (system.highContrast) {
+        using R = Role;
+        const std::array<Color, 3> surfaces{theme.color(R::background), theme.color(R::panel), theme.color(R::surface)};
+        const auto set = [&](R role, double minimum) { theme.colors[unsigned(role)] = strengthen(theme.color(role), surfaces, minimum); };
+        set(R::ink, 7);
+        for (R role : {R::muted, R::edge, R::accent, R::graph, R::gold}) set(role, 4.5);
+    }
+    if (system.highContrast || system.reduceTransparency) {
+        theme.glow = 0;
+        theme.texture = 0;
+    }
+    theme.fontScale = std::clamp(theme.fontScale * system.textScale, .75, 1.5);
+    return theme;
 }
 // These functions paint a skin only. They own no parameter, gesture or audio state.
 inline void panel(Canvas& c, Rect r, const Theme& theme) {

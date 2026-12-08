@@ -130,6 +130,9 @@ class Component:public MouseListener {
     virtual void paint(Graphics&){}virtual void paintOverChildren(Graphics&){}
     virtual void resized(){}virtual void moved(){}virtual void visibilityChanged(){}virtual void enablementChanged(){}virtual void parentHierarchyChanged(){}
     virtual void childBoundsChanged(Component*){}virtual void lookAndFeelChanged(){}
+    // The host window read new OS accessibility settings (high contrast,
+    // reduced motion, text size). Called on every component, parents first.
+    virtual void systemAccessibilityChanged(const cell::ui::SystemAccessibility&){}
     virtual bool hitTest(int x,int y){return getLocalBounds().contains(x,y);}
     virtual bool keyPressed(const KeyPress&){return false;}virtual bool keyStateChanged(bool){return false;}
     enum FocusChangeType{focusChangedDirectly,focusChangedByMouseClick,focusChangedByTabKey};
@@ -154,6 +157,7 @@ class WidgetHost:public cell::ui::Editor {
     std::uint64_t focusedControl()const noexcept override;
     bool accessibleAction(std::uint64_t,cell::ui::AccessibleAction,double)override;
     const char* title()const noexcept override;
+    void systemAccessibilityChanged(const cell::ui::SystemAccessibility&)override;
     Point<double>mousePosition()const noexcept;
     void setScreenOrigin(Point<int>);
     void invalidateArea(Rectangle<int>);

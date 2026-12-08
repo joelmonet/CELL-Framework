@@ -207,12 +207,12 @@ if(CELL_SDK_UI)
         target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_windows.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/platform_transfer_windows.cpp"
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_d3d11.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/uia_bridge.cpp")
         # d3d11.dll and UIAutomationCore.dll are loaded at runtime.
-        target_link_libraries(cell_ui PRIVATE user32 gdi32 ole32 oleaut32 shell32 uuid)
+        target_link_libraries(cell_ui PRIVATE user32 gdi32 ole32 oleaut32 shell32 uuid advapi32)
     else()
         find_package(X11 REQUIRED COMPONENTS X11_xcb xcb)
         target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_linux.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/platform_transfer_linux.cpp"
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_glx.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/atspi_bridge.cpp"
-            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/dbus_runtime.cpp")
+            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/dbus_runtime.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/system_accessibility_linux.cpp")
         # libGL (GLX presenter) and libdbus (AT-SPI) are opened at runtime;
         # only libdl is linked.
         target_link_libraries(cell_ui PRIVATE X11::X11 X11::X11_xcb X11::xcb ${CMAKE_DL_LIBS})
@@ -711,6 +711,10 @@ if(CELL_SDK_TESTS)
         target_include_directories(cell_widget_accessibility_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
         target_link_libraries(cell_widget_accessibility_tests PRIVATE Cell::UI)
         add_test(NAME cell_widget_accessibility COMMAND cell_widget_accessibility_tests)
+        add_executable(cell_system_accessibility_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/system_accessibility_tests.cpp")
+        target_include_directories(cell_system_accessibility_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
+        target_link_libraries(cell_system_accessibility_tests PRIVATE Cell::UI)
+        add_test(NAME cell_system_accessibility COMMAND cell_system_accessibility_tests)
         if(UNIX AND NOT APPLE)
             add_executable(cell_x11_visual_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/x11_visual_tests.cpp")
             target_link_libraries(cell_x11_visual_tests PRIVATE Cell::UI X11::X11)

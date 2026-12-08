@@ -4,6 +4,7 @@
 #include "presentation.hpp"
 #include "presenter_d3d11.hpp"
 #include "uia_bridge.hpp"
+#include "accessibility.hpp"
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0602
 #endif
@@ -45,6 +46,7 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
     std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
     std::unique_ptr<detail::UiaBridge> accessibility;
+    detail::SystemAccessibilityWatch systemSettings;
     explicit Impl(Editor& e):editor(e){
         editor.invalidate=[this]{dirty=true;if(handle)InvalidateRect(handle,nullptr,FALSE);};
         editor.invalidateArea=[this](Rect area){
@@ -145,6 +147,8 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
             // change; remember this one so the frame is not left stale.
             if(changed)self->dirty=true;if(self->dirty)InvalidateRect(window,nullptr,FALSE);
             if(self->accessibility)self->accessibility->update(self->editor,self->contentScale);return 0;}
+        case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_SYSCOLORCHANGE:
+            self->systemSettings.refresh(self->editor);if(!self->ownerAlive)return 0;break;
         case WM_GETOBJECT:if(self->accessibility){bool handled=false;const auto result=self->accessibility->getObject(w,l,handled,self->editor,self->contentScale);if(handled)return result;}break;
         case accessibilityWake:if(self->accessibility){if(w==1)SetFocus(window);self->accessibility->perform(self->editor,self->contentScale);}return 0;
         case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:
@@ -235,6 +239,7 @@ bool Window::open(std::uintptr_t parent,int width,int height){
     if(!p.ownerAlive)return false;
     if(p.handle)p.dropTarget=native::registerDropTarget(reinterpret_cast<std::uintptr_t>(p.handle),p.editor);
     if(p.handle)p.accessibility=std::make_unique<detail::UiaBridge>(p.handle,accessibilityWake);
+    if(p.handle){p.systemSettings.forget();p.systemSettings.refresh(p.editor);}
     return p.handle!=nullptr;
 }
 void Window::close(){auto lifetime=impl_;lifetime->editor.nativeWindowHandle=0;lifetime->editor.visibility(false);if(lifetime->handle)DestroyWindow(lifetime->handle);}
@@ -255,6 +260,23 @@ bool Window::setContentScaleFactor(double factor){
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
+SystemAccessibility systemAccessibility(){
+    SystemAccessibility settings;
+    if(detail::systemAccessibilityOverride(settings))return settings;
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    if(SystemParametersInfoW(SPI_GETHIGHCONTRAST,sizeof(contrast),&contrast,0))settings.highContrast=(contrast.dwFlags&HCF_HIGHCONTRASTON)!=0;
+    BOOL animations=TRUE;
+    if(SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0))settings.reduceMotion=!animations;
+    const auto readDword=[](const wchar_t* key,const wchar_t* name,DWORD fallback){DWORD value=fallback,size=sizeof(value);
+        if(RegGetValueW(HKEY_CURRENT_USER,key,name,RRF_RT_REG_DWORD,nullptr,&value,&size)!=ERROR_SUCCESS)return fallback;return value;};
+    // Settings > Accessibility > Text size (100-225 %).
+    const auto text=readDword(L"SOFTWARE\\Microsoft\\Accessibility",L"TextScaleFactor",100);
+    if(text>=100&&text<=225)settings.textScale=text/100.;
+    const wchar_t* personalize=L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+    settings.darkMode=readDword(personalize,L"AppsUseLightTheme",1)==0;
+    settings.reduceTransparency=readDword(personalize,L"EnableTransparency",1)==0;
+    return settings;
+}
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }

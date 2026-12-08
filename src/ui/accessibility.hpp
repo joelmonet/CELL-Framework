@@ -94,4 +94,24 @@ private:
     std::uint64_t generation_{};
 };
 
+// CELL_SYSTEM_ACCESSIBILITY override. Returns true and fills `settings`
+// when the variable is set (even empty, meaning "all off").
+bool systemAccessibilityOverride(SystemAccessibility& settings);
+
+// Tells an editor about system settings only when they change.
+class SystemAccessibilityWatch {
+public:
+    void refresh(Editor& editor) {
+        const auto now = systemAccessibility();
+        if (known_ && now == last_) return;
+        last_ = now;
+        known_ = true;
+        editor.systemAccessibilityChanged(now);
+    }
+    void forget() noexcept { known_ = false; }
+private:
+    SystemAccessibility last_;
+    bool known_{};
+};
+
 } // namespace cell::ui::detail

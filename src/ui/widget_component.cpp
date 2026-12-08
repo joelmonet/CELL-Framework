@@ -228,6 +228,20 @@ bool WidgetHost::accessibleAction(std::uint64_t identity,cell::ui::AccessibleAct
     return false;
 }
 
+void WidgetHost::systemAccessibilityChanged(const cell::ui::SystemAccessibility& settings){
+    Editor::systemAccessibilityChanged(settings);
+    std::vector<std::weak_ptr<Component::Lifetime>> pending;
+    if(auto* root=impl_->context.root.getComponent())pending.push_back(root->lifetime_);
+    // A handler may delete components; visit through lifetimes.
+    for(std::size_t i=0;i<pending.size();++i){
+        auto life=pending[i].lock();auto* c=life?life->pointer.load():nullptr;if(!c)continue;
+        c->systemAccessibilityChanged(settings);
+        if(!(life=pending[i].lock())||life->pointer.load()!=c)continue;
+        for(auto* child:c->children_)pending.push_back(child->lifetime_);
+    }
+    if(invalidate)invalidate();
+}
+
 const char* WidgetHost::title()const noexcept{
     auto& p=*impl_;
     try{if(auto* root=p.context.root.getComponent();root&&!root->getName().isEmpty()){p.title=plain(root->getName());return p.title.c_str();}}catch(...){}

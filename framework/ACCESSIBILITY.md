@@ -147,3 +147,61 @@ and a control's own parts (a slider's text box) are not exposed separately.
 Static `Label`s are not controls. Screen-reader edits to a slider are one
 complete gesture (`onDragStart`/`onDragEnd`), so a host records a single
 automation change. Tested by `cell_widget_accessibility`.
+
+## System settings
+
+A native `Window` reads the user's accessibility and appearance settings when
+it opens, and again whenever they change. It passes them to
+`Editor::systemAccessibilityChanged(const SystemAccessibility&)`. The default
+handler stores them in `Editor::accessibilitySettings` and repaints. Widget
+editors also receive the call on every `Component`, parents first.
+
+| Setting | Windows | macOS | Linux (XDG desktop portal) |
+| --- | --- | --- | --- |
+| `highContrast` | High contrast theme | Increase contrast | `contrast`, GNOME `high-contrast` |
+| `reduceMotion` | Animation effects off | Reduce motion | `reduced-motion`, GNOME `enable-animations` off |
+| `reduceTransparency` | Transparency effects off | Reduce transparency | not reported |
+| `darkMode` | App mode dark | Dark appearance | `color-scheme` dark |
+| `textScale` | Text size (100–225 %) | not available for custom views | GNOME text scaling factor |
+
+When the settings are re-read:
+
+- Windows: on `WM_SETTINGCHANGE`, `WM_THEMECHANGED` and `WM_SYSCOLORCHANGE`.
+- macOS: every two seconds, from the display timer. The read is cheap.
+- Linux: whenever the window gains focus. The portal is queried over the
+  session bus with a 250 ms limit. No service is started, and without a
+  portal the defaults are used.
+
+Set `CELL_SYSTEM_ACCESSIBILITY` to override the system. Examples:
+`high-contrast,reduce-motion,reduce-transparency,dark,text-scale=1.5`.
+An empty value means everything is off.
+
+`themes::adaptToSystem(theme, settings)` returns a themed copy:
+
+- With high contrast, text reaches 7:1 against every surface (WCAG 1.4.6).
+  Secondary text, edges, value indicators and graph lines reach 4.5:1. Each
+  color moves toward white or black only as far as needed, so the hue is
+  kept where possible. Surfaces are left unchanged. Glow and texture are
+  removed.
+- With reduced transparency, glow and texture are removed.
+- The text scale multiplies `fontScale`, within the valid range of
+  0.75 to 1.5.
+
+Reduced motion has no theme property. Editors should check
+`accessibilitySettings.reduceMotion` and skip animation that is not
+essential, such as meter ballistics, glow pulses and eased transitions.
+
+```cpp
+void systemAccessibilityChanged(const cell::ui::SystemAccessibility& s) override {
+    theme = cell::ui::themes::adaptToSystem(baseTheme, s);
+    Editor::systemAccessibilityChanged(s);  // stores and repaints
+}
+```
+
+Tested by `cell_system_accessibility`. It covers the override, the theme
+adaptation on dark and light themes (checked with `auditThemeContrast`),
+change notification, and the widget broadcast. On Linux it also runs a fake
+portal on a private bus, which covers both the `ReadOne` and the older
+`Read` reply shapes. `cell_native_x11_window` checks that an opened window
+delivers the settings. The Windows and macOS readers are compiled in CI but
+not yet checked against a changed system setting.

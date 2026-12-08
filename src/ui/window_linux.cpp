@@ -4,6 +4,7 @@
 #include "presentation.hpp"
 #include "presenter_glx.hpp"
 #include "atspi_bridge.hpp"
+#include "accessibility.hpp"
 #include "x11_checked.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -83,6 +84,7 @@ struct Window::Impl {
     std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
     // AT-SPI (Orca). Null unless accessibility is on for this session.
     std::unique_ptr<detail::AtspiBridge> accessibility;bool keyboardFocus{};
+    detail::SystemAccessibilityWatch systemSettings;
     ::Window embedParent{};std::array<bool,256> forwardedKeys{};
     bool alive=true,dirty=true,visible{},requestedVisible{},closePending{};unsigned dispatchDepth{};unsigned long lastClick{};int lastClickX{},lastClickY{};
     explicit Impl(Editor& e):editor(e) {
@@ -246,6 +248,7 @@ bool Window::open(std::uintptr_t parent,int width,int height) {
     p.closeAtom=XInternAtom(p.display,"WM_DELETE_WINDOW",False);::cell::ui::checked::wmProtocols(p.display,p.handle,&p.closeAtom,1);
     native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.region.setBounds(width,height);p.createPresenter();p.dirty=true;
     {std::string reason;p.accessibility=detail::AtspiBridge::create(p.display,p.handle,p.editor,reason);}
+    p.systemSettings.forget();p.systemSettings.refresh(p.editor);
     return true;
 }
 void Window::close(){auto lifetime=impl_;if(lifetime->alive)lifetime->editor.visibility(false);lifetime->close();}
@@ -287,7 +290,8 @@ void Window::poll() {
         }
 #endif
         if(event.type==Expose)p.dirty=true;
-        else if(event.type==FocusIn)p.keyboardFocus=true;
+        // Settings may have changed while another application was active.
+        else if(event.type==FocusIn){p.keyboardFocus=true;p.systemSettings.refresh(p.editor);}
         else if(event.type==FocusOut){
             p.keyboardFocus=false;
             // Moving explicit focus from the host into its pointer-focused
