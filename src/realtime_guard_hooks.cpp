@@ -30,7 +30,12 @@ namespace {
 struct Install {
     Install() noexcept {
         const char* mode = std::getenv("CELL_REALTIME_GUARD");
-        cell::realtime::detail::installHooks(mode && !std::strcmp(mode, "trap"), mode && !std::strcmp(mode, "off"));
+        unsigned checks = 0;
+        if (const char* extra = std::getenv("CELL_REALTIME_CHECKS")) {
+            if (std::strstr(extra, "timing")) checks |= cell::realtime::checkTiming;
+            if (std::strstr(extra, "audio")) checks |= cell::realtime::checkAudio;
+        }
+        cell::realtime::detail::installHooks(mode && !std::strcmp(mode, "trap"), mode && !std::strcmp(mode, "off"), checks);
     }
 } install;
 

@@ -1588,7 +1588,8 @@ const void* CLAP_ABI extension(const clap_plugin_t*,const char* id) {
             for (const auto& finding : cell::realtime::report().findings)
                 if (std::uint32_t(finding.kind) == kind) total += finding.count;
             return total;
-        }
+        },
+        [](const clap_plugin_t*, std::uint32_t checks) { cell::realtime::enable(checks); }
     };
     if (!std::strcmp(id, clap_trace::realtimeGuardExtension) && cell::realtime::hooksInstalled()) return &guardProbe;
 #if defined(CELL_CLAP_DOCTOR_ALLOCATIONS)

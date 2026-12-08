@@ -29,12 +29,14 @@ struct AllocationProbe {
 // Present only in plug-ins built with the real-time guard. `report` writes
 // the guard's JSON (NUL-terminated, truncated to capacity) and returns its
 // full length.
-inline constexpr char realtimeGuardExtension[] = "cell.doctor.realtime-guard/1";
+inline constexpr char realtimeGuardExtension[] = "cell.doctor.realtime-guard/2";
 struct RealtimeGuardProbe {
     void(CLAP_ABI *reset)(const clap_plugin_t*);
     std::uint32_t(CLAP_ABI *report)(const clap_plugin_t*, char* buffer, std::uint32_t capacity);
     // Total findings of one cell::realtime::Violation kind, all sections.
     std::uint64_t(CLAP_ABI *count)(const clap_plugin_t*, std::uint32_t kind);
+    // cell::realtime::checkTiming | checkAudio.
+    void(CLAP_ABI *enable)(const clap_plugin_t*, std::uint32_t checks);
 };
 
 enum class Op : std::uint8_t {

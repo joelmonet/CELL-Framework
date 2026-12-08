@@ -1,4 +1,5 @@
 #include <cell/realtime_guard.hpp>
+#include <array>
 #include <optional>
 #include <cell/plugin.hpp>
 #include <cell/realtime.hpp>
@@ -279,6 +280,14 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
             processor_->processMidi(block.slice(begin,end-begin),parameters_,segmentTransport,segmentMidi,side,shifted);
         }else processor_->processSidechain(block.slice(begin, end - begin), parameters_, segmentTransport,
                             segmentMidi,side);
+        // Checking builds: NaN, infinity or denormals leaving the processor.
+        if (realtime::enabledChecks() & realtime::checkAudio) {
+            const auto segment = block.slice(begin, end - begin);
+            std::array<const float*, 64> channels{};
+            const auto count = std::min<std::uint32_t>(segment.channelCount, std::uint32_t(channels.size()));
+            for (std::uint32_t c = 0; c < count; ++c) channels[c] = segment.channel(c);
+            realtime::scanAudio(channels.data(), count, segment.frames);
+        }
     };
     std::uint32_t cursor{};
     const auto renderThrough = [&](std::uint32_t end) noexcept {

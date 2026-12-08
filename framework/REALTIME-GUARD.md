@@ -54,6 +54,49 @@ cell::realtime::reset();
 each unsafe call (SIGTRAP, or a debugger break on Windows), with the full
 stack. `CELL_REALTIME_GUARD=off` records nothing.
 
+## Timing and bad audio
+
+Two more checks use the same sections. They are off unless enabled, and
+`cell doctor --realtime` turns both on:
+
+```sh
+CELL_REALTIME_CHECKS=timing,audio ./my-test-host     # or in code:
+cell::realtime::enable(cell::realtime::checkTiming | cell::realtime::checkAudio);
+```
+
+**Timing** records each section's *self* time (time in nested sections is
+counted once, in the innermost), its call count, mean and maximum, and the
+section-by-section breakdown of the slowest callback seen:
+
+```
+Timing: 40 callbacks, mean 132.4 us, worst 1018.6 us
+  Misbehaving::filter           96.2%  mean 127.40 us  max 1001.90 us  (40 calls)
+  processor                      1.9%  mean 2.51 us  max 9.84 us  (40 calls)
+  Worst callback: Misbehaving::filter 1001.9 us (98%); processor 9.8 us (1%); ...
+```
+
+The worst-callback breakdown is the one to read when a host reports an
+occasional spike: it says which stage made that particular callback slow.
+
+**Audio** scans processor output for NaN, infinity and denormal samples, and
+reports the first occurrence (section, callback, channel, frame) and how many
+samples were affected. Products can scan inside their own stages to find the
+one that first produced a bad value:
+
+```cpp
+{ const cell::realtime::Section s("saturator");
+  saturator_.process(block);
+  cell::realtime::scanAudio(channelPointers, channels, frames); }
+```
+
+Detection uses the sample bits, not float comparisons. Callbacks run with
+flush-to-zero and denormals-are-zero, so `x != 0` and `fabs(x) < FLT_MIN`
+treat a denormal as zero there. That is worth remembering in product code too.
+
+Both checks cost one relaxed atomic read per section and scan when off.
+Timing adds two clock reads per section; the audio scan reads each output
+sample once.
+
 ## Where findings come from
 
 Cell marks the audio thread for you:

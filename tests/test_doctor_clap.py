@@ -42,7 +42,14 @@ def test(cell, build, instrumented):
         if instrumented:
             # Built with the real-time guard: no allocation, lock, wait or
             # sleep anywhere in Cell's CLAP audio path.
-            assert rt["guard"]["hooks_installed"] and rt["guard"]["total"] == 0, rt["guard"]
+            guard = rt["guard"]
+            assert guard["hooks_installed"] and guard["total"] == 0, guard
+            # Doctor turns on section timing and the bad-audio scan.
+            assert guard["audio"] == [], guard
+            timing = guard["timing"]
+            assert timing["callbacks"] == rt["callback_count"] and timing["worst_us"] > 0, timing
+            sections = {s["section"] for s in timing["sections"]}
+            assert {"CLAP adapter", "engine", "processor"} <= sections, timing
         else:
             assert rt["guard"] is None, rt
         assert isinstance(rt["underruns"], int) and rt["device_underruns"] is None, rt

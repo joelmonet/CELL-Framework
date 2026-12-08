@@ -278,7 +278,10 @@ struct Replay {
             if (probe) probe->enable(plugin, true);
             // Checking builds report every unsafe call, not only allocations.
             guard = extension<RealtimeGuardProbe>(realtimeGuardExtension);
-            if (guard) guard->reset(plugin);
+            if (guard) {
+                guard->enable(plugin, 1 /* timing */ | 2 /* audio */);
+                guard->reset(plugin);
+            }
         }
     }
 
