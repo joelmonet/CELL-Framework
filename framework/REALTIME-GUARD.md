@@ -129,17 +129,23 @@ but every Permit hides a possible problem, so use them sparingly.
 | Detected | Linux | macOS | Windows |
 | --- | --- | --- | --- |
 | `new` / `delete` (every form, including STL containers, `std::function`, strings) | yes | yes | yes |
-| `pthread_mutex_lock`, read/write locks (`std::mutex`, `std::shared_mutex`) | yes | yes | no |
-| condition-variable and semaphore waits | yes | yes | no |
-| `sleep`, `usleep`, `nanosleep`, `std::this_thread::sleep_*` | yes | yes | no |
+| C `malloc`, `calloc`, `realloc`, `free`, `posix_memalign`, `aligned_alloc` | yes | no | no |
+| mutex and read/write locks (`std::mutex`, `std::shared_mutex`, pthreads; Win32 critical sections and SRW locks) | yes | yes | yes |
+| condition-variable, semaphore and handle waits | yes | yes | yes |
+| sleeps (`sleep`, `usleep`, `nanosleep`, `Sleep`, `std::this_thread::sleep_*`) | yes | yes | yes |
 
 - Only calls made by code built into the checked binary are seen. The host,
-  other plug-ins and system libraries are never intercepted: the lock and
-  sleep hooks have hidden visibility, and on Linux the guard links the
-  plug-in with `-Bsymbolic-functions` so its own `operator new` reaches the
-  hooks.
-- Direct `malloc`/`free` from C code, file and network I/O, and Windows
-  locks are not detected yet.
+  other plug-ins and system libraries are never intercepted, and nothing is
+  exported:
+  - Linux and macOS lock and sleep hooks have hidden visibility.
+  - Linux C allocation goes through the linker's `--wrap`, which only
+    rewrites references inside the plug-in's own link.
+  - Windows patches the plug-in module's own import table at load (Win32,
+    MSVC STL `_Mtx_lock`/`_Cnd_wait`/`_Thrd_sleep*`, and winpthreads).
+  - On Linux the guard also links the plug-in with `-Bsymbolic-functions`,
+    so its own `operator new` reaches the hooks.
+- Not detected: C allocation on macOS and Windows, Windows delay-loaded
+  imports, and file or network I/O.
 - Recording is lock-free and allocation-free (a fixed table of 128
   sections), so the guard never causes the problems it reports.
 

@@ -102,6 +102,11 @@ add_library(Cell::RealtimeGuard ALIAS cell_realtime_guard)
 set_target_properties(cell_realtime_guard PROPERTIES EXPORT_NAME RealtimeGuard POSITION_INDEPENDENT_CODE ON)
 cell_apply_compiler_contract(cell_realtime_guard)
 target_link_libraries(cell_realtime_guard PUBLIC cell_core ${CMAKE_DL_LIBS})
+# Linux: route the binary's own C allocation calls through the hooks.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_options(cell_realtime_guard INTERFACE
+        "LINKER:--wrap=malloc,--wrap=free,--wrap=calloc,--wrap=realloc,--wrap=posix_memalign,--wrap=aligned_alloc")
+endif()
 list(APPEND CELL_SDK_EXPORTS cell_realtime_guard)
 set(CELL_SDK_ANDROID_MIDI OFF)
 if(ANDROID AND (CMAKE_SYSTEM_VERSION VERSION_GREATER_EQUAL 33 OR ANDROID_PLATFORM_LEVEL VERSION_GREATER_EQUAL 33))

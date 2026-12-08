@@ -78,5 +78,5 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           cmake -S framework -B "$env:RUNNER_TEMP/cell-ui" "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_TESTS=ON
-          cmake --build "$env:RUNNER_TEMP/cell-ui" --config Release --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_windows_accessibility_tests cell_windows_surface_presentation_tests
-          ctest --test-dir "$env:RUNNER_TEMP/cell-ui" -C Release --output-on-failure --no-tests=error -R "^cell_(ui_presentation|ui_accessibility|windows_accessibility|windows_surface_presentation)$"
+          cmake --build "$env:RUNNER_TEMP/cell-ui" --config Release --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_windows_accessibility_tests cell_windows_surface_presentation_tests cell_realtime_guard_tests
+          ctest --test-dir "$env:RUNNER_TEMP/cell-ui" -C Release --output-on-failure --no-tests=error -R "^cell_(ui_presentation|ui_accessibility|windows_accessibility|windows_surface_presentation|realtime_guard)$"

@@ -6,6 +6,7 @@
 #include <cell/audio.hpp>
 #include <cell/realtime_guard.hpp>
 #include <array>
+#include <cstdlib>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -28,7 +29,8 @@ constexpr auto gainId = cell::stableId("guard.gain");
 const std::array<cell::Parameter, 1> fields{{{gainId, "guard.gain", "Gain", "", 0, 2, 1, 0, 1, true, false}}};
 
 struct Misbehaving final : cell::Processor {
-    bool allocate{}, lock{}, sleep{}, allocateOnParameter{};
+    bool allocate{}, lock{}, sleep{}, allocateOnParameter{}, cAllocate{};
+    void* cBuffer{};
     int spinMicroseconds{};           // busy work inside "Misbehaving::filter"
     int spikeEvery{};                 // every Nth callback, spin 10x longer
     int callbacks{};
@@ -49,6 +51,7 @@ struct Misbehaving final : cell::Processor {
             scratch[0] = 1;
         }
         if (lock) { std::lock_guard guard(mutex); keep.push_back(0); keep.pop_back(); }
+        if (cAllocate) { std::free(cBuffer); cBuffer = std::malloc(256); }  // C code in the plug-in
         if (sleep) std::this_thread::sleep_for(std::chrono::microseconds(1));
         ++callbacks;
         {
@@ -103,8 +106,9 @@ int main() {
         check(find(report, rt::Violation::deallocation, "processor"), "releases are reported");
         check(find(report, rt::Violation::allocation, "Misbehaving::filter"), "a product's own section narrows the finding");
 
-#if !defined(_WIN32)
-        // Locks and sleeps (POSIX hooks).
+        // Locks and sleeps: pthread hooks on Linux and macOS, import-table
+        // hooks on Windows (Win32, MSVC STL and winpthreads entry points).
+        {
         rt::reset();
         processor->lock = true;
         processor->sleep = true;
@@ -113,6 +117,20 @@ int main() {
         report = rt::report();
         check(find(report, rt::Violation::lock, "processor") && find(report, rt::Violation::lock, "processor")->count == 5, "mutex locks are reported:\n" + report.text());
         check(find(report, rt::Violation::sleep, "processor"), "sleeps are reported:\n" + report.text());
+        }
+#if defined(__linux__)
+        // C allocation from code in the binary (linker --wrap).
+        rt::reset();
+        processor->cAllocate = true;
+        for (int i = 0; i < 4; ++i) engine.process(audio.block());
+        processor->cAllocate = false;
+        report = rt::report();
+        check(find(report, rt::Violation::allocation, "processor") && find(report, rt::Violation::allocation, "processor")->count == 4 &&
+              find(report, rt::Violation::allocation, "processor")->bytes == 4 * 256, "C malloc is reported with its size:\n" + report.text());
+        check(find(report, rt::Violation::deallocation, "processor") && find(report, rt::Violation::deallocation, "processor")->count == 3,
+              "C free is reported (free(nullptr) is not):\n" + report.text());
+        std::free(processor->cBuffer);
+        processor->cBuffer = nullptr;
 #endif
 
         // Parameter events are attributed separately from processing.
