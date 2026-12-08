@@ -3,7 +3,9 @@
 #include <cell/plugin.hpp>
 #include <cell/commands.hpp>
 #include <array>
+#include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 
 namespace cell::ui {
@@ -197,6 +199,14 @@ public:
     std::function<bool(std::span<const std::string>,bool)>externalFilesDrag;
     std::function<bool(std::span<const std::string>,Point)>onFilesDropped;
     std::function<void()> invalidate;
+    // Native windows install this to repaint and present only part of the
+    // editor. Area is in logical editor coordinates, like paint and pointer.
+    std::function<void(Rect)> invalidateArea;
+    // Marks one area for repainting. Equivalent to a full invalidate when the
+    // window cannot track partial updates. A tick() that returns true still
+    // repaints everything, so editors that animate only a meter or display
+    // can call this from tick() and return false.
+    void invalidateRegion(Rect area){if(invalidateArea)invalidateArea(area);else if(invalidate)invalidate();}
     std::function<void()> synchronize;
     std::function<void()> editsAvailable;
     std::function<void(bool)> visibilityChanged;
@@ -223,12 +233,34 @@ public:
     std::function<bool(ParamId,Point)> showHostParameterMenu;
 };
 
+// How a native window puts its Surface on screen. Drawing is always done by
+// Canvas; presentation decides how changed pixels reach the display.
+// `automatic` uses the platform GPU presenter (Metal on macOS, Direct3D 11 on
+// Windows, OpenGL through GLX on X11) and falls back to the software path
+// (CoreGraphics, GDI, X11 images) if the GPU path cannot start or later
+// fails. `gpu` behaves the same but records why a fallback happened as a
+// requested-GPU failure. The CELL_UI_PRESENTER environment variable
+// ("software" or "gpu") overrides the requested value.
+enum class WindowPresentation { automatic, software, gpu };
+struct WindowPresentationStats {
+    std::string backend = "none";
+    bool gpu{};
+    std::string fallbackReason;
+    std::uint64_t frames{}, partialFrames{};
+    std::uint64_t lastPresentedPixels{};
+    double lastPaintMilliseconds{}, lastPresentMilliseconds{};
+    double worstPaintMilliseconds{}, worstPresentMilliseconds{};
+};
+
 // Native window and embedded editor share the same Surface and input path.
 // All methods must run on the host's GUI thread. No private GUI/audio threads.
 class Window {
 public:
     explicit Window(Editor&);
     ~Window();
+    // Takes effect at the next open(). Defaults to WindowPresentation::automatic.
+    void setPresentation(WindowPresentation);
+    WindowPresentationStats presentationStats() const;
     bool open(std::uintptr_t parent = 0, int width = 1000, int height = 620);
     void close();
     void setPosition(int x,int y);

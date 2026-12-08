@@ -178,6 +178,10 @@ bool Window::setContentScaleFactor(double factor){
     p.editor.cancelInput();if(!p.ownerAlive)return false;p.contentScale=factor;p.editor.nativeWindowScale=factor;p.dirty=true;if(p.handle)InvalidateRect(p.handle,nullptr,FALSE);return true;
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
+// GPU presentation for this platform is not wired yet; it always uses the
+// software path and reports it.
+void Window::setPresentation(WindowPresentation){}
+WindowPresentationStats Window::presentationStats()const{WindowPresentationStats stats;stats.backend="GDI (software)";return stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }
 

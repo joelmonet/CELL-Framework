@@ -101,5 +101,9 @@ bool Window::setContentScaleFactor(double factor){
     p.editor.cancelInput();p.contentScale=factor;p.dirty=true;if(p.view)[p.view setNeedsDisplay:YES];return true;
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
+// GPU presentation for this platform is not wired yet; it always uses the
+// software path and reports it.
+void Window::setPresentation(WindowPresentation){}
+WindowPresentationStats Window::presentationStats()const{WindowPresentationStats stats;stats.backend="CoreGraphics (software)";return stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }

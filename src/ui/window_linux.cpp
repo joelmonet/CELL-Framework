@@ -1,6 +1,8 @@
 #include <cell/ui.hpp>
 #include <cell/ui_scaling.hpp>
 #include "platform_transfer.hpp"
+#include "presentation.hpp"
+#include "presenter_glx.hpp"
 #include "x11_checked.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -17,13 +19,95 @@
 #endif
 
 namespace cell::ui {
+namespace {
+// Software presentation: sends dirty rectangles as X11 images. Converts
+// pixels only when the window's visual is not 32-bit native-order RGB.
+class X11ImagePresenter final : public detail::Presenter {
+public:
+    X11ImagePresenter(Display* display, ::Window window, std::uint32_t gc, Visual* visual, int depth)
+        : display_(display), window_(window), gc_(gc), visual_(visual), depth_(depth) {}
+    const char* name() const noexcept override { return "X11 image (software)"; }
+    bool gpu() const noexcept override { return false; }
+    bool resize(int, int) override { return true; }
+    bool present(const detail::FrameView& frame, std::span<const detail::PixelRect> dirty) override {
+        for (const auto& requested : dirty) {
+            const auto rect = detail::intersect(requested, {0, 0, frame.width, frame.height});
+            if (rect.empty()) continue;
+            auto* first = static_cast<char*>(const_cast<void*>(frame.pixels)) + std::size_t(rect.y) * std::size_t(frame.stride) + std::size_t(rect.x) * 4;
+            // Embedded children inherit their parent's visual/depth. A plugin
+            // host can use ARGB32 even when the desktop root is RGB24.
+            auto* image = XCreateImage(display_, visual_, unsigned(depth_), ZPixmap, 0, first, unsigned(rect.width), unsigned(rect.height), 32, int(frame.stride));
+            if (!image) continue;
+            struct Release { XImage* image; ~Release() { image->data = nullptr; XDestroyImage(image); } } release{image};
+            const int nativeOrder = std::endian::native == std::endian::little ? LSBFirst : MSBFirst;
+            const bool direct = image->bits_per_pixel == 32 && image->byte_order == nativeOrder &&
+                visual_->red_mask == 0xff0000 && visual_->green_mask == 0xff00 && visual_->blue_mask == 0xff;
+            if (!direct) {
+                // Describe a tightly packed destination for the converted rows.
+                // The first image aliases the surface: detach it before freeing.
+                image->data = nullptr;
+                XDestroyImage(image);
+                release.image = image = XCreateImage(display_, visual_, unsigned(depth_), ZPixmap, 0, nullptr, unsigned(rect.width), unsigned(rect.height), 32, 0);
+                if (!image) return false;
+                converted_.resize(std::size_t(image->bytes_per_line) * std::size_t(rect.height));
+                image->data = reinterpret_cast<char*>(converted_.data());
+                const auto channel = [](unsigned value, unsigned long mask) {
+                    if (!mask) return 0UL;
+                    const auto shift = std::countr_zero(mask); const auto maximum = mask >> shift;
+                    return static_cast<unsigned long>((std::uint64_t(value) * maximum + 127) / 255) << shift;
+                };
+                for (int y = 0; y < rect.height; ++y) {
+                    const auto* row = reinterpret_cast<const std::uint32_t*>(first + std::size_t(y) * std::size_t(frame.stride));
+                    for (int x = 0; x < rect.width; ++x) {
+                        const auto pixel = row[x];
+                        XPutPixel(image, x, y, channel((pixel >> 16) & 255, visual_->red_mask) | channel((pixel >> 8) & 255, visual_->green_mask) | channel(pixel & 255, visual_->blue_mask));
+                    }
+                }
+            }
+            if (!checked::putImage(display_, window_, gc_, image, rect.x, rect.y)) return false;
+        }
+        return true;
+    }
+private:
+    Display* display_; ::Window window_; std::uint32_t gc_; Visual* visual_; int depth_;
+    std::vector<unsigned char> converted_;
+};
+}
+
 struct Window::Impl {
     Editor& editor;Surface surface;
     Display* display{};::Window handle{};std::uint32_t gc{};Atom closeAtom{};bool xi2{};int xiOpcode{};
-    Visual*visual{};int depth{};std::vector<unsigned char>convertedPixels;
+    Visual*visual{};int depth{};
+    WindowPresentation requestedPresentation=WindowPresentation::automatic;
+    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
     ::Window embedParent{};std::array<bool,256> forwardedKeys{};
     bool alive=true,dirty=true,visible{},requestedVisible{},closePending{};unsigned dispatchDepth{};unsigned long lastClick{};int lastClickX{},lastClickY{};
-    explicit Impl(Editor& e):editor(e) { editor.invalidate=[this]{dirty=true;}; }
+    explicit Impl(Editor& e):editor(e) {
+        editor.invalidate=[this]{dirty=true;};
+        editor.invalidateArea=[this](Rect area){region.add(detail::devicePixels(area,contentScale,surface.width(),surface.height()));};
+    }
+    void useSoftware(std::string reason){
+        presenter=std::make_unique<X11ImagePresenter>(display,handle,gc,visual,depth);
+        stats.backend=presenter->name();stats.gpu=false;
+        if(!reason.empty())stats.fallbackReason=std::move(reason);
+        dirty=true;
+    }
+    void createPresenter(){
+        presenter.reset();stats=WindowPresentationStats{};
+        const auto mode=detail::resolvePresentation(requestedPresentation);
+        if(mode!=WindowPresentation::software){
+            std::string failure;
+            presenter=detail::createGlxPresenter(display,handle,surface.width(),surface.height(),failure);
+            if(presenter){stats.backend=presenter->name();stats.gpu=true;dirty=true;return;}
+            useSoftware((mode==WindowPresentation::gpu?"GPU presentation was requested but ":"GPU presentation unavailable: ")+failure);
+            return;
+        }
+        useSoftware({});
+    }
+    void resizeSurface(int width,int height){
+        surface.resize(width,height);region.setBounds(width,height);dirty=true;
+        if(presenter&&!presenter->resize(width,height))useSoftware(std::string(presenter->name())+" could not resize to "+std::to_string(width)+"x"+std::to_string(height));
+    }
     double contentScale=1;
     unsigned long resizeRequestSerial{};
     bool resizePending{};
@@ -82,6 +166,8 @@ struct Window::Impl {
         closePending=false;
         if(display) {
             releasePointer();if(cursor){::cell::ui::checked::freeCursor(display,cursor);cursor=0;cursorType=-1;}
+            // GPU resources reference the window; release them first.
+            presenter.reset();
             if(gc)checked::freeGC(display,gc);
             if(handle){native::unregisterDropTarget(handle);checked::destroyWindow(display,handle);}
             XCloseDisplay(display);
@@ -105,38 +191,41 @@ struct Window::Impl {
         if(down){lastClick=event.time;lastClickX=int(at.x);lastClickY=int(at.y);focusIfViewable();}if(down){unsigned char mask[XIMaskLen(XI_LASTEVENT)]{};for(int kind:{XI_ButtonPress,XI_ButtonRelease,XI_Motion})XISetMask(mask,kind);XIEventMask events{event.deviceid,int(sizeof(mask)),mask};if(checked::xiGrab(display,event.deviceid,handle,event.time,{mask,sizeof(mask)})==GrabSuccess)pointerDevice=event.deviceid;}else releasePointer();PointerEvent out{down?PointerAction::down:PointerAction::up,at,0,fine,reset};out.button=event.detail==Button2?PointerButton::middle:PointerButton::primary;pointer(out,event.mods.effective);
     }
 #endif
-    void paint() {
-        surface.render([&](Canvas& c){c.scale(contentScale,contentScale);editor.paint(c,{0,0,surface.width()/contentScale,surface.height()/contentScale});});
-        if(!alive||closePending)return;
-        // Embedded children inherit their parent's visual/depth. A plugin host
-        // can use ARGB32 even when the desktop root is RGB24.
-        auto* image=XCreateImage(display,visual,unsigned(depth),ZPixmap,0,
-            static_cast<char*>(const_cast<void*>(surface.pixels())),unsigned(surface.width()),unsigned(surface.height()),32,int(surface.stride()));
-        if(image) {
-            struct Release{XImage*image;~Release(){image->data=nullptr;XDestroyImage(image);}}release{image};
-            const int nativeOrder=std::endian::native==std::endian::little?LSBFirst:MSBFirst;
-            const bool direct=image->bits_per_pixel==32&&image->byte_order==nativeOrder&&
-                visual->red_mask==0xff0000&&visual->green_mask==0xff00&&visual->blue_mask==0xff;
-            if(!direct){
-                convertedPixels.resize(std::size_t(image->bytes_per_line)*std::size_t(surface.height()));
-                image->data=reinterpret_cast<char*>(convertedPixels.data());
-                const auto channel=[](unsigned value,unsigned long mask){
-                    if(!mask)return 0UL;
-                    const auto shift=std::countr_zero(mask);const auto maximum=mask>>shift;
-                    return static_cast<unsigned long>((std::uint64_t(value)*maximum+127)/255)<<shift;
-                };
-                for(int y=0;y<surface.height();++y){
-                    const auto*row=reinterpret_cast<const std::uint32_t*>(static_cast<const unsigned char*>(surface.pixels())+std::size_t(y)*surface.stride());
-                    for(int x=0;x<surface.width();++x){const auto pixel=row[x];XPutPixel(image,x,y,channel((pixel>>16)&255,visual->red_mask)|channel((pixel>>8)&255,visual->green_mask)|channel(pixel&255,visual->blue_mask));}
-                }
-            }
-            if(!checked::putImage(display,handle,gc,image)){closePending=true;return;}
+    void paint(bool frameChanged) {
+        const detail::PixelRect whole{0,0,surface.width(),surface.height()};
+        std::array<detail::PixelRect,detail::DirtyRegion::capacity> plan{};
+        std::span<const detail::PixelRect> rects;
+        const bool full=dirty||frameChanged;
+        if(full){plan[0]=whole;rects={plan.data(),1};}
+        else if(!region.empty()){
+            std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};
+            const auto planned=region.paintPlan(storage);
+            std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};
         }
-        if(!alive||closePending)return;XFlush(display);dirty=false;
+        else return;
+        // Invalidations issued while painting belong to the next frame.
+        region.clear();dirty=false;
+        const detail::FrameClock paintClock;
+        detail::paintRegions(surface,editor,contentScale,rects);
+        const double paintMilliseconds=paintClock.elapsedMilliseconds();
+        if(!alive||closePending)return;
+        if(!presenter)createPresenter();
+        const detail::FrameView frame{surface.pixels(),surface.stride(),surface.width(),surface.height()};
+        const detail::FrameClock presentClock;
+        bool presented=presenter->present(frame,rects);
+        if(!presented&&presenter->gpu()){
+            // A GPU failure (lost device, vanished drawable, driver error)
+            // must never leave the editor blank: continue in software.
+            useSoftware(std::string(presenter->name())+" failed while presenting");
+            rects={&whole,1};presented=presenter->present(frame,rects);dirty=false;
+        }
+        if(!presented){closePending=true;return;}
+        detail::recordFrame(stats,!full&&!(rects.size()==1&&rects[0]==whole),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
+        if(!alive||closePending)return;XFlush(display);
     }
 };
 Window::Window(Editor& e):impl_(std::make_shared<Impl>(e)){}
-Window::~Window(){impl_->editor.nativeWindowHandle=0;impl_->alive=false;impl_->editor.invalidate={};impl_->close();}
+Window::~Window(){impl_->editor.nativeWindowHandle=0;impl_->alive=false;impl_->editor.invalidate={};impl_->editor.invalidateArea={};impl_->close();}
 bool Window::open(std::uintptr_t parent,int width,int height) {
     auto lifetime=impl_;auto& p=*lifetime;if(p.handle||width<1||height<1||width>8192||height>8192)return false;
     p.display=XOpenDisplay(nullptr);if(!p.display)return false;
@@ -152,7 +241,7 @@ bool Window::open(std::uintptr_t parent,int width,int height) {
     ::cell::ui::checked::selectInput(p.display,p.handle,ExposureMask|StructureNotifyMask|KeyPressMask|KeyReleaseMask|FocusChangeMask|(p.xi2?0:ButtonPressMask|ButtonReleaseMask|PointerMotionMask));
     Bool repeatSupported{};XkbSetDetectableAutoRepeat(p.display,True,&repeatSupported);
     p.closeAtom=XInternAtom(p.display,"WM_DELETE_WINDOW",False);::cell::ui::checked::wmProtocols(p.display,p.handle,&p.closeAtom,1);
-    native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.dirty=true;
+    native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.region.setBounds(width,height);p.createPresenter();p.dirty=true;
     return true;
 }
 void Window::close(){auto lifetime=impl_;if(lifetime->alive)lifetime->editor.visibility(false);lifetime->close();}
@@ -177,7 +266,7 @@ bool Window::resize(int width,int height) {
     if(p.surface.width()==width&&p.surface.height()==height)return true;
     p.resizeRequestSerial=checked::resizeWindow(p.display,p.handle,unsigned(width),unsigned(height));if(!p.resizeRequestSerial)return false;
     p.resizePending=true;p.resizeDeadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(250);
-    p.surface.resize(width,height);p.dirty=true;return true;
+    p.resizeSurface(width,height);return true;
 }
 void Window::poll() {
     auto lifetime=impl_;auto& p=*lifetime;if(!p.handle||!p.alive)return;
@@ -242,7 +331,7 @@ void Window::poll() {
                 if(::cell::ui::checked::attributes(p.display,p.handle,&attributes)&&attributes.width>0&&attributes.height>0&&
                    attributes.width<=8192&&attributes.height<=8192&&
                    (attributes.width!=p.surface.width()||attributes.height!=p.surface.height())){
-                    p.editor.cancelInput();p.surface.resize(attributes.width,attributes.height);p.dirty=true;
+                    p.editor.cancelInput();p.resizeSurface(attributes.width,attributes.height);p.dirty=true;
                 }
             }
         } else if(event.type==ClientMessage&&Atom(event.xclient.data.l[0])==p.closeAtom) {p.editor.visibility(false);p.close();return;}
@@ -279,7 +368,7 @@ void Window::poll() {
             p.resizePending=false;
             if(attributes.width>0&&attributes.height>0&&attributes.width<=8192&&attributes.height<=8192&&
                (attributes.width!=p.surface.width()||attributes.height!=p.surface.height())){
-                p.editor.cancelInput();p.surface.resize(attributes.width,attributes.height);p.dirty=true;
+                p.editor.cancelInput();p.resizeSurface(attributes.width,attributes.height);p.dirty=true;
             }
         }
     }
@@ -295,8 +384,10 @@ void Window::poll() {
     }
     // Data synchronization runs even when native exposes/input already marked
     // the surface dirty. Short-circuiting here freezes data during interaction.
-    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed))p.paint();}
+    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()))p.paint(changed);}
 }
+void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
+WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
 bool Window::isOpen()const{return impl_->handle!=0;}
 std::uintptr_t Window::nativeHandle()const{return impl_->handle;}
 bool Window::setContentScaleFactor(double factor){
