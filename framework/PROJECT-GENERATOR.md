@@ -286,7 +286,9 @@ block size, channel count and operation counts. The executable checks the
 instrumentation itself before running the processor. The smoke test also checks
 subnormal input flushing on supported CPU architectures and denormal flag
 restoration on SSE targets. Run [host replay](HOST-REPLAY.md) with
-`--realtime` to count C++ allocations in a diagnostic plug-in build.
+`--realtime` to check a guard build for allocation, locks, waits, sleeps,
+slow sections and bad audio, and with `--stress` to check block-size
+invariance, other sample rates and random automation.
 
 Coverage is for the executing thread and calls that reach the replaceable C++
 allocation operators. Direct `malloc`/`free` calls, worker threads, lock

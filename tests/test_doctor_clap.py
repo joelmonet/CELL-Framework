@@ -54,6 +54,12 @@ def test(cell, build, instrumented):
             assert rt["guard"] is None, rt
         assert isinstance(rt["underruns"], int) and rt["device_underruns"] is None, rt
         assert isinstance(rt["deadline_misses"], int), rt
+        stressed, _ = run(cell, "doctor", root, "--plugin", bundle, "--replay", trace, "--stress")
+        stress = stressed["replay"]["stress"]
+        names = {v["name"] for v in stress["variants"]}
+        assert stress["status"] == "passed" and {"recorded", "block-1", "rate-96000", "automation-seed-1"} <= names, stress
+        # Sample-accurate processing: identical output at any block size.
+        assert all(v["difference_db"] <= -120 for v in stress["variants"] if v["name"].startswith("block-")), stress
         invalid = root / "truncated.celltrace"
         invalid.write_bytes(trace.read_bytes()[:-1])
         failed, logs = run(cell, "doctor", root, "--plugin", bundle, "--replay", invalid, success=False)

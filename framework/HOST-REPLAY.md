@@ -68,10 +68,39 @@ Trace decoding, file I/O, and report generation are outside that interval.
 | `underruns` | Simulated playback periods whose callback finished after the scheduled end or returned a processing error. The scheduler starts a fresh period after a miss. Offline and zero-frame callbacks are unpaced. |
 | `device_underruns` | Null, since the replay host has no physical audio device. |
 
-Doctor enables the allocation probe when rebuilding a generated project
-for `--realtime`. For an existing generated build, configure with
-`-DCELL_PROJECT_DOCTOR_ALLOCATIONS=ON`. Custom CMake targets can pass
-`CLAP_DOCTOR_ALLOCATIONS` to `cell_add_clap_plugin`. Use the probe for
+| `guard` | The [real-time guard](REALTIME-GUARD.md) report when the plug-in was built with it: unsafe calls by section, section timing with the worst callback's breakdown, and NaN/infinity/denormal output. Null otherwise. |
+
+Doctor builds generated projects with the real-time guard for `--realtime`
+(`-DCELL_PROJECT_REALTIME_GUARD=ON`; custom targets call
+`cell_enable_realtime_guard`). When the guard is present, `allocations`
+comes from it. The older allocation-only probe remains available with
+`-DCELL_PROJECT_DOCTOR_ALLOCATIONS=ON` or `CLAP_DOCTOR_ALLOCATIONS`, but not
+together with the guard.
+
+## Stress the recording
+
+`--stress` replays the same recording again in fresh plug-in instances under
+variations a real host can produce, and fails if any of them breaks:
+
+```sh
+cell doctor MyPlugin --plugin build/MyPlugin.clap \
+  --replay host-trace/instance-1/host.celltrace --stress
+```
+
+| Variant | Check |
+| --- | --- |
+| `recorded` | The original replay's output has no NaN or infinite samples and stays below +40 dBFS. |
+| `block-1`, `block-7`, `block-32` | The same audio and events in smaller blocks, with events re-timed into the block that contains them. The output must match the original replay within −120 dB (`difference_db`). Sample-accurate processing does not depend on the host's buffer size. Only sizes smaller than the largest recorded block run. |
+| `rate-44100`, `rate-96000`, `rate-192000` | Activation at another sample rate: no process errors, no NaN or infinity, no output above +40 dBFS. |
+| `automation-seed-1..3` | One to three random parameter changes per block, at random frames, over every automatable parameter, with the same stability checks. The seed makes a failure reproducible. |
+
+Variants accept any saved state (parameters change) but still require
+successful saves and the recorded load results. With the real-time guard
+linked in, each variant also scans its output for denormals.
+
+A failing variant names the problem, for example `output depends on block
+size` with its difference in dB. The report's `stress` object lists every
+variant with its peak, difference and sample counts. Use the probe for
 diagnostic builds. The ordinary allocation smoke check still exercises
 `Engine::process`, and the graph profiler measures offline DSP by block
 size. [Doctor checks](PROJECT-GENERATOR.md#check-a-project-with-cell-doctor)

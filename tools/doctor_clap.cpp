@@ -19,6 +19,8 @@
 #include <iostream>
 #include <mutex>
 #include <thread>
+#include <random>
+#include <sstream>
 #include <variant>
 #include <vector>
 
@@ -104,6 +106,22 @@ public:
             if (index >= items.size()) return nullptr;
             return std::visit([](const auto& item) { return &item.header; }, items[index]);
         }};
+    // Stress replays: re-timed and extended event lists.
+    const std::vector<Event>& items() const noexcept { return items_; }
+    void assign(std::vector<Event> items) { items_ = std::move(items); }
+    void addParameter(clap_id id, double value, std::uint32_t time) {
+        clap_event_header_t head{};
+        head.space_id = CLAP_CORE_EVENT_SPACE_ID;
+        head.type = CLAP_EVENT_PARAM_VALUE;
+        head.time = time;
+        auto& event = append<clap_event_param_value_t>(head);
+        event.param_id = id;
+        event.note_id = -1; event.port_index = -1; event.channel = -1; event.key = -1;
+        event.value = value;
+    }
+    void sortByTime() {
+        std::ranges::stable_sort(items_, {}, [](const Event& e) { return std::visit([](const auto& item) { return item.header.time; }, e); });
+    }
 private:
     template<class T> T& append(clap_event_header_t header) {
         header.size = sizeof(T);
@@ -273,6 +291,21 @@ struct Replay {
         }
         require(plugin != nullptr, "Trace plug-in ID was not found in the CLAP bundle");
         require(plugin->init(plugin), "Could not initialize the CLAP plug-in");
+        if (stress.seed) {
+            random.seed(stress.seed);
+            if (const auto* params = extension<clap_plugin_params_t>(CLAP_EXT_PARAMS))
+                for (std::uint32_t index = 0; index < params->count(plugin); ++index) {
+                    clap_param_info_t info{};
+                    if (params->get_info(plugin, index, &info) && !(info.flags & (CLAP_PARAM_IS_READONLY | CLAP_PARAM_IS_HIDDEN)) &&
+                        info.max_value > info.min_value)
+                        automatable.push_back({info.id, info.min_value, info.max_value});
+                }
+        }
+        if (!profiling && (stress.split || stress.rate || stress.seed)) {
+            // Stress variants scan their output with the guard when it is linked.
+            guard = extension<RealtimeGuardProbe>(realtimeGuardExtension);
+            if (guard) { guard->enable(plugin, 2 /* audio */); guard->reset(plugin); }
+        }
         if (profiling) {
             probe = extension<AllocationProbe>(allocationExtension);
             if (probe) probe->enable(plugin, true);
@@ -308,6 +341,20 @@ struct Replay {
     bool profiling;
     const AllocationProbe* probe{};
     const RealtimeGuardProbe* guard{};
+    // Stress variants. A zero field keeps the recorded behaviour.
+    struct Stress {
+        std::uint32_t split{};   // process each block in pieces of this size
+        double rate{};           // activate at this sample rate instead
+        std::uint64_t seed{};    // add random parameter automation
+    } stress;
+    bool strict = true;          // compare process status and saved state with the recording
+    bool capture{};              // keep every output sample
+    std::vector<std::vector<float>> captured;
+    std::uint32_t largestBlock{};
+    std::mt19937_64 random;
+    struct Automatable { clap_id id; double minimum, maximum; };
+    std::vector<Automatable> automatable;
+    InputEvents pieceEvents;
     InputEvents events;
     Bus output;
     std::array<Bus, 2> inputs;
@@ -376,11 +423,66 @@ void Replay::block(Reader& in) {
     process.out_events = &outgoing;
     require(in.get<Op>() == Op::result, "Missing recorded CLAP process result");
     const auto expected = in.get<clap_process_status>();
-    clap_process_status status{};
-    audio.run([&] { status = profile.process(plugin, process, rate, offline, probe); });
-    ++callbacks;
-    if (status == CLAP_PROCESS_ERROR) ++processErrors;
-    require(status == expected, "CLAP process status differed from the original callback");
+    largestBlock = std::max(largestBlock, process.frames_count);
+    if (stress.seed && !automatable.empty() && process.frames_count) {
+        const auto count = 1 + random() % 3;
+        for (std::uint64_t n = 0; n < count; ++n) {
+            const auto& target = automatable[random() % automatable.size()];
+            const double unit = double(random() >> 11) * 0x1.0p-53;
+            events.addParameter(target.id, target.minimum + unit * (target.maximum - target.minimum), std::uint32_t(random() % process.frames_count));
+        }
+        events.sortByTime();
+    }
+    const auto run = [&](const clap_process_t& piece) {
+        clap_process_status status{};
+        audio.run([&] { status = profile.process(plugin, piece, rate, offline, probe); });
+        ++callbacks;
+        if (status == CLAP_PROCESS_ERROR) ++processErrors;
+        return status;
+    };
+    if (!stress.split || process.frames_count <= stress.split) {
+        const auto status = run(process);
+        if (strict) require(status == expected, "CLAP process status differed from the original callback");
+    } else {
+        // The same audio and events in smaller blocks. Events move to the
+        // piece containing their frame, re-timed from that piece's start.
+        std::array<std::vector<float*>, 2> inputPointers;
+        std::vector<float*> outputPointers(output.pointers.size());
+        for (std::uint32_t begin = 0; begin < process.frames_count; begin += stress.split) {
+            const auto frames = std::min(stress.split, process.frames_count - begin);
+            const bool last = begin + frames >= process.frames_count;
+            std::vector<Event> pieceItems;
+            for (auto item : events.items()) {
+                const auto time = std::visit([](const auto& e) { return e.header.time; }, item);
+                const auto at = std::min(time, process.frames_count - 1);
+                if (at < begin || (at >= begin + frames && !last)) continue;
+                std::visit([&](auto& e) { e.header.time = std::min(at - begin, frames - 1); }, item);
+                pieceItems.push_back(item);
+            }
+            pieceEvents.assign(std::move(pieceItems));
+            clap_process_t piece = process;
+            piece.frames_count = frames;
+            if (piece.steady_time >= 0) piece.steady_time += begin;
+            std::array<clap_audio_buffer_t, 2> pieceInputs{};
+            for (std::uint32_t index = 0; index < process.audio_inputs_count; ++index) {
+                pieceInputs[index] = process.audio_inputs[index];
+                inputPointers[index].assign(inputs[index].pointers.begin(), inputs[index].pointers.end());
+                for (auto& pointer : inputPointers[index]) if (pointer) pointer += begin;
+                if (pieceInputs[index].channel_count) pieceInputs[index].data32 = inputPointers[index].data();
+            }
+            for (std::size_t c = 0; c < outputPointers.size(); ++c) outputPointers[c] = output.pointers[c] + begin;
+            clap_audio_buffer_t pieceOutput{outputPointers.data(), nullptr, process.audio_outputs[0].channel_count};
+            piece.audio_inputs = pieceInputs.data();
+            piece.audio_outputs = &pieceOutput;
+            piece.in_events = &pieceEvents.api;
+            if (run(piece) == CLAP_PROCESS_ERROR) break;
+        }
+    }
+    if (capture) {
+        captured.resize(output.pointers.size());
+        for (std::size_t c = 0; c < output.pointers.size(); ++c)
+            captured[c].insert(captured[c].end(), output.pointers[c], output.pointers[c] + process.frames_count);
+    }
 }
 
 void Replay::step(Op op, Reader& in) {
@@ -402,6 +504,8 @@ void Replay::step(Op op, Reader& in) {
             }
             require(configured, "Could not select recorded CLAP port configuration");
         }
+        if (stress.rate) rate = stress.rate;
+        if (stress.split) minBlock = std::min(minBlock, stress.split);
         require(plugin->activate(plugin, rate, minBlock, maxBlock), "CLAP activation failed");
         active = true;
         configurations.push_back({rate, minBlock, maxBlock, channels});
@@ -467,7 +571,12 @@ void Replay::step(Op op, Reader& in) {
             expected = expected.subspan(static_cast<std::size_t>(size));
             return static_cast<std::int64_t>(size);
         }};
-        require(state->save(plugin, &stream) && bytes.empty(), "CLAP state snapshot differed");
+        if (strict) require(state->save(plugin, &stream) && bytes.empty(), "CLAP state snapshot differed");
+        else {
+            // Variants change parameters, so only a successful save is required.
+            const clap_ostream_t sink{nullptr, [](const clap_ostream_t*, const void*, std::uint64_t size) { return std::int64_t(size); }};
+            require(state->save(plugin, &sink), "CLAP state save failed during a stress replay");
+        }
         ++stateSaves;
         break;
     }
@@ -531,9 +640,79 @@ void verifySignature(Reader& in) {
 }
 } // namespace
 
+struct StressResult {
+    std::string name, status = "passed", detail, guard;
+    std::uint64_t callbacks{}, processErrors{};
+    double differenceDb = -1000, peakDb = -1000;
+    std::uint64_t nan{}, infinite{};
+};
+
+double decibels(double value) { return value > 0 ? 20 * std::log10(value) : -1000; }
+
+// Replays the trace again in a fresh plug-in instance under one variant.
+StressResult stressVariant(std::span<const std::string> args, std::span<const std::byte> bytes, std::string_view id,
+                           const std::string& name, Replay::Stress stress, const std::vector<std::vector<float>>* baseline) {
+    StressResult result;
+    result.name = name;
+    Replay replay(false, bytes.size());
+    replay.stress = stress;
+    replay.strict = false;
+    replay.capture = true;
+    try {
+        replay.open(args[1], args[2].c_str(), id);
+        Reader in(bytes);
+        verifySignature(in);
+        (void)in.string();
+        replay.replay(in);
+    } catch (const std::exception& error) {
+        result.status = "failed";
+        result.detail = error.what();
+    }
+    result.callbacks = replay.callbacks;
+    result.processErrors = replay.processErrors;
+    double peak = 0, difference = 0;
+    for (std::size_t c = 0; c < replay.captured.size(); ++c)
+        for (std::size_t i = 0; i < replay.captured[c].size(); ++i) {
+            const float x = replay.captured[c][i];
+            if (std::isnan(x)) { ++result.nan; continue; }
+            if (std::isinf(x)) { ++result.infinite; continue; }
+            peak = std::max(peak, double(std::fabs(x)));
+            if (baseline && c < baseline->size() && i < (*baseline)[c].size())
+                difference = std::max(difference, double(std::fabs(x - (*baseline)[c][i])));
+        }
+    result.peakDb = decibels(peak);
+    if (baseline) result.differenceDb = decibels(difference);
+    const auto fail = [&](std::string why) { if (result.status == "passed") { result.status = "failed"; result.detail = std::move(why); } };
+    if (result.processErrors) fail("process returned CLAP_PROCESS_ERROR");
+    if (result.nan || result.infinite) fail("output contains NaN or infinite samples");
+    if (result.peakDb > 40) fail("output exceeded +40 dBFS");
+    if (baseline) {
+        std::size_t expected = 0, actual = 0;
+        for (const auto& channel : *baseline) expected += channel.size();
+        for (const auto& channel : replay.captured) actual += channel.size();
+        if (expected != actual) fail("rendered a different number of samples");
+        // Sample-accurate processing should not depend on block size.
+        else if (result.differenceDb > -120) fail("output depends on block size");
+    }
+    if (replay.guard && replay.plugin) {
+        std::vector<char> buffer(replay.guard->report(replay.plugin, nullptr, 0) + 1u);
+        replay.guard->report(replay.plugin, buffer.data(), std::uint32_t(buffer.size()));
+        result.guard = buffer.data();
+        if (result.guard.find("\"audio\": []") == std::string::npos && result.guard.find("\"audio\"") != std::string::npos)
+            fail("the real-time guard found bad audio samples");
+    }
+    return result;
+}
+
 int run(std::span<const std::string> args) try {
-    require(args.size() == 5 || (args.size() == 6 && args[5] == "--realtime"),
-            "Usage: cell-doctor-clap MODULE BUNDLE TRACE REPORT [--realtime]");
+    bool realtime = false, stressing = false;
+    for (std::size_t index = 5; index < args.size(); ++index) {
+        if (args[index] == "--realtime") realtime = true;
+        else if (args[index] == "--stress") stressing = true;
+        else throw std::runtime_error("Unknown option " + args[index]);
+    }
+    require(args.size() >= 5 && args.size() <= 7,
+            "Usage: cell-doctor-clap MODULE BUNDLE TRACE REPORT [--realtime] [--stress]");
     const auto bytes = cell::files::readBounded(std::filesystem::path(reinterpret_cast<const char8_t*>(args[3].c_str())), maxBytes);
     Reader in(bytes);
     verifySignature(in);
@@ -542,7 +721,8 @@ int run(std::span<const std::string> args) try {
     // Reject a known incomplete trace before loading any plug-in code.
     require(bytes.back() == static_cast<std::byte>(Op::end),
             "Incomplete CLAP recording (truncation, capacity, unsupported input, or overlapping host calls)");
-    Replay replay(args.size() == 6, bytes.size());
+    Replay replay(realtime, bytes.size());
+    replay.capture = stressing;
     replay.open(args[1], args[2].c_str(), id);
     std::string failure;
     try { replay.replay(in); }
@@ -579,10 +759,58 @@ int run(std::span<const std::string> args) try {
     }
     replay.profile.write(report, replay.probe != nullptr, guardJson, guardAllocations);
     if (!guardJson.empty()) std::cout << "Real-time guard: " << guardJson << '\n';
+    bool stressFailed = false;
+    if (stressing && failure.empty()) {
+        std::vector<StressResult> results;
+        {
+            // The recorded block sizes and rate are checked for stability too.
+            StressResult recorded;
+            recorded.name = "recorded";
+            recorded.callbacks = replay.callbacks;
+            recorded.processErrors = replay.processErrors;
+            double peak = 0;
+            for (const auto& channel : replay.captured)
+                for (const float x : channel) {
+                    if (std::isnan(x)) ++recorded.nan;
+                    else if (std::isinf(x)) ++recorded.infinite;
+                    else peak = std::max(peak, double(std::fabs(x)));
+                }
+            recorded.peakDb = decibels(peak);
+            if (recorded.nan || recorded.infinite) { recorded.status = "failed"; recorded.detail = "output contains NaN or infinite samples"; }
+            else if (recorded.peakDb > 40) { recorded.status = "failed"; recorded.detail = "output exceeded +40 dBFS"; }
+            results.push_back(std::move(recorded));
+        }
+        for (std::uint32_t split : {1u, 7u, 32u})
+            if (split < replay.largestBlock)
+                results.push_back(stressVariant(args, bytes, id, "block-" + std::to_string(split), {split, 0, 0}, &replay.captured));
+        for (double rate : {44100.0, 96000.0, 192000.0})
+            if (rate != replay.rate)
+                results.push_back(stressVariant(args, bytes, id, "rate-" + std::to_string(int(rate)), {0, rate, 0}, nullptr));
+        for (std::uint64_t seed : {1u, 2u, 3u})
+            results.push_back(stressVariant(args, bytes, id, "automation-seed-" + std::to_string(seed), {0, 0, seed}, nullptr));
+        const auto number = [](double value) { std::ostringstream text; text << std::setprecision(4) << value; return text.str(); };
+        report << ",\n  \"stress\": {\n    \"variants\": [";
+        for (std::size_t i = 0; i < results.size(); ++i) {
+            const auto& r = results[i];
+            stressFailed = stressFailed || r.status != "passed";
+            report << (i ? "," : "") << "\n      {\"name\": \"" << r.name << "\", \"status\": \"" << r.status << "\", \"callbacks\": " << r.callbacks
+                   << ", \"process_errors\": " << r.processErrors << ", \"peak_db\": " << number(r.peakDb)
+                   << ", \"difference_db\": " << (r.name.starts_with("block-") ? number(r.differenceDb) : "null")
+                   << ", \"nan\": " << r.nan << ", \"infinite\": " << r.infinite << ", \"detail\": \"";
+            for (char c : r.detail) report << (c == '"' || c == '\\' ? "_" : std::string(1, c));
+            report << "\", \"guard\": " << (r.guard.empty() ? "null" : r.guard) << "}";
+            std::cout << "Stress " << r.name << ": " << r.status;
+            if (r.name.starts_with("block-")) std::cout << " (difference " << number(r.differenceDb) << " dB)";
+            if (!r.detail.empty()) std::cout << " - " << r.detail;
+            std::cout << '\n';
+        }
+        report << "\n    ],\n    \"status\": \"" << (stressFailed ? "failed" : "passed") << "\"\n  }";
+    }
     report << "\n}\n";
     report.close();
     require(bool(report), "Could not write the CLAP replay report");
     if (!failure.empty()) throw std::runtime_error(failure);
+    if (stressFailed) throw std::runtime_error("A stress replay failed (see \"stress\" in the report)");
     std::cout << "Completed " << replay.callbacks << " CLAP process callbacks\n";
     return 0;
 } catch (const std::exception& error) {
