@@ -40,9 +40,9 @@ jobs:
       - name: Run native Windows file and pooled-reader contracts
         run: |
           ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(file|pooled_file)$" --repeat until-fail:8
-      - name: Run native convolution and offline pitch-shift contracts
+      - name: Run native convolution, pitch-shift, and portable C++ contracts
         run: |
-          ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(convolution|pitch_shift)$"
+          ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_(convolution(_pair)?|pitch_shift|joining_thread_(native|portable)|state_migration_rounding|text)$"
       - name: Run Windows UDP network audio contracts
         run: |
           ctest --test-dir "$env:RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error -R "^cell_network_audio(_loopback|_wave)?$"

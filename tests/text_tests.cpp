@@ -4,6 +4,25 @@
 #include <set>
 namespace {void need(bool value,const char*message){if(!value)throw std::runtime_error(message);}}
 int main(){try{
+    double parsed = 99.;
+    const std::string_view suffix = "-1.25e2Hz";
+    const auto partial = cell::parseDoubleChars(suffix.data(), suffix.data() + suffix.size(), parsed);
+    need(partial.ec == std::errc{} && partial.ptr == suffix.data() + 7 && parsed == -125.,
+         "Portable double parsing lost the exponent or suffix");
+    const std::string_view overflow = "1e999";
+    const auto rangeError = cell::parseDoubleChars(overflow.data(), overflow.data() + overflow.size(), parsed);
+    need(rangeError.ec == std::errc::result_out_of_range &&
+             rangeError.ptr == overflow.data() + overflow.size() && parsed == -125.,
+         "Portable double parsing modified the output on overflow");
+    const std::string_view underflow = "-1e-999";
+    const auto underflowError = cell::parseDoubleChars(underflow.data(), underflow.data() + underflow.size(), parsed);
+    need(underflowError.ec == std::errc::result_out_of_range &&
+             underflowError.ptr == underflow.data() + underflow.size() && parsed == -125.,
+         "Portable double parsing modified the output on underflow");
+    const std::string_view invalidNumber = "+1";
+    const auto syntaxError = cell::parseDoubleChars(invalidNumber.data(), invalidNumber.data() + invalidNumber.size(), parsed);
+    need(syntaxError.ec == std::errc::invalid_argument && syntaxError.ptr == invalidNumber.data() && parsed == -125.,
+         "Portable double parsing accepted a leading plus");
     const cell::Text vocal=cell::Text::fromUTF8(u8"é声🎙�");
     const auto utf8=std::basic_string(u8"é声🎙�");
     const auto utf8View=std::basic_string_view(utf8.data(),utf8.size());

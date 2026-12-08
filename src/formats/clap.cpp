@@ -1,3 +1,4 @@
+#include <cell/joining_thread.hpp>
 #include <cell/text.hpp>
 #include <cell/jobs.hpp>
 #include <cell/midi_delivery.hpp>
@@ -137,8 +138,10 @@ struct WebEditor {
 #if defined(__APPLE__)
     CFRunLoopTimerRef updateTimer{};
 #else
-    std::jthread fallbackTimer;
+    std::mutex fallbackTimerMutex;
+    std::condition_variable fallbackTimerWake;
     std::atomic<bool> fallbackTick{};
+    cell::JoiningThread fallbackTimer;
 #endif
     bool loaded{};
     std::string lastParameters, lastMeters;
@@ -381,7 +384,11 @@ void closeWebView(Instance& instance, bool flush) {
         instance.timers->unregister_timer(instance.host, timer);
     }
     if (editor.fallbackTimer.joinable()) {
-        editor.fallbackTimer.request_stop();
+        {
+            const std::lock_guard lock(editor.fallbackTimerMutex);
+            editor.fallbackTimer.request_stop();
+        }
+        editor.fallbackTimerWake.notify_one();
         editor.fallbackTimer.join();
         editor.fallbackTick.store(false, std::memory_order_relaxed);
     }
@@ -1407,14 +1414,13 @@ bool startWebEditorTimer(Instance& instance) {
     }
     if (!instance.host->request_callback) return false;
     auto& editor = *instance.webEditor;
-    editor.fallbackTimer = std::jthread([&instance, &editor](std::stop_token stop) {
-        std::mutex mutex;
-        std::condition_variable_any timeout;
-        std::unique_lock lock(mutex);
+    editor.fallbackTimer = cell::JoiningThread([&instance, &editor](cell::StopToken stop) {
         while (!stop.stop_requested()) {
             if (!editor.fallbackTick.exchange(true, std::memory_order_acq_rel))
                 instance.host->request_callback(instance.host);
-            timeout.wait_for(lock, stop, std::chrono::milliseconds(33), [] { return false; });
+            std::unique_lock lock(editor.fallbackTimerMutex);
+            editor.fallbackTimerWake.wait_for(lock, std::chrono::milliseconds(33),
+                                              [&stop] { return stop.stop_requested(); });
         }
     });
     return true;
