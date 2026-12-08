@@ -472,8 +472,14 @@ private:
                     ? "COLOR " + std::string(ui::themes::roleNames[field - 100])
                     : text,
                 role);
-        if (controls_.size() > prior)
+        if (controls_.size() > prior) {
             controls_.back().valueText = text;
+            // Screen readers announce which choice is selected.
+            if (role == ui::ControlInfo::Role::choice) {
+                controls_.back().hasValue = true;
+                controls_.back().value = selected ? 1 : 0;
+            }
+        }
     }
     void commitEntry() {
         if (!entry_)
