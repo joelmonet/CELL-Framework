@@ -43,6 +43,12 @@ jobs:
             "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_EXAMPLES=ON -DCELL_SDK_TESTS=ON
           cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target cell_skin_preview cell_ui_skin_scene_tests
           ctest --test-dir "$RUNNER_TEMP/cell-renderer" -R '^cell_ui_skin_scene$' --output-on-failure --no-tests=error
+      - name: Run native presentation and accessibility tests (GLX, X11 images, AT-SPI)
+        run: |
+          sudo apt-get install -y libgl1-mesa-dri libglx-mesa0 dbus dbus-bin libglib2.0-bin
+          cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_atspi_tests
+          xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir "$RUNNER_TEMP/cell-renderer" --output-on-failure --no-tests=error \
+            -R '^cell_(ui_presentation|ui_accessibility|atspi)$'
       - name: Build the installed SDK and CLAP fixtures
         run: |
           cmake -S framework -B "$RUNNER_TEMP/cell-build" -DCMAKE_BUILD_TYPE=Release -DCELL_SDK_WEBVIEW=ON

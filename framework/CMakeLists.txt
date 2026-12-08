@@ -195,8 +195,10 @@ if(CELL_SDK_UI)
     else()
         find_package(X11 REQUIRED COMPONENTS X11_xcb xcb)
         target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_linux.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/platform_transfer_linux.cpp"
-            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_glx.cpp")
-        # libGL is opened at runtime by the GLX presenter; only libdl is linked.
+            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_glx.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/atspi_bridge.cpp"
+            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/dbus_runtime.cpp")
+        # libGL (GLX presenter) and libdbus (AT-SPI) are opened at runtime;
+        # only libdl is linked.
         target_link_libraries(cell_ui PRIVATE X11::X11 X11::X11_xcb X11::xcb ${CMAKE_DL_LIBS})
         if(TARGET X11::Xi)
             target_link_libraries(cell_ui PRIVATE X11::Xi)
@@ -421,6 +423,10 @@ if(CELL_SDK_TESTS)
         target_include_directories(cell_native_x11_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
         target_link_libraries(cell_native_x11_tests PRIVATE Cell::UI X11::X11 X11::X11_xcb X11::xcb)
         add_test(NAME cell_native_x11_window COMMAND cell_native_x11_tests)
+        add_executable(cell_atspi_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/atspi_tests.cpp")
+        target_include_directories(cell_atspi_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
+        target_link_libraries(cell_atspi_tests PRIVATE Cell::UI X11::X11)
+        add_test(NAME cell_atspi COMMAND cell_atspi_tests)
     endif()
     if(CELL_SDK_UI)
         # Dirty regions and partial-repaint equivalence run everywhere. On

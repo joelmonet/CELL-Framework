@@ -3,6 +3,7 @@
 #include "platform_transfer.hpp"
 #include "presentation.hpp"
 #include "presenter_glx.hpp"
+#include "atspi_bridge.hpp"
 #include "x11_checked.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -80,6 +81,8 @@ struct Window::Impl {
     Visual*visual{};int depth{};
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
     std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
+    // AT-SPI (Orca). Null unless accessibility is on for this session.
+    std::unique_ptr<detail::AtspiBridge> accessibility;bool keyboardFocus{};
     ::Window embedParent{};std::array<bool,256> forwardedKeys{};
     bool alive=true,dirty=true,visible{},requestedVisible{},closePending{};unsigned dispatchDepth{};unsigned long lastClick{};int lastClickX{},lastClickY{};
     explicit Impl(Editor& e):editor(e) {
@@ -167,7 +170,7 @@ struct Window::Impl {
         if(display) {
             releasePointer();if(cursor){::cell::ui::checked::freeCursor(display,cursor);cursor=0;cursorType=-1;}
             // GPU resources reference the window; release them first.
-            presenter.reset();
+            presenter.reset();accessibility.reset();keyboardFocus=false;
             if(gc)checked::freeGC(display,gc);
             if(handle){native::unregisterDropTarget(handle);checked::destroyWindow(display,handle);}
             XCloseDisplay(display);
@@ -242,6 +245,7 @@ bool Window::open(std::uintptr_t parent,int width,int height) {
     Bool repeatSupported{};XkbSetDetectableAutoRepeat(p.display,True,&repeatSupported);
     p.closeAtom=XInternAtom(p.display,"WM_DELETE_WINDOW",False);::cell::ui::checked::wmProtocols(p.display,p.handle,&p.closeAtom,1);
     native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.region.setBounds(width,height);p.createPresenter();p.dirty=true;
+    {std::string reason;p.accessibility=detail::AtspiBridge::create(p.display,p.handle,p.editor,reason);}
     return true;
 }
 void Window::close(){auto lifetime=impl_;if(lifetime->alive)lifetime->editor.visibility(false);lifetime->close();}
@@ -283,7 +287,9 @@ void Window::poll() {
         }
 #endif
         if(event.type==Expose)p.dirty=true;
+        else if(event.type==FocusIn)p.keyboardFocus=true;
         else if(event.type==FocusOut){
+            p.keyboardFocus=false;
             // Moving explicit focus from the host into its pointer-focused
             // child can enqueue NotifyPointer FocusOut immediately before
             // FocusIn. Do not discard the click's edit when the server now
@@ -384,7 +390,8 @@ void Window::poll() {
     }
     // Data synchronization runs even when native exposes/input already marked
     // the surface dirty. Short-circuiting here freezes data during interaction.
-    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()))p.paint(changed);}
+    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()))p.paint(changed);
+        if(p.accessibility&&p.alive&&!p.closePending)p.accessibility->poll(p.editor,p.contentScale,p.keyboardFocus);}
 }
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
