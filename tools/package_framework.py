@@ -12,7 +12,7 @@ import zipfile
 
 FILES = {
     "tests/android_expression_tests.cpp", "tests/expressive_performance.hpp",
-    "README.md",
+    "README.md", "framework/RELEASE-R39.md",
     ".github/workflows/apple-sdk.yml",
     ".github/workflows/android-quickstart.yml",
     ".github/workflows/clap-contracts.yml",

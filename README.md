@@ -6,9 +6,7 @@ Cell is a C++20 SDK for audio plug-ins and standalone music software. It
 provides audio processing, sample-timed parameters and MIDI, state recall,
 portable audio graphs, and optional native and WebView editors.
 
-This source tree is the r38 unified development revision of Cell Framework
-0.1.0. See the [validation notes](framework/VALIDATION.md) for the tested
-platforms and hosts.
+This is Cell Framework r39, SDK version 0.2.0. See the [r39 release notes](framework/RELEASE-R39.md) and [validation notes](framework/VALIDATION.md).
 
 ## Build and test
 

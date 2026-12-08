@@ -6,7 +6,7 @@ parameters, state, MIDI, files and plugin wrappers from the presentation layer.
 A product can use a native vector editor, an optional system WebView editor, or
 headless processing without taking on the other UI path.
 
-**Development revision: r38 unified / version 0.1.0.** The API is evolving. This is a
+**Release r39 · SDK version 0.2.0.** The API is evolving. This is a
 source SDK, not a declaration that every platform, format or product is release
 qualified. The original Cell framework is licensed under [Apache 2.0](../LICENSE).
 [Third-party notices](THIRD_PARTY_NOTICES.md) retain the terms of optional

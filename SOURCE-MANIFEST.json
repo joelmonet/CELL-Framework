@@ -30,8 +30,8 @@
     },
     {
       "path": ".github/workflows/windows-sdk.yml",
-      "bytes": 2957,
-      "sha256": "debf33832accf33ad6f987a018b048fb5f2d9ad13b7c418c16347bf07087c825"
+      "bytes": 3065,
+      "sha256": "92e1cad896be5dc91ca406e94533eafa6d646af9b7320a8b94daec85cc6db670"
     },
     {
       "path": "LICENSE",
@@ -45,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 1443,
-      "sha256": "ebb279e0fc5cad6770d9b8c2a3c0c9368bb451faf2ec1273b9bfa3c5679c65eb"
+      "bytes": 1423,
+      "sha256": "5f551249042f0cb6989cbfc38da1ab80e60d70c7f6b9da770b62d5eda6b0cd6f"
     },
     {
       "path": "assets/BRAND-FONTS.json",
@@ -300,8 +300,8 @@
     },
     {
       "path": "examples/jsfx_effect/midi_auv3_check.mm",
-      "bytes": 8477,
-      "sha256": "9549065b86d89078d8fb3c194d9c8b8f89ec49ebca19198f32ced1ea97c6d854"
+      "bytes": 10119,
+      "sha256": "d76c27db62b99b68df017ccaf863d9887ea310e431f3f58886552a1cffb8381f"
     },
     {
       "path": "examples/jsfx_effect/midi_clap_check.cpp",
@@ -655,8 +655,8 @@
     },
     {
       "path": "framework/AU.md",
-      "bytes": 12260,
-      "sha256": "cb8ef575060684b9996bd128a26a4ef9c07775bef3b10eb437eee18cca382980"
+      "bytes": 13008,
+      "sha256": "de914a81224d15888178540b27594d5161bc103e0b46ab0272f4fc3b73a0e4b2"
     },
     {
       "path": "framework/AUDIO-FILES.md",
@@ -670,8 +670,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 59581,
-      "sha256": "c64c90e9150b189837abb91241f70ad763630dca13d245d1d43b1f9dc649f0ea"
+      "bytes": 61911,
+      "sha256": "6f5d6ead36512dc8853ce39424ba173d7940d9560a873bec50ad4cc1346f1943"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -810,8 +810,8 @@
     },
     {
       "path": "framework/PROJECT-STATE.md",
-      "bytes": 2140,
-      "sha256": "8e732ec1fd56d01f3b141c679e93c4db89257f8073fb6d67b95e20faec31c18a"
+      "bytes": 2835,
+      "sha256": "0bc43d550804c4b4e0c2806bf2ac13bc87d92ea21ebc2e0cf6a78e38c1e2281e"
     },
     {
       "path": "framework/RASPBERRY-PI.md",
@@ -820,8 +820,13 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 12635,
-      "sha256": "040cf441fc84b952b68a438342513c8f86e42009589a3795a05234c1c7b64df1"
+      "bytes": 12618,
+      "sha256": "5d2d4de3f71e224126698c0d3acaa74d04dd196ec59b497117cd017ceebf0ba0"
+    },
+    {
+      "path": "framework/RELEASE-R39.md",
+      "bytes": 1252,
+      "sha256": "a3ae68e17fbd02358f12d6acd5280e6acc01111249eaf12b23c5dcd7be504799"
     },
     {
       "path": "framework/RESONANCE-MASK.md",
@@ -830,8 +835,8 @@
     },
     {
       "path": "framework/SERVICES.md",
-      "bytes": 10177,
-      "sha256": "3e4c676051196e9e2577f3b43651c6cd2de89ad8b9e9774ca15d63632cada359"
+      "bytes": 10994,
+      "sha256": "ac35f31952660c9f0e8113ca53342751ae61930da91b3db651153326bde18792"
     },
     {
       "path": "framework/SESSION-COMPATIBILITY.md",
@@ -930,8 +935,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 50769,
-      "sha256": "526e0e5edb29077540f59b24bc84ee6915041b286f8814a02e794c33ebe71857"
+      "bytes": 51048,
+      "sha256": "bfcdf1139bb83b8047e4f430b950dfeaf9d83768080c2871261407b572490b66"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -1080,8 +1085,8 @@
     },
     {
       "path": "include/cell/convolution.hpp",
-      "bytes": 4951,
-      "sha256": "79c0079849f411b84d8a06ffe6e3516dbdaaa910bb6a4845bf868fe57326ec07"
+      "bytes": 6460,
+      "sha256": "572f3f4d6f45adce0655b90780894f984b061168e30e0ca00a28db15b41c4366"
     },
     {
       "path": "include/cell/core.hpp",
@@ -1212,6 +1217,11 @@
       "path": "include/cell/jobs.hpp",
       "bytes": 4147,
       "sha256": "2565d53908d16e8cc4d62914ce4891a00e3f3835f34ed14b212c41fb060982b9"
+    },
+    {
+      "path": "include/cell/joining_thread.hpp",
+      "bytes": 4283,
+      "sha256": "1e62315ce0f425be73055ae00eec47b7719d5b99411fbc9ab9476c1beaf14c4d"
     },
     {
       "path": "include/cell/json.hpp",
@@ -1530,8 +1540,8 @@
     },
     {
       "path": "include/cell/text.hpp",
-      "bytes": 16253,
-      "sha256": "3d5c5d4220e860b6f9461be5f94c0be00a70fe4dc3591136d2a20abf4a34f35c"
+      "bytes": 16544,
+      "sha256": "47d93d9172b07ccba260c59787dc042c8dde41a0b3b7776b64d44e4d2e2b7d73"
     },
     {
       "path": "include/cell/text_list.hpp",
@@ -1865,8 +1875,8 @@
     },
     {
       "path": "src/formats/clap.cpp",
-      "bytes": 83213,
-      "sha256": "b5c9a6d0ca12761bc7e64dce9740b45ed7a8e8fce600752ed820e7d6434ab6ad"
+      "bytes": 83513,
+      "sha256": "cb1ae72a3fc0313f31768dd2055eabd1c9738c9004c7cd48b1d7e776e866e899"
     },
     {
       "path": "src/formats/clap_designer_live.hpp",
@@ -2055,8 +2065,8 @@
     },
     {
       "path": "src/state_migration.cpp",
-      "bytes": 10779,
-      "sha256": "118dc5a52f55c1b7fd50a399796b94446cc2feb0a2c017c2cfddb4dcb2d53912"
+      "bytes": 11037,
+      "sha256": "8bd38d80d53bb6c2030e8755e174e8629fd4dbe1039766a37ff5baf6ce81724c"
     },
     {
       "path": "src/state_transfer.cpp",
@@ -2075,8 +2085,8 @@
     },
     {
       "path": "src/text.cpp",
-      "bytes": 5843,
-      "sha256": "55e83ae946089dbb687583449afa7e630cc9cd7f14065238774409f8a727c3a8"
+      "bytes": 6113,
+      "sha256": "0cc8f148337a28dc69ca46f2b66883e6810d167d5647bbaf9d610f269dfe1af2"
     },
     {
       "path": "src/thumbnails.cpp",
@@ -2319,6 +2329,11 @@
       "sha256": "bd1810fd0ef4bbf026d708ac1bb9e3d5c51b15644cc7887955ae16d6bc15f18b"
     },
     {
+      "path": "tests/convolution_pair_tests.cpp",
+      "bytes": 3904,
+      "sha256": "2a38eda6b9c88b169b0a500538a25542b303610f83bbeedc020cd7fbf20e03a4"
+    },
+    {
       "path": "tests/convolution_tests.cpp",
       "bytes": 4427,
       "sha256": "c63c67b72873c8a6cab1f4746006681e953ddde310ddd9b2eed93192b35be72f"
@@ -2392,6 +2407,11 @@
       "path": "tests/interaction_tests.cpp",
       "bytes": 10735,
       "sha256": "0ddad71e81edc38f08d249951e6741f2f37fccd9c8db85f533fcc11b85ad0053"
+    },
+    {
+      "path": "tests/joining_thread_tests.cpp",
+      "bytes": 2593,
+      "sha256": "f732f95cda3c6bf91cbc2c01d9664af01eb73a73729cd6fd164f19891ff85249"
     },
     {
       "path": "tests/json_tests.cpp",
@@ -2744,6 +2764,11 @@
       "sha256": "1d2a824d8365acb6419de459b7a90a1efb1ac4513b8f006aa63c50eadc04403a"
     },
     {
+      "path": "tests/state_migration_rounding_tests.cpp",
+      "bytes": 1309,
+      "sha256": "bee306af61e856171ba598414b3bbd7cb0a27808b629a77d784e2d126befa678"
+    },
+    {
       "path": "tests/state_tree_tests.cpp",
       "bytes": 3956,
       "sha256": "16bf66e2d9f35f6005487370a7c6cfcb85a1700fdb3654be6f8ebe8b9f578f8a"
@@ -2815,8 +2840,8 @@
     },
     {
       "path": "tests/text_tests.cpp",
-      "bytes": 4516,
-      "sha256": "4eb1c1f9d757fe1988ff94c239846cbbbbcae4061f473c4e69eb1aa4616b81f6"
+      "bytes": 5972,
+      "sha256": "97d8cc22b8cb9100fb16ded08594a31febba2fa572087717d1869d77fd5a5888"
     },
     {
       "path": "tests/tilt_dynamics_tests.cpp",
@@ -3380,8 +3405,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 21261,
-      "sha256": "fda6953e00cb765ededc7429bb86003994cb2e7897baa62cfa21b755249e0637"
+      "bytes": 21407,
+      "sha256": "59d69e5f6c6dbbf1c73b1c591188fbe2a82dfdccec912a55ea5ea6fe4a8d8aee"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(CellFramework VERSION 0.1.0 LANGUAGES CXX)
+project(CellFramework VERSION 0.2.0 LANGUAGES CXX)
 
 # This entry point is deliberately independent of the Sound Cell lab project.
 # It does not configure, fetch or link any product or instrument engine.
