@@ -7,6 +7,8 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 namespace cell::ui {
 #if defined(_WIN32)
@@ -205,6 +207,23 @@ public:
     // opens). The default stores them in `accessibilitySettings` and repaints.
     virtual void systemAccessibilityChanged(const SystemAccessibility& settings) { accessibilitySettings = settings; if (invalidate) invalidate(); }
     SystemAccessibility accessibilitySettings;
+    // GUI thread. Asks the screen reader to speak `text` without moving
+    // focus: a preset loaded, a clip warning, a finished analysis. Polite
+    // messages wait for current speech; assertive ones interrupt it. The
+    // window delivers queued messages on its next frame (UI Automation
+    // notification, NSAccessibility announcement, AT-SPI Announcement).
+    // Without a window or screen reader they are dropped. Repeating the same
+    // text within half a second is ignored; at most 8 wait at once.
+    enum class Politeness : std::uint8_t { polite, assertive };
+    struct Announcement { std::string text; Politeness politeness = Politeness::polite; };
+    void announce(std::string_view text, Politeness politeness = Politeness::polite);
+    // For windows: takes the queued messages.
+    std::vector<Announcement> takeAnnouncements() { return std::exchange(announcements_, {}); }
+private:
+    std::vector<Announcement> announcements_;
+    std::string lastAnnouncement_;
+    std::uint64_t lastAnnouncementTime_{};
+public:
     virtual std::uint64_t focusedControl()const noexcept{return 0;}
     virtual bool tick() { return false; }
     virtual int pointerCursor()const noexcept{return 0;}

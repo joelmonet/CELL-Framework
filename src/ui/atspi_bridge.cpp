@@ -568,6 +568,14 @@ std::string accessibilityBus(std::string& reason) {
 
 AtspiBridge::AtspiBridge(std::unique_ptr<State> state) : state_(std::move(state)) {}
 AtspiBridge::~AtspiBridge() = default;
+void AtspiBridge::announce(const Editor::Announcement& message) {
+    auto& s = *state_;
+    // detail1 is the politeness (ATSPI_LIVE_POLITE 1, ATSPI_LIVE_ASSERTIVE 2).
+    s.emit(framePath, "org.a11y.atspi.Event.Object", "Announcement", "",
+           message.politeness == Editor::Politeness::assertive ? 2 : 1, 0, "s", [&](d::Writer& w) { w.string(message.text); });
+    d::api().connectionFlush(s.connection);
+}
+
 const std::string& AtspiBridge::busName() const noexcept { return state_->bus; }
 bool AtspiBridge::registered() const noexcept { return state_->registered; }
 

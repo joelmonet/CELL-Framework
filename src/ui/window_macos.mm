@@ -167,6 +167,13 @@ struct MacState {
     if(s->editor.advanceFrame())s->dirty=true;
     if(s->dirty||!s->region.empty())[self setNeedsDisplay:YES];
     [self cellAccessibilityUpdate];
+    for(const auto& message:s->editor.takeAnnouncements()){
+        NSString* text=[NSString stringWithUTF8String:message.text.c_str()];if(!text)continue;
+        // Posted on the application, as Apple documents, so VoiceOver speaks
+        // it whichever element has focus.
+        NSAccessibilityPostNotificationWithUserInfo(NSApp?(id)NSApp:(id)self,NSAccessibilityAnnouncementRequestedNotification,
+            @{NSAccessibilityAnnouncementKey:text,NSAccessibilityPriorityKey:@(message.politeness==cell::ui::Editor::Politeness::assertive?NSAccessibilityPriorityHigh:NSAccessibilityPriorityMedium)});
+    }
     // Accessibility display settings: cheap reads, checked every two seconds.
     if(++s->settingsTicks>=60){s->settingsTicks=0;s->systemSettings.refresh(s->editor);}
 }

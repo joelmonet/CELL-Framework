@@ -23,6 +23,9 @@ public:
     // GUI thread: answers queued requests, refreshes the snapshot and emits
     // events. `focused` is whether the editor window has keyboard focus.
     void poll(Editor&, double contentScale, bool focused);
+    // Sends an AT-SPI Announcement from the editor frame (Orca 45+ speaks
+    // it; older readers ignore it).
+    void announce(const Editor::Announcement&);
     // Unique bus name on the accessibility bus (for tests and diagnostics).
     const std::string& busName() const noexcept;
     // Whether the registry accepted the application (false on a bare bus).

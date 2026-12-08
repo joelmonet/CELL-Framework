@@ -169,6 +169,28 @@ void actions() {
 }
 } // namespace
 
+void announcements() {
+    Panel panel;
+    using P = ui::Editor::Politeness;
+    panel.announce("  Preset loaded\n");
+    panel.announce("Preset loaded");  // repeat within half a second
+    panel.announce("Clipping", P::assertive);
+    panel.announce(" \t ");
+    auto queued = panel.takeAnnouncements();
+    need(queued.size() == 2, "repeats and blank messages are dropped");
+    need(queued[0].text == "Preset loaded" && queued[0].politeness == P::polite, "text is trimmed, polite by default");
+    need(queued[1].text == "Clipping" && queued[1].politeness == P::assertive, "assertive is kept");
+    need(panel.takeAnnouncements().empty(), "taking empties the queue");
+    for (int i = 0; i < 12; ++i) panel.announce("Message " + std::to_string(i));
+    queued = panel.takeAnnouncements();
+    need(queued.size() == 8 && queued.front().text == "Message 4", "the queue keeps the newest eight");
+    std::string longText;
+    while (longText.size() < 520) longText += "\xe9\x9f\xb3";  // 音, three bytes
+    panel.announce(longText);
+    queued = panel.takeAnnouncements();
+    need(queued.size() == 1 && queued[0].text.size() <= 500 && queued[0].text.size() % 3 == 0, "long text is cut on a character boundary");
+}
+
 int main() {
     try {
         nodes();
@@ -176,7 +198,8 @@ int main() {
         parsing();
         events();
         actions();
-        std::cout << "PASS accessibility model: nodes, identities, hit testing, value parsing, change events and action routing\n";
+        announcements();
+        std::cout << "PASS accessibility model: nodes, identities, hit testing, value parsing, change events, action routing and announcements\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL " << error.what() << '\n';

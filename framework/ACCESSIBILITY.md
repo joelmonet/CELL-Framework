@@ -148,6 +148,39 @@ Static `Label`s are not controls. Screen-reader edits to a slider are one
 complete gesture (`onDragStart`/`onDragEnd`), so a host records a single
 automation change. Tested by `cell_widget_accessibility`.
 
+## Announcements
+
+`Editor::announce(text, politeness)` asks the screen reader to say something
+without moving focus. Use it for results the user would otherwise have to go
+looking for: a preset loaded, an analysis finished, output clipping, a
+licence problem. Widget editors call it on their host:
+`getWidgetHost()->announce(...)`.
+
+```cpp
+announce("Preset Warm Tape loaded");
+announce("Output clipping", Politeness::assertive);
+```
+
+- `polite` (the default) waits until current speech finishes. `assertive`
+  interrupts it, so keep it for warnings.
+- Messages are queued on the GUI thread and sent on the window's next frame.
+  They are plain text: control characters become spaces, and text is cut to
+  500 bytes on a character boundary.
+- The same text repeated within half a second is spoken once. At most eight
+  messages wait at once, and the oldest is dropped first.
+- With no window, or no screen reader running, messages are discarded.
+
+| Platform | Sent as |
+| --- | --- |
+| Windows | `UiaRaiseNotificationEvent` (Windows 10 1709 or later). Polite uses `NotificationProcessing_All`; assertive uses `ImportantMostRecent`. Only sent while a UI Automation client is listening. |
+| macOS | `NSAccessibilityAnnouncementRequestedNotification` on the application, with medium or high priority. |
+| Linux | AT-SPI `Object:Announcement` from the editor frame, with politeness 1 or 2. Orca 45 or later speaks it. |
+
+`cell_ui_accessibility` tests the queue rules. `cell_atspi` checks the
+Linux signal, its text and its politeness with a separate `dbus-monitor`
+process. The Windows and macOS calls are compiled in CI, but no one has yet
+listened to them with Narrator, NVDA or VoiceOver.
+
 ## System settings
 
 A native `Window` reads the user's accessibility and appearance settings when

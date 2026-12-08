@@ -395,7 +395,8 @@ void Window::poll() {
     // Data synchronization runs even when native exposes/input already marked
     // the surface dirty. Short-circuiting here freezes data during interaction.
     if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()))p.paint(changed);
-        if(p.accessibility&&p.alive&&!p.closePending)p.accessibility->poll(p.editor,p.contentScale,p.keyboardFocus);}
+        if(p.accessibility&&p.alive&&!p.closePending)p.accessibility->poll(p.editor,p.contentScale,p.keyboardFocus);
+        if(p.alive&&!p.closePending)for(const auto& message:p.editor.takeAnnouncements())if(p.accessibility)p.accessibility->announce(message);}
 }
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}

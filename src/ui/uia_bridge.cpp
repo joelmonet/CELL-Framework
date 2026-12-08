@@ -29,6 +29,9 @@ struct Api {
     decltype(&::UiaRaiseStructureChangedEvent) raiseStructure{};
     decltype(&::UiaClientsAreListening) listening{};
     decltype(&::UiaDisconnectProvider) disconnect{};  // Windows 8+
+    // Windows 10 1709+. Declared here: older SDK and MinGW headers lack it.
+    using Notify = HRESULT(WINAPI*)(IRawElementProviderSimple*, int kind, int processing, BSTR text, BSTR activity);
+    Notify notify{};
     template <class F> void load(F& target, const char* name) {
         target = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(library, name)));
     }
@@ -42,6 +45,7 @@ struct Api {
         load(raiseStructure, "UiaRaiseStructureChangedEvent");
         load(listening, "UiaClientsAreListening");
         load(disconnect, "UiaDisconnectProvider");
+        load(notify, "UiaRaiseNotificationEvent");
     }
     bool usable() const noexcept { return returnProvider && hostProvider && raiseEvent && raiseProperty && raiseStructure && listening; }
 };
@@ -594,6 +598,23 @@ void UiaBridge::update(const Editor& editor, double contentScale) {
         if (simple) simple->Release();
     }
     root->Release();
+}
+
+bool UiaBridge::announce(const Editor::Announcement& message) {
+    // Only while a client is connected and listening: no screen reader, nothing to say.
+    if (!shared_->connected || !shared_->alive || !api().notify || !api().listening()) return false;
+    IRawElementProviderSimple* root = rootOf(shared_);
+    if (!root) return false;
+    // NotificationKind_Other = 4. Polite: NotificationProcessing_All (2),
+    // spoken in turn. Assertive: ImportantMostRecent (1), interrupts.
+    const auto text = wide(message.text);
+    BSTR spoken = SysAllocStringLen(text.data(), UINT(text.size()));
+    BSTR activity = SysAllocString(L"cell.announcement");
+    const HRESULT result = api().notify(root, 4, message.politeness == Editor::Politeness::assertive ? 1 : 2, spoken, activity);
+    SysFreeString(spoken);
+    SysFreeString(activity);
+    root->Release();
+    return SUCCEEDED(result);
 }
 
 void UiaBridge::perform(Editor& editor, double contentScale) {

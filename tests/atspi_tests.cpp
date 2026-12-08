@@ -140,7 +140,11 @@ void exercise(Display* display) {
     need(bridge != nullptr, "the provider did not start: " + reason);
     need(!bridge->registered(), "a bare test bus has no registry");
     bool focused = false;
-    Client client{address, bridge->busName(), [&] { panel.tick(); bridge->poll(panel, 1, focused); }};
+    Client client{address, bridge->busName(), [&] {
+        panel.tick();
+        bridge->poll(panel, 1, focused);
+        for (const auto& message : panel.takeAnnouncements()) bridge->announce(message);
+    }};
 
     const std::string root = "/org/a11y/atspi/accessible/root", frame = "/org/a11y/atspi/accessible/editor";
     const std::string gain = "/org/a11y/atspi/accessible/c000000000000000a", bypass = "/org/a11y/atspi/accessible/c000000000000000b";
@@ -191,6 +195,8 @@ void exercise(Display* display) {
         panel.gain = -3;
         panel.focus = 10;
         focused = true;
+        panel.announce("Preset Warm Tape loaded");
+        panel.announce("Output clipping", ui::Editor::Politeness::assertive);
         for (int i = 0; i < 50; ++i) { pump(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
         kill(monitor, SIGTERM);
         waitpid(monitor, nullptr, 0);
@@ -201,6 +207,17 @@ void exercise(Display* display) {
     need(contains(monitorOutput, "\"checked\""), "toggle state changes are announced");
     need(contains(monitorOutput, "Activate"), "window activation is announced");
     need(contains(monitorOutput, "\"focused\""), "focus changes are announced");
+    {
+        const auto polite = monitorOutput.find("member=Announcement");
+        need(polite != std::string::npos, "announcements are sent as AT-SPI Announcement events");
+        const auto text = monitorOutput.find("Preset Warm Tape loaded", polite);
+        need(text != std::string::npos, "the announcement carries its text");
+        need(contains(monitorOutput.substr(polite, text - polite), "int32 1"), "polite announcements have politeness 1");
+        const auto assertive = monitorOutput.find("member=Announcement", text);
+        const auto clip = monitorOutput.find("Output clipping", assertive);
+        need(assertive != std::string::npos && clip != std::string::npos, "the assertive announcement follows");
+        need(contains(monitorOutput.substr(assertive, clip - assertive), "int32 2"), "assertive announcements have politeness 2");
+    }
 
     const auto state = client.value(bypass, "org.a11y.atspi.Accessible.GetState");
     // gdbus prints the state set as "([uint32 <low word>, <high word>],)".
@@ -222,7 +239,7 @@ void exercise(Display* display) {
 
     bridge.reset();
     XDestroyWindow(display, window);
-    std::cout << "PASS AT-SPI provider: tree, roles, names, values, Set, DoAction, states, extents, hit testing and events\n";
+    std::cout << "PASS AT-SPI provider: tree, roles, names, values, Set, DoAction, states, extents, hit testing, events and announcements\n";
 }
 
 // The Window owns a provider when accessibility is on.

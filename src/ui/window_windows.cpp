@@ -146,7 +146,9 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
             // The paint that follows runs its own tick, which may report no
             // change; remember this one so the frame is not left stale.
             if(changed)self->dirty=true;if(self->dirty)InvalidateRect(window,nullptr,FALSE);
-            if(self->accessibility)self->accessibility->update(self->editor,self->contentScale);return 0;}
+            if(self->accessibility)self->accessibility->update(self->editor,self->contentScale);
+            for(const auto& message:self->editor.takeAnnouncements())if(self->accessibility)self->accessibility->announce(message);
+            return 0;}
         case WM_SETTINGCHANGE:case WM_THEMECHANGED:case WM_SYSCOLORCHANGE:
             self->systemSettings.refresh(self->editor);if(!self->ownerAlive)return 0;break;
         case WM_GETOBJECT:if(self->accessibility){bool handled=false;const auto result=self->accessibility->getObject(w,l,handled,self->editor,self->contentScale);if(handled)return result;}break;

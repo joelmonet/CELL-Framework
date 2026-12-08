@@ -2,11 +2,40 @@
 #include "accessibility.hpp"
 #include <cell/text.hpp>
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <cctype>
 #include <charconv>
 #include <cmath>
 #include <unordered_set>
+
+namespace cell::ui {
+void Editor::announce(std::string_view text, Politeness politeness) {
+    // Plain text only: drop control characters, trim, cap at 500 bytes.
+    std::string clean;
+    for (const unsigned char ch : text) {
+        if (clean.size() >= 500) break;
+        clean += ch < 32 || ch == 127 ? ' ' : char(ch);
+    }
+    const auto first = clean.find_first_not_of(' ');
+    if (first == std::string::npos) return;
+    clean = clean.substr(first, clean.find_last_not_of(' ') - first + 1);
+    if (clean.size() >= 500) {  // never end inside a UTF-8 sequence
+        auto lead = clean.size() - 1;
+        while (lead > 0 && (static_cast<unsigned char>(clean[lead]) & 0xc0) == 0x80) --lead;
+        const auto byte = static_cast<unsigned char>(clean[lead]);
+        const std::size_t length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+        if (clean.size() - lead < length) clean.resize(lead);
+    }
+    const auto now = std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+    if (clean == lastAnnouncement_ && now - lastAnnouncementTime_ < 500) return;
+    lastAnnouncement_ = clean;
+    lastAnnouncementTime_ = now;
+    if (announcements_.size() >= 8) announcements_.erase(announcements_.begin());
+    announcements_.push_back({std::move(clean), politeness});
+}
+} // namespace cell::ui
 
 namespace cell::ui::detail {
 namespace {

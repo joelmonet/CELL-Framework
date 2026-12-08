@@ -27,6 +27,9 @@ public:
     void update(const Editor&, double contentScale);
     // GUI thread, on the wake message: performs queued actions.
     void perform(Editor&, double contentScale);
+    // GUI thread: speaks a message through a UI Automation notification
+    // event (Windows 10 1709+). False when no client is listening.
+    bool announce(const Editor::Announcement&);
     // WM_DESTROY: disconnects every element handed out to clients.
     void detach();
     bool active() const noexcept;
