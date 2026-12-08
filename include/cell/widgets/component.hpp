@@ -146,6 +146,14 @@ class WidgetHost:public cell::ui::Editor {
     void cancelInput()override;bool tick()override;void visibility(bool)override;
     int pointerCursor()const noexcept override;
     bool preserveAspectRatio()const noexcept override{return false;}
+    // Screen readers: the visible widget tree, in reading order, as controls.
+    // Slider, Button/TextButton/ToggleButton (radio groups become choices),
+    // ComboBox and TextEditor are exposed. Names come from the component's
+    // title property, its name, a button's text, then its tooltip.
+    std::span<const cell::ui::ControlInfo> controls()const noexcept override;
+    std::uint64_t focusedControl()const noexcept override;
+    bool accessibleAction(std::uint64_t,cell::ui::AccessibleAction,double)override;
+    const char* title()const noexcept override;
     Point<double>mousePosition()const noexcept;
     void setScreenOrigin(Point<int>);
     void invalidateArea(Rectangle<int>);

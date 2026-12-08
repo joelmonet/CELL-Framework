@@ -1,6 +1,8 @@
 // Original Cell Framework implementation; see LICENSE.
 #include <cell/widgets/component.hpp>
 #include <cell/widgets/services.hpp>
+#include <cell/widgets/controls.hpp>
+#include <cell/widgets/navigation.hpp>
 #include <cmath>
 
 namespace cell::ui::widgets {
@@ -107,7 +109,9 @@ void Component::paintEntireComponent(Graphics&g,bool ignoreAlpha){
 Image Component::createComponentSnapshot(Rectangle<int>r,bool,float scale){if(r.isEmpty()||!std::isfinite(scale)||scale<=0)return {};Image result(Image::ARGB,int(std::ceil(r.getWidth()*scale)),int(std::ceil(r.getHeight()*scale)),true);{Graphics g(result);g.addTransform(AffineTransform::translation(-r.getX(),-r.getY()).scaled(scale));paintEntireComponent(g,true);}return result;}
 MouseEvent MouseEvent::getEventRelativeTo(Component*c)const{if(!c)return *this;auto event=*this;event.position=c->getLocalPoint(eventComponent,position);event.mouseDownPosition=c->getLocalPoint(eventComponent,mouseDownPosition);event.x=int(event.position.x);event.y=int(event.position.y);event.eventComponent=c;return event;}
 Point<int>MouseEvent::getScreenPosition()const{return eventComponent?eventComponent->localPointToGlobal(getPosition()):getPosition();}
-struct WidgetHost::Impl {WidgetContext context;explicit Impl(WidgetHost&h,Component&r):context(h,r){r.attachContext(&context);r.setVisible(true);}~Impl(){if(context.root)context.root->attachContext(nullptr);}};
+struct WidgetHost::Impl {WidgetContext context;
+    // Accessibility view of the tree, rebuilt when a screen reader asks.
+    std::vector<cell::ui::ControlInfo> accessible;std::vector<std::pair<std::uint64_t,Component::SafePointer<Component>>> targets;std::string title;explicit Impl(WidgetHost&h,Component&r):context(h,r){r.attachContext(&context);r.setVisible(true);}~Impl(){if(context.root)context.root->attachContext(nullptr);}};
 WidgetHost::WidgetHost(Component&r):impl_(std::make_shared<Impl>(*this,r)){}
 WidgetHost::~WidgetHost(){impl_->context.host=nullptr;}
 void WidgetHost::paint(Canvas&c,cell::ui::Rect bounds){::cell::ControlScope control;auto lifetime=impl_;auto&state=lifetime->context;if(!state.root)return;auto*root=state.root.getComponent();if(root->getWidth()!=int(bounds.width)||root->getHeight()!=int(bounds.height))root->setSize(int(bounds.width),int(bounds.height));if(!state.host||!state.root)return;Graphics g(c,{0,0,float(bounds.width),float(bounds.height)});state.root->paintEntireComponent(g);state.dirty=false;}
@@ -131,4 +135,102 @@ void WidgetHost::setScreenOrigin(Point<int>p){impl_->context.screen=p;}
 void WidgetHost::invalidateArea(Rectangle<int>area){if(Editor::invalidateArea&&!area.isEmpty())Editor::invalidateArea({double(area.getX()),double(area.getY()),double(area.getWidth()),double(area.getHeight())});else impl_->context.invalidate();}
 void WidgetHost::showOverlay(std::unique_ptr<Component>panel){auto lifetime=impl_;auto&c=lifetime->context;dismissOverlay();if(!panel||!c.root)return;c.beforeOverlay=c.focused;c.overlay=std::move(panel);c.root->addAndMakeVisible(*c.overlay);c.overlay->toFront(true);c.invalidate();}
 void WidgetHost::dismissOverlay(){auto lifetime=impl_;auto&c=lifetime->context;if(!c.overlay)return;auto closing=std::shared_ptr<Component>(std::move(c.overlay));if(auto*p=closing->getParentComponent())p->removeChildComponent(closing.get());if(c.beforeOverlay)c.beforeOverlay->grabKeyboardFocus();c.beforeOverlay=nullptr;Timer::callAfterDelay(0,[closing]{});c.invalidate();}
+}
+
+namespace cell::ui::widgets {
+namespace {
+std::string plain(const Text& text){return std::string(std::string_view(text));}
+// Stable while the component lives; never reused while it is alive.
+std::uint64_t accessibleIdentity(const void* lifetime){
+    auto value=std::uint64_t(reinterpret_cast<std::uintptr_t>(lifetime));
+    value^=value>>33;value*=0xff51afd7ed558ccdull;value^=value>>33;return value?value:1;
+}
+std::string accessibleName(Component& c){
+    if(auto title=c.getProperties()["title"].toString();!title.isEmpty())return plain(title);
+    if(!c.getName().isEmpty())return plain(c.getName());
+    if(auto* button=dynamic_cast<Button*>(&c);button&&!button->getButtonText().isEmpty())return plain(button->getButtonText());
+    return plain(c.getTooltip());
+}
+}
+
+std::span<const cell::ui::ControlInfo> WidgetHost::controls()const noexcept{
+    auto& p=*impl_;
+    try{
+        std::vector<cell::ui::ControlInfo> next;decltype(p.targets) targets;
+        const std::function<void(Component&)> visit=[&](Component& c){
+            if(!c.isShowing())return;
+            cell::ui::ControlInfo info;bool leaf=true;
+            info.identity=accessibleIdentity(c.lifetime_.get());
+            const auto area=c.getLocalBounds().transformedBy(c.localToRoot());
+            info.bounds={double(area.getX()),double(area.getY()),double(area.getWidth()),double(area.getHeight())};
+            info.enabled=c.isEnabled();info.label=info.accessibleName=accessibleName(c);
+            if(auto* slider=dynamic_cast<Slider*>(&c)){
+                info.role=cell::ui::ControlInfo::Role::slider;info.hasValue=true;info.value=slider->getValue();
+                info.minimum=slider->getMinimum();info.maximum=slider->getMaximum();info.valueText=plain(slider->getTextFromValue(slider->getValue()));
+            }else if(auto* combo=dynamic_cast<ComboBox*>(&c)){
+                // Announced as a button with its current choice as the value;
+                // activate opens the list, increment/decrement step through it.
+                info.role=cell::ui::ControlInfo::Role::button;info.valueText=plain(combo->getText());
+            }else if(auto* button=dynamic_cast<Button*>(&c)){
+                const bool toggles=button->getClickingTogglesState()||dynamic_cast<ToggleButton*>(button);
+                info.role=button->getRadioGroupId()?cell::ui::ControlInfo::Role::choice:cell::ui::ControlInfo::Role::button;
+                if(toggles||button->getRadioGroupId()){info.hasValue=true;info.value=button->getToggleState()?1:0;}
+            }else if(auto* editor=dynamic_cast<TextEditor*>(&c)){
+                info.role=cell::ui::ControlInfo::Role::textbox;info.valueText=plain(editor->getText());info.enabled=info.enabled&&!editor->isReadOnly();
+            }else leaf=false;
+            if(leaf){next.push_back(std::move(info));targets.emplace_back(next.back().identity,Component::SafePointer<Component>(&c));return;}
+            // Controls own their internal parts (a slider's text box, a combo
+            // box's label); only plain containers are descended into.
+            for(auto* child:c.getChildren())if(child)visit(*child);
+        };
+        if(auto* root=p.context.root.getComponent())visit(*root);
+        p.accessible=std::move(next);p.targets=std::move(targets);
+    }catch(...){}
+    return p.accessible;
+}
+
+std::uint64_t WidgetHost::focusedControl()const noexcept{
+    auto& p=*impl_;auto* focused=p.context.focused.getComponent();if(!focused)return 0;
+    // Focus inside a control's own parts (a slider's text box) is the control.
+    for(const auto& [identity,target]:p.targets)if(auto* c=target.getComponent();c&&(c==focused||c->isParentOf(focused)))return identity;
+    return 0;
+}
+
+bool WidgetHost::accessibleAction(std::uint64_t identity,cell::ui::AccessibleAction action,double value){
+    ::cell::ControlScope control;auto lifetime=impl_;
+    Component* target=nullptr;for(const auto& [id,pointer]:lifetime->targets)if(id==identity){target=pointer.getComponent();break;}
+    if(!target||!target->isShowing())return false;
+    using Action=cell::ui::AccessibleAction;
+    if(action==Action::focus){target->grabKeyboardFocus();return true;}
+    if(!target->isEnabled())return false;
+    if(auto* slider=dynamic_cast<Slider*>(target)){
+        const double span=slider->getMaximum()-slider->getMinimum();
+        const double step=slider->getInterval()>0?slider->getInterval():span/100;
+        double next=slider->getValue();
+        if(action==Action::setValue)next=value;
+        else if(action==Action::increment)next+=step;
+        else if(action==Action::decrement)next-=step;
+        else return false;
+        if(!std::isfinite(next))return false;
+        // A complete gesture, so hosts record one automation edit.
+        Slider::ScopedDragNotification gesture(*slider);slider->setValue(next,sendNotification);return true;
+    }
+    if(auto* combo=dynamic_cast<ComboBox*>(target)){
+        if(action==Action::activate){combo->showPopup();return true;}
+        const int count=combo->getNumItems();if(!count)return false;
+        int index=combo->getSelectedItemIndex();
+        if(action==Action::increment)index=std::min(count-1,index+1);
+        else if(action==Action::decrement)index=std::max(0,index-1);
+        else return false;
+        combo->setSelectedItemIndex(index,sendNotification);return true;
+    }
+    if(auto* button=dynamic_cast<Button*>(target)){if(action!=Action::activate)return false;button->triggerClick();return true;}
+    return false;
+}
+
+const char* WidgetHost::title()const noexcept{
+    auto& p=*impl_;
+    try{if(auto* root=p.context.root.getComponent();root&&!root->getName().isEmpty()){p.title=plain(root->getName());return p.title.c_str();}}catch(...){}
+    return Editor::title();
+}
 }
