@@ -314,3 +314,31 @@ jobs:
           name: cell-macos-contracts-${{ matrix.arch }}
           path: ${{ runner.temp }}/cell-results/
           if-no-files-found: ignore
+
+  # Native editor presentation (Metal with CoreGraphics fallback) and the
+  # NSAccessibility interface VoiceOver uses, on Apple silicon and Intel.
+  macos-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: blend2d/blend2d
+          ref: 58ca9460b4138af6e793184682e9324e0a8053b2
+          path: ci-blend2d
+          persist-credentials: false
+      - name: Build the Canvas renderer
+        run: |
+          cmake -S ci-blend2d -B "$RUNNER_TEMP/blend2d-build" -DCMAKE_BUILD_TYPE=Release -DBLEND2D_NO_JIT=ON -DBLEND2D_STATIC=ON
+          cmake --build "$RUNNER_TEMP/blend2d-build" --parallel 3
+          cmake --install "$RUNNER_TEMP/blend2d-build" --prefix "$RUNNER_TEMP/blend2d"
+      - name: Build and run the native UI presentation and accessibility tests
+        run: |
+          cmake -S framework -B "$RUNNER_TEMP/cell-ui" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" \
+            -DCELL_SDK_UI=ON -DCELL_SDK_TESTS=ON
+          cmake --build "$RUNNER_TEMP/cell-ui" --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_macos_native_ui_tests
+          ctest --test-dir "$RUNNER_TEMP/cell-ui" --output-on-failure --no-tests=error -R '^cell_(ui_presentation|ui_accessibility|macos_native_ui)$'

@@ -1,29 +1,155 @@
 #include <cell/ui.hpp>
 #include <cell/ui_scaling.hpp>
+#include "accessibility.hpp"
+#include "presentation.hpp"
+#include "presenter_metal.hpp"
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <QuartzCore/QuartzCore.h>
+#include <algorithm>
+#include <array>
+#include <memory>
+#include <string>
 
+@class CellNativeEditorView01;
 namespace {
+namespace detail=cell::ui::detail;
 struct MacState {
     cell::ui::Editor& editor;cell::ui::Surface surface;
     bool open{},standalone{},dirty=true;double contentScale=1;
+    // Presentation: Metal when available, CoreGraphics (drawRect) otherwise.
+    cell::ui::WindowPresentation requestedPresentation=cell::ui::WindowPresentation::automatic;
+    std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;double backing=1;
+    // Accessibility stays dormant until an assistive client asks the view.
+    detail::AccessibilityModel accessibility;bool accessibilityConnected{};
+    __strong NSMutableDictionary<NSNumber*,id>* elements=nil;__strong NSArray* children=nil;std::uint64_t childGeneration{};
     explicit MacState(cell::ui::Editor& e):editor(e){}
+    double pixelScale()const noexcept{return backing*contentScale;}
+    void useSoftware(std::string reason){metal.reset();stats.backend="CoreGraphics (software)";stats.gpu=false;if(!reason.empty())stats.fallbackReason=std::move(reason);dirty=true;}
 };
 }
+
+// One control as seen by VoiceOver. Reads the latest snapshot on every
+// query; NSAccessibility calls arrive on the main thread, so actions are
+// performed against the editor directly.
+@interface CellAccessibilityElement01 : NSAccessibilityElement
+@property(nonatomic,weak) CellNativeEditorView01* owner;
+@property(nonatomic,assign) std::uint64_t identity;
+@end
+
 @interface CellNativeEditorView01 : NSView<NSWindowDelegate>
 @property(nonatomic,assign) void* state;
 @property(nonatomic,strong) NSTimer* cellTimer;
+- (void)cellAccessibilityUpdate;
+- (NSRect)cellPointsForLogical:(cell::ui::Rect)rect;
 @end
+
+@implementation CellAccessibilityElement01
+- (MacState*)cellState{auto* owner=self.owner;return owner?static_cast<MacState*>(owner.state):nullptr;}
+- (bool)cellNode:(detail::AccessibleNode&)node{
+    auto* s=[self cellState];if(!s)return false;const auto snapshot=s->accessibility.snapshot();
+    const auto* found=snapshot?snapshot->find(self.identity):nullptr;if(!found)return false;node=*found;return true;
+}
+- (BOOL)isAccessibilityElement{return YES;}
+- (NSAccessibilityRole)accessibilityRole{
+    detail::AccessibleNode node;if(![self cellNode:node])return NSAccessibilityUnknownRole;
+    switch(node.role){
+    case cell::ui::ControlInfo::Role::slider:return NSAccessibilitySliderRole;
+    case cell::ui::ControlInfo::Role::textbox:return NSAccessibilityTextFieldRole;
+    case cell::ui::ControlInfo::Role::button:return node.checkable?NSAccessibilityCheckBoxRole:NSAccessibilityButtonRole;
+    case cell::ui::ControlInfo::Role::choice:return NSAccessibilityRadioButtonRole;
+    case cell::ui::ControlInfo::Role::group:return NSAccessibilityGroupRole;
+    }
+    return NSAccessibilityUnknownRole;
+}
+- (NSString*)accessibilityLabel{detail::AccessibleNode node;return [self cellNode:node]?[NSString stringWithUTF8String:node.name.c_str()]:nil;}
+- (id)accessibilityValue{
+    detail::AccessibleNode node;if(![self cellNode:node])return nil;
+    if(node.role==cell::ui::ControlInfo::Role::textbox)return [NSString stringWithUTF8String:node.value.c_str()];
+    if(node.hasRange)return @(node.current);
+    if(node.checkable)return @(node.checked?1:0);
+    return node.value.empty()?nil:[NSString stringWithUTF8String:node.value.c_str()];
+}
+- (NSString*)accessibilityValueDescription{detail::AccessibleNode node;return [self cellNode:node]&&!node.value.empty()?[NSString stringWithUTF8String:node.value.c_str()]:nil;}
+- (id)accessibilityMinValue{detail::AccessibleNode node;return [self cellNode:node]&&node.hasRange?@(node.minimum):nil;}
+- (id)accessibilityMaxValue{detail::AccessibleNode node;return [self cellNode:node]&&node.hasRange?@(node.maximum):nil;}
+- (BOOL)isAccessibilityEnabled{detail::AccessibleNode node;return [self cellNode:node]&&node.enabled;}
+- (BOOL)isAccessibilityFocused{detail::AccessibleNode node;auto* owner=self.owner;return owner&&[self cellNode:node]&&node.focused&&owner.window.firstResponder==owner;}
+- (id)accessibilityParent{return self.owner;}
+- (NSRect)accessibilityFrame{
+    detail::AccessibleNode node;auto* owner=self.owner;if(!owner||![self cellNode:node])return NSZeroRect;
+    return NSAccessibilityFrameInView(owner,[owner cellPointsForLogical:node.bounds]);
+}
+- (BOOL)cellPerform:(cell::ui::AccessibleAction)action value:(double)value{
+    auto* s=[self cellState];auto* owner=self.owner;if(!s||!owner)return NO;
+    const bool handled=s->accessibility.perform(s->editor,self.identity,action,value);
+    if(handled){[owner cellAccessibilityUpdate];[owner setNeedsDisplay:YES];}
+    return handled;
+}
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector{
+    detail::AccessibleNode node;if(![self cellNode:node])return NO;
+    if(selector==@selector(accessibilityPerformPress))return node.role==cell::ui::ControlInfo::Role::button||node.role==cell::ui::ControlInfo::Role::choice;
+    if(selector==@selector(accessibilityPerformIncrement)||selector==@selector(accessibilityPerformDecrement))return node.role==cell::ui::ControlInfo::Role::slider;
+    if(selector==@selector(setAccessibilityValue:))return node.hasRange||node.role==cell::ui::ControlInfo::Role::textbox;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+- (BOOL)accessibilityPerformPress{return [self cellPerform:cell::ui::AccessibleAction::activate value:0];}
+- (BOOL)accessibilityPerformIncrement{return [self cellPerform:cell::ui::AccessibleAction::increment value:0];}
+- (BOOL)accessibilityPerformDecrement{return [self cellPerform:cell::ui::AccessibleAction::decrement value:0];}
+- (void)setAccessibilityValue:(id)value{
+    detail::AccessibleNode node;if(![self cellNode:node])return;
+    if([value isKindOfClass:NSNumber.class]){[self cellPerform:cell::ui::AccessibleAction::setValue value:[value doubleValue]];return;}
+    if([value isKindOfClass:NSString.class]){if(const auto parsed=detail::parseAccessibleValue(node,[value UTF8String]))[self cellPerform:cell::ui::AccessibleAction::setValue value:*parsed];}
+}
+- (void)setAccessibilityFocused:(BOOL)focused{
+    if(!focused)return;auto* owner=self.owner;if(owner)[owner.window makeFirstResponder:owner];
+    [self cellPerform:cell::ui::AccessibleAction::focus value:0];
+}
+@end
+
 @implementation CellNativeEditorView01
 - (BOOL)isFlipped{return YES;}
 - (BOOL)acceptsFirstResponder{return YES;}
-- (void)drawRect:(NSRect)rect {
-    (void)rect;auto* s=static_cast<MacState*>(self.state);if(!s)return;
+- (NSRect)cellPointsForLogical:(cell::ui::Rect)rect{
+    auto* s=static_cast<MacState*>(self.state);const double scale=s?s->contentScale:1;
+    return NSMakeRect(rect.x*scale,rect.y*scale,rect.width*scale,rect.height*scale);
+}
+// Metal presents from updateLayer; the CoreGraphics fallback uses drawRect.
+- (BOOL)wantsUpdateLayer{auto* s=static_cast<MacState*>(self.state);return s&&s->metal;}
+- (void)updateLayer{[self cellRender:YES];}
+- (void)drawRect:(NSRect)rect{(void)rect;[self cellRender:NO];}
+- (void)cellRender:(BOOL)viaLayer {
+    auto* s=static_cast<MacState*>(self.state);if(!s)return;
     const CGFloat scale=self.window.backingScaleFactor>0?self.window.backingScaleFactor:1;
     const int width=int(self.bounds.size.width*scale),height=int(self.bounds.size.height*scale);
     if(width<1||height<1||width>8192||height>8192)return;
-    if(s->surface.width()!=width||s->surface.height()!=height){s->editor.cancelInput();s->surface.resize(width,height);s->dirty=true;}
-    if(s->dirty||s->editor.advanceFrame()){s->surface.render([&](cell::ui::Canvas& c){c.scale(scale*s->contentScale,scale*s->contentScale);s->editor.paint(c,{0,0,self.bounds.size.width/s->contentScale,self.bounds.size.height/s->contentScale});});s->dirty=false;}
+    if(s->surface.width()!=width||s->surface.height()!=height||s->backing!=scale){
+        s->editor.cancelInput();s->surface.resize(width,height);s->region.setBounds(width,height);s->backing=scale;s->dirty=true;
+        if(s->metal&&!s->metal->resize(width,height))s->useSoftware(std::string(s->metal->name())+" could not resize");
+    }
+    const detail::PixelRect whole{0,0,width,height};
+    std::array<detail::PixelRect,detail::DirtyRegion::capacity> plan{};std::span<const detail::PixelRect> rects;
+    const bool full=s->editor.advanceFrame()||s->dirty;
+    if(full){plan[0]=whole;rects={plan.data(),1};}
+    else if(!s->region.empty()){std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};const auto planned=s->region.paintPlan(storage);std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};}
+    s->region.clear();s->dirty=false;
+    const detail::FrameClock paintClock;
+    if(!rects.empty())detail::paintRegions(s->surface,s->editor,s->pixelScale(),rects);
+    const double paintMilliseconds=paintClock.elapsedMilliseconds();
+    const detail::FrameView frame{s->surface.pixels(),s->surface.stride(),width,height};
+    const detail::FrameClock presentClock;
+    if(viaLayer&&s->metal){
+        s->metal->layout(self.bounds.size.width,self.bounds.size.height,scale);
+        if(!s->metal->present(frame,rects)){
+            // Never leave the editor blank: continue with CoreGraphics.
+            s->useSoftware(std::string(s->metal->name())+" failed while presenting");
+            [self setNeedsDisplay:YES];return;
+        }
+        if(!rects.empty())detail::recordFrame(s->stats,!(rects.size()==1&&rects[0]==whole),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
+        return;
+    }
+    if(viaLayer)return;
+    // CoreGraphics: AppKit clips the context to the invalidated area.
     CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef provider=CGDataProviderCreateWithData(nullptr,s->surface.pixels(),size_t(s->surface.stride())*height,nullptr);
     CGImageRef image=CGImageCreate(width,height,8,32,size_t(s->surface.stride()),space,
@@ -32,10 +158,68 @@ struct MacState {
     CGContextSaveGState(context);CGContextTranslateCTM(context,0,self.bounds.size.height);CGContextScaleCTM(context,1,-1);
     CGContextDrawImage(context,CGRectMake(0,0,self.bounds.size.width,self.bounds.size.height),image);CGContextRestoreGState(context);
     CGImageRelease(image);CGDataProviderRelease(provider);CGColorSpaceRelease(space);
+    if(!rects.empty())detail::recordFrame(s->stats,!(rects.size()==1&&rects[0]==whole),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
 }
 - (void)cellTick:(NSTimer*)timer {
-    (void)timer;auto* s=static_cast<MacState*>(self.state);
-    if(s&&!self.hidden&&self.window.visible&&(s->dirty||s->editor.advanceFrame()))[self setNeedsDisplay:YES];
+    (void)timer;auto* s=static_cast<MacState*>(self.state);if(!s||self.hidden||!self.window.visible)return;
+    // Remember a tick's change: the render's own tick may report none.
+    if(s->editor.advanceFrame())s->dirty=true;
+    if(s->dirty||!s->region.empty())[self setNeedsDisplay:YES];
+    [self cellAccessibilityUpdate];
+}
+
+// The view is the editor's accessibility container.
+- (void)cellAccessibilityConnect{
+    auto* s=static_cast<MacState*>(self.state);if(!s||s->accessibilityConnected)return;
+    s->accessibilityConnected=true;s->elements=[NSMutableDictionary dictionary];s->accessibility.refresh(s->editor,s->contentScale);
+}
+- (NSArray*)cellChildren{
+    auto* s=static_cast<MacState*>(self.state);if(!s)return @[];
+    [self cellAccessibilityConnect];
+    const auto snapshot=s->accessibility.snapshot();if(!snapshot)return @[];
+    if(s->children&&s->childGeneration==snapshot->generation)return s->children;
+    // Reuse element objects by identity so VoiceOver keeps its place.
+    NSMutableArray* next=[NSMutableArray arrayWithCapacity:snapshot->nodes.size()];
+    NSMutableDictionary<NSNumber*,id>* kept=[NSMutableDictionary dictionaryWithCapacity:snapshot->nodes.size()];
+    for(const auto& node:snapshot->nodes){
+        NSNumber* key=@(node.identity);CellAccessibilityElement01* element=s->elements[key];
+        if(!element){element=[[CellAccessibilityElement01 alloc]init];element.owner=self;element.identity=node.identity;}
+        kept[key]=element;[next addObject:element];
+    }
+    s->elements=kept;s->children=next;s->childGeneration=snapshot->generation;return next;
+}
+- (id)cellElement:(std::uint64_t)identity{[self cellChildren];auto* s=static_cast<MacState*>(self.state);return s?s->elements[@(identity)]:nil;}
+- (void)cellAccessibilityUpdate{
+    auto* s=static_cast<MacState*>(self.state);if(!s||!s->accessibilityConnected)return;
+    const auto events=s->accessibility.refresh(s->editor,s->contentScale);
+    for(const auto& event:events){
+        if(event.change==detail::AccessibilityChange::structure){[self cellChildren];NSAccessibilityPostNotification(self,NSAccessibilityLayoutChangedNotification);continue;}
+        if(!event.identity){if(event.change==detail::AccessibilityChange::name)NSAccessibilityPostNotification(self,NSAccessibilityTitleChangedNotification);continue;}
+        id element=[self cellElement:event.identity];if(!element)continue;
+        switch(event.change){
+        case detail::AccessibilityChange::focus:if(self.window.firstResponder==self)NSAccessibilityPostNotification(element,NSAccessibilityFocusedUIElementChangedNotification);break;
+        case detail::AccessibilityChange::value:case detail::AccessibilityChange::state:NSAccessibilityPostNotification(element,NSAccessibilityValueChangedNotification);break;
+        case detail::AccessibilityChange::name:NSAccessibilityPostNotification(element,NSAccessibilityTitleChangedNotification);break;
+        case detail::AccessibilityChange::bounds:NSAccessibilityPostNotification(element,NSAccessibilityMovedNotification);break;
+        case detail::AccessibilityChange::structure:break;
+        }
+    }
+}
+- (BOOL)isAccessibilityElement{return YES;}
+- (NSAccessibilityRole)accessibilityRole{return NSAccessibilityGroupRole;}
+- (NSString*)accessibilityLabel{auto* s=static_cast<MacState*>(self.state);return s?[NSString stringWithUTF8String:s->editor.title()]:nil;}
+- (NSArray*)accessibilityChildren{return [self cellChildren];}
+- (id)accessibilityHitTest:(NSPoint)point{
+    auto* s=static_cast<MacState*>(self.state);if(!s||!self.window)return self;
+    [self cellAccessibilityConnect];const auto snapshot=s->accessibility.snapshot();if(!snapshot)return self;
+    const NSPoint local=[self convertPoint:[self.window convertPointFromScreen:point] fromView:nil];
+    const auto* node=snapshot->hitTest({local.x/s->contentScale,local.y/s->contentScale});
+    id element=node?[self cellElement:node->identity]:nil;return element?:self;
+}
+- (id)accessibilityFocusedUIElement{
+    auto* s=static_cast<MacState*>(self.state);if(!s)return self;
+    [self cellAccessibilityConnect];const auto snapshot=s->accessibility.snapshot();
+    id element=snapshot&&snapshot->focused?[self cellElement:snapshot->focused]:nil;return element?:self;
 }
 - (void)cellPointer:(NSEvent*)event action:(cell::ui::PointerAction)action {
     auto* s=static_cast<MacState*>(self.state);if(!s)return;
@@ -62,9 +246,14 @@ namespace cell::ui {
 struct Window::Impl : MacState {
     __strong CellNativeEditorView01* view=nil;
     __strong NSWindow* window=nil;
-    explicit Impl(Editor& e):MacState(e){editor.invalidate=[this]{dirty=true;if(view)[view setNeedsDisplay:YES];};}
-    ~Impl(){editor.invalidate={};close();}
-    void close(){editor.nativeWindowHandle=0;editor.visibility(false);if(view){[view.cellTimer invalidate];view.cellTimer=nil;view.state=nullptr;[view removeFromSuperview];view=nil;}
+    explicit Impl(Editor& e):MacState(e){
+        editor.invalidate=[this]{dirty=true;if(view)[view setNeedsDisplay:YES];};
+        editor.invalidateArea=[this](Rect area){region.add(detail::devicePixels(area,pixelScale(),surface.width(),surface.height()));if(view)[view setNeedsDisplay:YES];};
+    }
+    ~Impl(){editor.invalidate={};editor.invalidateArea={};close();}
+    void close(){editor.nativeWindowHandle=0;editor.visibility(false);
+        if(view){NSAccessibilityPostNotification(view,NSAccessibilityUIElementDestroyedNotification);[view.cellTimer invalidate];view.cellTimer=nil;view.state=nullptr;[view removeFromSuperview];view=nil;}
+        metal.reset();accessibility.reset();accessibilityConnected=false;elements=nil;children=nil;
         if(window){window.delegate=nil;[window close];window=nil;}open=false;}
 };
 Window::Window(Editor& e):impl_(std::make_unique<Impl>(e)){}
@@ -74,10 +263,21 @@ bool Window::open(std::uintptr_t parent,int width,int height){
     p.standalone=parent==0;
     if(p.standalone){[NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];[NSApp finishLaunching];}
     p.view=[[CellNativeEditorView01 alloc]initWithFrame:NSMakeRect(0,0,width,height)];p.view.state=&p;
+    // Layer-backed so a Metal sublayer can present; the CoreGraphics path
+    // draws into the same layer through drawRect.
+    p.view.wantsLayer=YES;p.view.layerContentsRedrawPolicy=NSViewLayerContentsRedrawOnSetNeedsDisplay;
     if(parent){NSView* parentView=(__bridge NSView*)reinterpret_cast<void*>(parent);[parentView addSubview:p.view];}
     else{p.window=[[NSWindow alloc]initWithContentRect:NSMakeRect(0,0,width,height)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];p.window.releasedWhenClosed=NO;p.window.title=[NSString stringWithUTF8String:p.editor.title()];p.window.contentView=p.view;p.window.delegate=p.view;[p.window center];}
+    p.stats=WindowPresentationStats{};p.region.setBounds(0,0);
+    const double backing=p.view.window.backingScaleFactor>0?p.view.window.backingScaleFactor:(NSScreen.mainScreen.backingScaleFactor>0?NSScreen.mainScreen.backingScaleFactor:1);
+    const auto mode=detail::resolvePresentation(p.requestedPresentation);
+    if(mode!=WindowPresentation::software){
+        std::string failure;p.metal=detail::createMetalPresenter((__bridge void*)p.view.layer,int(width*backing),int(height*backing),failure);
+        if(p.metal){p.stats.backend=p.metal->name();p.stats.gpu=true;p.metal->layout(width,height,backing);}
+        else p.useSoftware((mode==WindowPresentation::gpu?"GPU presentation was requested but ":"GPU presentation unavailable: ")+failure);
+    } else p.useSoftware({});
     p.editor.nativeWindowHandle=reinterpret_cast<std::uintptr_t>((__bridge void*)p.view);p.open=true;p.dirty=true;return true;
 }
 void Window::close(){impl_->close();}
@@ -93,7 +293,7 @@ bool Window::resize(int width,int height){auto& p=*impl_;if(!p.open||width<1||he
     if(p.window)[p.window setContentSize:NSMakeSize(width,height)];else[p.view setFrameSize:NSMakeSize(width,height)];p.dirty=true;return true;}
 void Window::poll(){auto& p=*impl_;if(!p.open)return;
     if(p.standalone){NSEvent* event;while((event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]))[NSApp sendEvent:event];[NSApp updateWindows];}
-    if(p.view&&(p.dirty||p.editor.advanceFrame()))[p.view setNeedsDisplay:YES];}
+    if(p.view){if(p.editor.advanceFrame())p.dirty=true;if(p.dirty||!p.region.empty())[p.view setNeedsDisplay:YES];[p.view cellAccessibilityUpdate];}}
 bool Window::isOpen()const{return impl_->open;}
 std::uintptr_t Window::nativeHandle()const{return reinterpret_cast<std::uintptr_t>((__bridge void*)impl_->view);}
 bool Window::setContentScaleFactor(double factor){
@@ -101,9 +301,7 @@ bool Window::setContentScaleFactor(double factor){
     p.editor.cancelInput();p.contentScale=factor;p.dirty=true;if(p.view)[p.view setNeedsDisplay:YES];return true;
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
-// GPU presentation for this platform is not wired yet; it always uses the
-// software path and reports it.
-void Window::setPresentation(WindowPresentation){}
-WindowPresentationStats Window::presentationStats()const{WindowPresentationStats stats;stats.backend="CoreGraphics (software)";return stats;}
+void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
+WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }
