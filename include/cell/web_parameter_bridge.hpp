@@ -1,7 +1,7 @@
 // Original Cell Framework implementation; see LICENSE.
 #pragma once
 
-#include <cell/plugin.hpp>
+#include <cell/control_session.hpp>
 #include <cell/base64.hpp>
 #include <cell/json.hpp>
 #include <cell/commands.hpp>
@@ -30,9 +30,9 @@ inline json::Value parameterSnapshotField(const Parameter& field, double value,
     using V = json::Value;
     V::Array choices;
     for (const auto& choice : field.choices) choices.emplace_back(choice);
-    V::Object result{{"key", V(field.key)}, {"name", V(field.name)},
+    V::Object result{{"key", V(field.key)}, {"id", V(field.id)}, {"name", V(field.name)},
         {"unit", V(field.unit)}, {"minimum", V(field.minimum)}, {"maximum", V(field.maximum)},
-        {"default", V(field.defaultValue)}, {"step", V(field.step)}, {"value", V(value)},
+        {"default", V(field.defaultValue)}, {"step", V(field.step)}, {"skew", V(field.skew)}, {"value", V(value)},
         {"choices", V(std::move(choices))}, {"text", V(field.text(value))},
         {"hidden", V(hidden)}, {"readonly", V(readOnly)}};
     if (presented && (!presented->displayCodes.empty() || !presented->detentLabels.empty())) {
@@ -144,11 +144,14 @@ public:
         const EditorStatusSource* status{};
         WritableProgramMemory* writablePrograms{};
         std::function<ActionResult(std::string_view, ActionPhase, std::string_view)> actionResult{};
+        // Optional shared controller session. It must use these fields and outlive the bridge.
+        ControlSession* controlSession{};
     };
 
     // Read-only IDs are a subset of the snapshot allow-list and cannot acquire gestures.
     ParameterBridge(Engine& engine, std::span<const ParamId> allowed, bool exposePrograms = true,
-                    std::span<const ActionBinding> actions = {}, std::span<const ParamId> readOnly = {})
+                    std::span<const ActionBinding> actions = {}, std::span<const ParamId> readOnly = {},
+                    ControlSession* controlSession = nullptr)
         : ParameterBridge(Endpoint{
             engine.parameters().descriptors(),
             [&engine](ParamId id) { return engine.parameters().getAcquire(id); },
@@ -182,12 +185,25 @@ public:
             [&engine](std::string_view key, ActionPhase phase, std::string_view argument) {
                 auto* target = dynamic_cast<ActionTarget*>(&engine.processor());
                 return target ? target->webActionWithArgument(engine, key, phase, argument) : ActionResult{};
-            }
+            },
+            controlSession
         }, allowed, actions, readOnly) {}
 
     ParameterBridge(Endpoint endpoint, std::span<const ParamId> allowed, std::span<const ActionBinding> actions = {},
                     std::span<const ParamId> readOnly = {})
-        : endpoint_(std::move(endpoint)) {
+        : endpoint_(std::move(endpoint)),
+          ownedControls_(endpoint_.controlSession ? nullptr : std::make_unique<ControlSession>(ControlSession::Endpoint{
+              endpoint_.fields,
+              [this](ParamId id) { return endpoint_.read(id); },
+              [this](ParamId id) { return endpoint_.begin(id); },
+              [this](ParamId id, double value, bool active) { return endpoint_.write(id, value, active); },
+              [this](ParamId id) { return endpoint_.end(id); },
+              [this](ParamId id) { return endpoint_.presentation ? endpoint_.presentation(id) : std::nullopt; }
+          })),
+          controls_(endpoint_.controlSession ? *endpoint_.controlSession : *ownedControls_) {
+        if (controls_.parameters().data() != endpoint_.fields.data() ||
+            controls_.parameters().size() != endpoint_.fields.size())
+            throw std::invalid_argument("Shared controls must use the bridge's parameter descriptors");
         if (allowed.size() > 128) throw std::length_error("Web parameter allow-list exceeds 128");
         if (actions.size() > 128) throw std::length_error("Web action allow-list exceeds 128");
         if (!endpoint_.read || !endpoint_.begin || !endpoint_.write || !endpoint_.end)
@@ -227,6 +243,10 @@ public:
                 resetParameterUpdates();
                 return false; // Protocol negotiation never marks the session dirty.
             }
+            if (type == "undo-parameter" || type == "redo-parameter") {
+                if (!active_.empty()) return false;
+                return type == "undo-parameter" ? controls_.undo(historyAccess()) : controls_.redo(historyAccess());
+            }
             if (type == "recall-program") return recall(value);
             if (type == "action") return applyAction(value);
             if (type == "store-program" || type == "rename-program" || type == "initialize-program")
@@ -242,11 +262,11 @@ public:
             const auto gesture = active_.find(id);
             if (type == "end" || type == "momentary-release") {
                 if (gesture == active_.end() || gesture->second != (type == "momentary-release") ||
-                    !endpoint_.end(id)) return false;
+                    !(gesture->second ? endpoint_.end(id) : controls_.end(id))) return false;
                 active_.erase(gesture);
                 return true;
             }
-            const auto presented = endpoint_.presentation ? endpoint_.presentation(id) : std::nullopt;
+            const auto presented = controls_.presentation(id);
             if (readOnly_.contains(id) || (presented && (presented->hidden || presented->readOnly))) return false;
             const auto& storage = *binding->second;
             const auto& field = presented ? presented->field : storage;
@@ -257,7 +277,7 @@ public:
                 const auto [entry, inserted] = active_.emplace(id, momentary);
                 if (!inserted) return entry->second == momentary;
                 try {
-                    if (momentary ? endpoint_.beginMomentary(id, toStorage(field.maximum), toStorage(field.minimum)) : endpoint_.begin(id))
+                    if (momentary ? endpoint_.beginMomentary(id, toStorage(field.maximum), toStorage(field.minimum)) : controls_.begin(id))
                         return true;
                 } catch (...) {
                     active_.erase(entry);
@@ -266,18 +286,19 @@ public:
                 active_.erase(entry);
                 return false;
             }
-            if (type != "parameter" || (gesture != active_.end() && gesture->second)) return false;
+            if (type != "parameter" || (gesture != active_.end() && gesture->second) ||
+                (gesture == active_.end() && controls_.isEditing(id))) return false;
             const auto* number = value["value"].number();
             if (!number || !std::isfinite(*number) || *number < field.minimum || *number > field.maximum ||
                 std::abs(field.clamp(*number) - *number) > std::max(1e-9, field.step * 1e-6)) return false;
-            return endpoint_.write(id, toStorage(*number), gesture != active_.end());
+            return controls_.setPresented(id, *number);
         } catch (const std::exception&) { return false; }
     }
 
     void cancel() noexcept {
         for (auto it = active_.begin(); it != active_.end();) {
             try {
-                if (endpoint_.end(it->first)) {
+                if (it->second ? endpoint_.end(it->first) : controls_.end(it->first)) {
                     it = active_.erase(it);
                     continue;
                 }
@@ -324,6 +345,8 @@ public:
     bool allowsAction(std::string_view key, ActionMode mode) const {
         return allowedActions_.contains({std::string(key), mode});
     }
+
+    ControlSession& controls() noexcept { return controls_; }
 
     std::string snapshot() const { return encodeSnapshot(json::Value(snapshotValue())); }
     void advertiseParameterDeltas() noexcept { advertiseDeltas_ = true; }
@@ -381,6 +404,9 @@ public:
     }
 
 private:
+    ControlSession::Allow historyAccess() const {
+        return [this](ParamId id) { return allowed_.contains(id) && !readOnly_.contains(id); };
+    }
     static std::string encodeSnapshot(const json::Value& value) {
         const auto text = json::write(value);
         if (text.size() > 65536) throw std::length_error("Web parameter snapshot exceeds 64 KiB");
@@ -391,13 +417,16 @@ private:
         using V = json::Value;
         V::Array parameters;
         for (const auto& [id, storage] : allowed_) {
-            const auto presented = endpoint_.presentation ? endpoint_.presentation(id) : std::nullopt;
+            const auto presented = controls_.presentation(id);
             if (presented && presented->hidden) continue;
             const auto& field = presented ? presented->field : *storage;
             parameters.push_back(detail::parameterSnapshotField(field, mapParameterValue(endpoint_.read(id), *storage, field),
                 false, readOnly_.contains(id) || (presented && presented->readOnly), presented ? &*presented : nullptr));
         }
         V::Object snapshot{{"type", V("parameters")}, {"parameters", V(std::move(parameters))}};
+        snapshot.emplace("controlHistory", V(V::Object{
+            {"undo", V(active_.empty() && controls_.canUndo(historyAccess()))},
+            {"redo", V(active_.empty() && controls_.canRedo(historyAccess()))}}));
         if (advertiseDeltas_) snapshot.emplace("supportsDeltas", V(true));
         if (hostShortcuts_) snapshot.emplace("hostShortcuts", V(true));
         if (openFile_) {
@@ -530,7 +559,7 @@ private:
         auto* memory = endpoint_.writablePrograms;
         const auto address = addressOf(message);
         const auto request = message["request"].text();
-        if (!memory || !address || request.size() > 80 || !active_.empty()) return false;
+        if (!memory || !address || request.size() > 80 || !active_.empty() || controls_.hasActiveGestures()) return false;
         ProgramWriteResult result;
         if (command == "initialize-program") {
             result = memory->initialize(*address);
@@ -557,7 +586,7 @@ private:
     }
 
     bool recall(const json::Value& message) {
-        if (!endpoint_.programs || !active_.empty()) return false;
+        if (!endpoint_.programs || !active_.empty() || controls_.hasActiveGestures()) return false;
         const auto address = addressOf(message);
         if (!address) return false;
         const auto programs = endpoint_.programs();
@@ -565,10 +594,13 @@ private:
         detail::validateProgramCatalog(*programs);
         if (!detail::findProgram(*programs, *address) || !endpoint_.recallProgram(*address)) return false;
         catalogRevision_.reset();
+        controls_.clearHistory();
         return true;
     }
 
     Endpoint endpoint_;
+    std::unique_ptr<ControlSession> ownedControls_;
+    ControlSession& controls_;
     mutable std::optional<std::uint64_t> statusRevision_;
     mutable json::Value status_;
     mutable std::optional<std::uint64_t> catalogRevision_;

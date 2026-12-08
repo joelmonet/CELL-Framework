@@ -1,0 +1,107 @@
+name: Cell script plug-in release
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  script-plugins:
+    name: Script plug-ins (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64, arch: x86_64 }
+          - { runner: windows-2022, platform: windows-x64, arch: x86_64 }
+          - { runner: macos-15, platform: macos-arm64, arch: arm64 }
+          - { runner: macos-15-intel, platform: macos-x64, arch: x86_64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    env:
+      CELL_ARCH: ${{ matrix.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: jpcima/ysfx
+          ref: 8077347ccf4115567aed81400281dca57acbb0cc
+          path: ci-ysfx
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: ci-vst3
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        if: runner.os == 'macOS'
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install NASM for the Windows EEL2 engine
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm --version=2.16.03 --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $env:Path += ";" + [Environment]::GetEnvironmentVariable("Path", "Machine") +
+                         ";" + [Environment]::GetEnvironmentVariable("Path", "User")
+          }
+          $nasm = (Get-Command nasm -CommandType Application -ErrorAction SilentlyContinue).Source
+          if (-not $nasm) {
+            $nasm = Join-Path $env:ProgramFiles "NASM/nasm.exe"
+          }
+          if (-not (Test-Path -LiteralPath $nasm -PathType Leaf)) {
+            throw "Could not locate the installed NASM binary"
+          }
+          & $nasm -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "CELL_NASM=$nasm" >> $env:GITHUB_ENV
+      - name: Build the standalone SDK source package
+        run: |
+          python tests/test_embed_jsfx.py
+          python tests/test_embed_lua.py
+          python tools/package_framework.py . "$RUNNER_TEMP/cell-source.zip"
+          python -m zipfile -e "$RUNNER_TEMP/cell-source.zip" "$RUNNER_TEMP/cell-source"
+      - name: Build and qualify native scripts against the installed SDK
+        run: |
+          source="$RUNNER_TEMP/cell-source/Cell-Framework"
+          platform=(-G Ninja)
+          sdk_args=()
+          script_args=()
+          case "$RUNNER_OS" in
+            Windows)
+              platform=(-G "Visual Studio 17 2022" -A x64)
+              script_args+=("-DNASM_PROGRAM=$CELL_NASM")
+              ;;
+            macOS)
+              platform+=("-DCMAKE_OSX_ARCHITECTURES=$CELL_ARCH"
+                          "-DCMAKE_TOOLCHAIN_FILE=$source/framework/cmake/toolchains/macos.cmake")
+              sdk_args+=("-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include")
+              script_args+=(-DCELL_JSFX_AUV3=ON)
+              ;;
+          esac
+          cmake -S "$source/framework" -B "$RUNNER_TEMP/cell-sdk-build" \
+            "${platform[@]}" "${sdk_args[@]}" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cell-sdk-build" --config Release --parallel 3
+          cmake --install "$RUNNER_TEMP/cell-sdk-build" --config Release --prefix "$RUNNER_TEMP/cell-sdk"
+          cmake -S "$RUNNER_TEMP/cell-sdk/share/cell/examples/jsfx_effect" -B "$RUNNER_TEMP/cell-scripts" \
+            "${platform[@]}" "${script_args[@]}" -DCMAKE_BUILD_TYPE=Release \
+            "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/cell-sdk" \
+            "-DCELL_YSFX_SOURCE=$GITHUB_WORKSPACE/ci-ysfx" "-DCELL_JSFX_VST3_SDK=$GITHUB_WORKSPACE/ci-vst3"
+          cmake --build "$RUNNER_TEMP/cell-scripts" --config Release --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/cell-scripts" -C Release --output-on-failure --no-tests=error

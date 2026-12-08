@@ -99,6 +99,12 @@ public:
     }
     if (t.beatPositionValid && audio.frames)
       audio.channel(0)[0] = float(t.beatPosition);
+    if (bank.get(17) == .625 && audio.frames > 3) {
+      audio.channel(1)[0] = t.timeSignatureValid ? float(t.numerator * 100 + t.denominator) : -1.f;
+      audio.channel(1)[1] = t.samplePositionValid ? float(t.samplePosition) : -1.f;
+      audio.channel(1)[2] = t.barPositionValid ? float(t.barNumber) : -1.f;
+      audio.channel(1)[3] = t.loopPointsValid ? float(t.loopEndBeat - t.loopStartBeat) : -1.f;
+    }
     if (audio.frames > 1 && flushSequence == 3) {
       audio.channel(1)[1] = 3.f;
       flushSequence = 0;

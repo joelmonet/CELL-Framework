@@ -4,9 +4,19 @@
   "license": "Apache-2.0 (original framework); optional third-party notices retained",
   "files": [
     {
+      "path": ".github/workflows/android-quickstart.yml",
+      "bytes": 4042,
+      "sha256": "10e6c872242edbc9a8724d17b27452b2f8629a8355ff07b0e6ea715a9f470f44"
+    },
+    {
       "path": ".github/workflows/apple-sdk.yml",
-      "bytes": 11055,
-      "sha256": "45f41727407db8af55b8d101601267e8ea608c70893e85cba3fbd7b63b4c5d9a"
+      "bytes": 15759,
+      "sha256": "58fe2b387df5e611f70e6029da4023d5424f7e4f9c6a08c7bf1d51f1106080ae"
+    },
+    {
+      "path": ".github/workflows/clap-contracts.yml",
+      "bytes": 5175,
+      "sha256": "88ce17bce2661b13ce360c00c81db77d234f70ec7314113597caae34b4bdcc35"
     },
     {
       "path": ".github/workflows/raspberry-pi-sdk.yml",
@@ -14,9 +24,14 @@
       "sha256": "26aa218b26ba0e4a065115f44423013b49d44e3916fd4c467705ec5010536aa9"
     },
     {
+      "path": ".github/workflows/session-compatibility.yml",
+      "bytes": 6199,
+      "sha256": "5faf31faa0778d2877ed0435ad482315e7d60c0e4537c02a20598dc205167aab"
+    },
+    {
       "path": ".github/workflows/windows-sdk.yml",
-      "bytes": 2736,
-      "sha256": "2b45cab10524b4b87e79261abd956b4ba93af13974b578b11545f6fac8895e40"
+      "bytes": 2957,
+      "sha256": "debf33832accf33ad6f987a018b048fb5f2d9ad13b7c418c16347bf07087c825"
     },
     {
       "path": "LICENSE",
@@ -30,8 +45,8 @@
     },
     {
       "path": "README.md",
-      "bytes": 1355,
-      "sha256": "1750f18c94a1cf10caa0bb099781d3d2967c662b51b5e39c10f3b9927364516a"
+      "bytes": 1443,
+      "sha256": "ebb279e0fc5cad6770d9b8c2a3c0c9368bb451faf2ec1273b9bfa3c5679c65eb"
     },
     {
       "path": "assets/BRAND-FONTS.json",
@@ -125,8 +140,8 @@
     },
     {
       "path": "examples/android_designer/src/main/java/org/cell/examples/designer/MainActivity.java",
-      "bytes": 12725,
-      "sha256": "290cf1a42d8718326cc1d870b0790c355a266422bba29690b054ab0c09938842"
+      "bytes": 12824,
+      "sha256": "5002a012a3e6c318554985531bd4d9562a3398bb5ddc9cc3195fa82604b36c45"
     },
     {
       "path": "examples/android_graph/CMakeLists.txt",
@@ -145,8 +160,8 @@
     },
     {
       "path": "examples/auv3_gain/CMakeLists.txt",
-      "bytes": 3064,
-      "sha256": "29ac6755bba3af387b127d5dbe069a7f93f91902ada8c721150fd8cb6db7a570"
+      "bytes": 3132,
+      "sha256": "a85b29f86aa4ad1b938969090548402cc076a8db747e6639856b2630d3901348"
     },
     {
       "path": "examples/auv3_gain/Cell Gain Editor.html",
@@ -180,8 +195,8 @@
     },
     {
       "path": "examples/auv3_gain/main.mm",
-      "bytes": 12817,
-      "sha256": "62550e8bb28ad3c79a4e34f3f1f49527018ebd446ea490242903bf9bb76f4784"
+      "bytes": 13438,
+      "sha256": "36bf890cb75283bf85ac20d5ec6c8c87903f1f1ca26f0860a01a31b7acd2ba30"
     },
     {
       "path": "examples/auv3_gain/midi_check.mm",
@@ -225,18 +240,123 @@
     },
     {
       "path": "examples/graph_editor/editor.js",
-      "bytes": 48375,
-      "sha256": "4332bdcb52db138666e4cb3b8e645476ac3baac2355f994fa794b0c74e2f8c56"
+      "bytes": 49729,
+      "sha256": "7f7eab22f9c6381216dc1bd27d762a240f6746a1e62416f674a1e76dd856eb42"
     },
     {
       "path": "examples/graph_editor/index.html",
-      "bytes": 10585,
-      "sha256": "3a9cdb608d34020ba07c34559b4966872fe89382a321e665189a9148e8c0fd78"
+      "bytes": 10741,
+      "sha256": "c446e4cc83f60a4dc05688e6b24104dbe9bd6141b7da4f5744785ca9eb10bb06"
     },
     {
       "path": "examples/graph_editor/serve.py",
       "bytes": 8326,
       "sha256": "f4a3e5ade8da0344563bc64c286d719b81147c2797f4027e193ff91844c26392"
+    },
+    {
+      "path": "examples/jsfx_effect/CMakeLists.txt",
+      "bytes": 14027,
+      "sha256": "34ce3b220751088ab160f249b831e9a5cfe1d5d868be8f805310b016ecbc4a58"
+    },
+    {
+      "path": "examples/jsfx_effect/CellMidiVelocity.jsfx",
+      "bytes": 376,
+      "sha256": "7be5f91419a426a042d6d76818ef8a6a2bcc30803a94d065c865ae766f92ea71"
+    },
+    {
+      "path": "examples/jsfx_effect/CellSysExBank.jsfx",
+      "bytes": 1416,
+      "sha256": "68c2abc81a257209cbd963af62f1fbb85deacc384a834eb849eedb2d089d869b"
+    },
+    {
+      "path": "examples/jsfx_effect/CellSysExBank.lua",
+      "bytes": 2027,
+      "sha256": "424664bceed8a4f3d22637193518fa45da343a266121bb51329084c1d3dacd9a"
+    },
+    {
+      "path": "examples/jsfx_effect/CellTempoDelay.jsfx",
+      "bytes": 1008,
+      "sha256": "45af70c9856b1e86d60f8df32258e91da6e70154dcc2b80f44c89a8c8a3303b5"
+    },
+    {
+      "path": "examples/jsfx_effect/CellTrim.jsfx",
+      "bytes": 255,
+      "sha256": "04d65a81cb5741a83499e413ae92392c891e21457b2b1f46adea1863c440f5bc"
+    },
+    {
+      "path": "examples/jsfx_effect/delay/clock.jsfx-inc",
+      "bytes": 122,
+      "sha256": "1e58d0296d4ef7ecb3adfafa973d305bde82840127ffee5b09731476c7bbf5c6"
+    },
+    {
+      "path": "examples/jsfx_effect/delay/division.jsfx-inc",
+      "bytes": 246,
+      "sha256": "73af41166b2073c902f56f521eea07300dbb714e122cd11c01bbe13e29c6aa04"
+    },
+    {
+      "path": "examples/jsfx_effect/make_bank_dump.py",
+      "bytes": 763,
+      "sha256": "76fcf77fe98bb3e7c717d25f9e9d3a7650ee90b92610adeba4f210f0f598cb5c"
+    },
+    {
+      "path": "examples/jsfx_effect/midi_auv3_check.mm",
+      "bytes": 8477,
+      "sha256": "9549065b86d89078d8fb3c194d9c8b8f89ec49ebca19198f32ced1ea97c6d854"
+    },
+    {
+      "path": "examples/jsfx_effect/midi_clap_check.cpp",
+      "bytes": 9094,
+      "sha256": "f283237c6f7411e69e4587ce8219614134b16622600d8b813462ba4c812546cd"
+    },
+    {
+      "path": "examples/jsfx_effect/midi_fixture.hpp",
+      "bytes": 5327,
+      "sha256": "976a2653ebc3dd4ed68d5727f17cc5638ba6020b81e4f307271956896289458a"
+    },
+    {
+      "path": "examples/jsfx_effect/midi_vst3_check.cpp",
+      "bytes": 7845,
+      "sha256": "9d0ac0028ee3f633c85a683c75258a12878473e6c1acc6e054699c6bc8afe503"
+    },
+    {
+      "path": "examples/jsfx_effect/reaper_tempo_check.py",
+      "bytes": 5799,
+      "sha256": "1f7045c0f20565232e4e269f30425d229d6ba77b0b2f2e51866690457cc0f2f6"
+    },
+    {
+      "path": "examples/jsfx_effect/reaper_tempo_setup.lua",
+      "bytes": 4189,
+      "sha256": "bbb4038d439d0ae7363c4459bebb56e967920f43c1e3358872d98ccaf38c9b18"
+    },
+    {
+      "path": "examples/jsfx_effect/render_check.cpp",
+      "bytes": 1939,
+      "sha256": "32c2bfd50551358e153c8da7f75e427ada93ebec97d78324fa4b01bb48c6ea54"
+    },
+    {
+      "path": "examples/jsfx_effect/state_check.cpp",
+      "bytes": 3319,
+      "sha256": "23e6145d151620a8017c41d433d59d8dab5ad926cf7e98a2c3500986cab5efed"
+    },
+    {
+      "path": "examples/native_theme_editor/CMakeLists.txt",
+      "bytes": 282,
+      "sha256": "eeb3c596a66a78552d7607f1e7fa4fa0210d0aaca91308209ce24bd6845717ac"
+    },
+    {
+      "path": "examples/native_theme_editor/main.cpp",
+      "bytes": 999,
+      "sha256": "c88f377b03babec99e4f2352ecb7cf92f93523f486f88371bc179946c3dfff1f"
+    },
+    {
+      "path": "examples/native_theme_editor/skin_preview.cpp",
+      "bytes": 4232,
+      "sha256": "dce2795315eb95c3e0a867353c636a9bce8018b1bda26307f90ce4cc0f893ab9"
+    },
+    {
+      "path": "examples/native_theme_editor/theme_editor_integration.hpp",
+      "bytes": 3853,
+      "sha256": "a47642823437cbd0348c02c4f1bdcb86e97fd6536e8ba5982db0ece16fd397e7"
     },
     {
       "path": "examples/network_audio/latency_measure.hpp",
@@ -249,14 +369,19 @@
       "sha256": "48f8ee06473033bfafade8f4d683959abfdfe9a78f64b308b8b744814f82f0ca"
     },
     {
+      "path": "examples/network_audio/paired_link.hpp",
+      "bytes": 4071,
+      "sha256": "dc19d6f46b7d8fbafec5cd21dc7c046a13140280f603b398969a2fdcd5504420"
+    },
+    {
       "path": "examples/network_audio/udp_socket.hpp",
-      "bytes": 5131,
-      "sha256": "c14f06b64ea53fce143bc5aa7f8ae6f1d090e4be1cc8a67d76c08366f2bf1943"
+      "bytes": 5867,
+      "sha256": "1a6be0578e396eea59948b9184ea5ebfd70da95a111d69ffdae2d31a719686c0"
     },
     {
       "path": "examples/network_audio/wave_stream.cpp",
-      "bytes": 34677,
-      "sha256": "708d2a38aa41f1d4b2eecd86fe0e78dbe7b69e3572072f6df6768b3ee3d110ed"
+      "bytes": 37579,
+      "sha256": "7a3dee83719ee1701983196da8230c99c160bb022a75dbe8245f22c38a097681"
     },
     {
       "path": "examples/portable_graph/azimuth-modulation.json",
@@ -280,13 +405,23 @@
     },
     {
       "path": "examples/portable_graph/main.cpp",
-      "bytes": 20573,
-      "sha256": "591036d7136a3986bd0d9aa1c6a276f4fa9cb58041f5cead4fc417eda06b3aa9"
+      "bytes": 25348,
+      "sha256": "ed732fe0537d36f4f09189ecf7e7a855ec8201063844d93c1646a7d0d2b5d894"
+    },
+    {
+      "path": "examples/portable_graph/make_archive.py",
+      "bytes": 2219,
+      "sha256": "d11e8c4751575cb18d674d7894b1f8784c28f913f3457baf85a08a322a5df5cb"
     },
     {
       "path": "examples/portable_graph/modulation.json",
       "bytes": 818,
       "sha256": "63822a31b237ace1be7ef5d6e5637b2832acea4c1a9224c19a5a7014f1592d8b"
+    },
+    {
+      "path": "examples/portable_graph/musical-timeline.json",
+      "bytes": 792,
+      "sha256": "0acfea37096dfaa275509fe259cb787aed759e40208e3e795c6a0f7665067333"
     },
     {
       "path": "examples/portable_graph/parallel.json",
@@ -334,9 +469,64 @@
       "sha256": "5bb86e3c3abfe26e097f29a5fb175c323289d00a4e380374258baf321b9da929"
     },
     {
+      "path": "examples/reaper_session_link/CMakeLists.txt",
+      "bytes": 677,
+      "sha256": "e435c0e100a7bc3388d171cf3484be4cd1943cbf22df1aafe7a39e0e3c8d8a04"
+    },
+    {
+      "path": "examples/reaper_session_link/Cell Session Link.lua",
+      "bytes": 3289,
+      "sha256": "7b4ef0cb891c7c3cb1912a3a9b14f22326fb576db6e1fb9f2346b535a9e21ded"
+    },
+    {
+      "path": "examples/reaper_session_link/Cell Session Receive.jsfx",
+      "bytes": 1022,
+      "sha256": "315fd57d1dbe09d834b844dd278d29d760c437dbb5aa9e31ba7b181aa2f79b6b"
+    },
+    {
+      "path": "examples/reaper_session_link/Cell Session Send.jsfx",
+      "bytes": 706,
+      "sha256": "4ae65f580f06f7a759a28545cb7e39aea4acb4b97222be2f0cf56a082ceb3a12"
+    },
+    {
+      "path": "examples/reaper_session_link/extension.cpp",
+      "bytes": 5559,
+      "sha256": "ba49996e8e57c9a48d71cb446db0917cadf1256d4d9e904c262dfb28e42ca5a5"
+    },
+    {
+      "path": "examples/sdk_banked/cell-plugin-editor.html",
+      "bytes": 108066,
+      "sha256": "c7c0b97ac0b96f18b9da25405629d8eda3ed09db91d9788484daa605f8a59ec1"
+    },
+    {
+      "path": "examples/sdk_banked/cell-ui-bindings.hpp",
+      "bytes": 1025,
+      "sha256": "b353f92c975e0693155fa769849dc8f31664cbe8af4c2afe2b3388510d7858be"
+    },
+    {
+      "path": "examples/sdk_banked/check.cpp",
+      "bytes": 3082,
+      "sha256": "31bd153830f5e741fe7e9218284cb2d8aaf3200c221bca86b015be16563b463b"
+    },
+    {
+      "path": "examples/sdk_banked/clap_check.cpp",
+      "bytes": 8901,
+      "sha256": "96459c8e59e28ab69913a23772c2a1bbc133d0fee8f9a03613bd5d67989c23a3"
+    },
+    {
+      "path": "examples/sdk_banked/export.cjs",
+      "bytes": 926,
+      "sha256": "73607ac2a9f6a17feee3a1730c6040f4c8b1061c611b896771e218ded7d2ad9d"
+    },
+    {
+      "path": "examples/sdk_banked/layout.json",
+      "bytes": 974,
+      "sha256": "359bb6e1de8b52579034c5da345e68f446c7219e7869861b9413962489021520"
+    },
+    {
       "path": "examples/sdk_gain/CMakeLists.txt",
-      "bytes": 11488,
-      "sha256": "28677dd732acff8115c0bddd8aae07a4663dba6d749ffbd240e78cb7df819f68"
+      "bytes": 11910,
+      "sha256": "7b70090e9fb41c01d4cb1caaf5caeac0a6df7d4885062146f8e69f534047c5b3"
     },
     {
       "path": "examples/sdk_gain/Cell Gain.jsfx",
@@ -365,8 +555,8 @@
     },
     {
       "path": "examples/sdk_gain/processor.cpp",
-      "bytes": 2852,
-      "sha256": "e5eff377e06e88088efc1f54ee2cecb82d6494148f286d2edd2363a6e13f885e"
+      "bytes": 5061,
+      "sha256": "2d01db5389773d429d98e10f493aba4413654a0dee4fcc0031221d0ae5a5e444"
     },
     {
       "path": "examples/sdk_gain/standalone.cpp",
@@ -374,9 +564,29 @@
       "sha256": "7527e817349980c92cc9b911c1d70f5c90538ff7759380bf61da4ffaa28fa40c"
     },
     {
+      "path": "examples/sdk_instrument/main.cpp",
+      "bytes": 2055,
+      "sha256": "326b66c91a0be109f720c317de798a9bd48f091c7e80d80cade2d25bf22b6ca9"
+    },
+    {
+      "path": "examples/sdk_instrument/parameter-ids.tsv",
+      "bytes": 31,
+      "sha256": "59f84655237016ba196a1ad254414a00b37285ed2a60c3b1882b5cfb04ecba45"
+    },
+    {
+      "path": "examples/sdk_instrument/processor.cpp",
+      "bytes": 4526,
+      "sha256": "8d98be751d7c3dcf63e695352093e326bd4c84bcbd7cd937c557ae80f74ac7b2"
+    },
+    {
+      "path": "examples/ui_designer/artwork.js",
+      "bytes": 1552376,
+      "sha256": "8d922eaad17bd7f77f086c18864b0f741ea185c17f770d375892ee1400f1c398"
+    },
+    {
       "path": "examples/ui_designer/designer.js",
-      "bytes": 52444,
-      "sha256": "0b93f019b835669c0d5c821ff271a5000be3e054a4af4997d5a1519225b1d87c"
+      "bytes": 108351,
+      "sha256": "702984099809eb7abd799f96fe852eff7dbba986f639ada6b6959084a95bd6ad"
     },
     {
       "path": "examples/ui_designer/fonts.js",
@@ -385,18 +595,23 @@
     },
     {
       "path": "examples/ui_designer/index.html",
-      "bytes": 19765,
-      "sha256": "ba07f936640d7477c9cdccc73cd449af113e6af5a66c7570ddd2660066d6d4f6"
+      "bytes": 31947,
+      "sha256": "a66a4d6fd8d8c6e4de8a62ab1d3076fa0ce10e0c83b88ead8c760304e7455dac"
     },
     {
       "path": "examples/ui_designer/model.js",
-      "bytes": 44030,
-      "sha256": "8211ca014317127fdc894acf1af4a4ec93ff90862cf054ba4837fd09cba85669"
+      "bytes": 106034,
+      "sha256": "d345a3f722fd604b21121c372fae4d9f524db6fa9d8c243ab7b769dd53956848"
     },
     {
       "path": "examples/ui_designer/runtime.js",
-      "bytes": 72673,
-      "sha256": "819d3d3555fabb5154de3d807f87c8cab38cb4d072f6dbbaf702b7bc727f1190"
+      "bytes": 127950,
+      "sha256": "fd3d954b61453e3317a534455006cc718505bfc632c775d2fdef43f8bef5da7c"
+    },
+    {
+      "path": "examples/ui_designer/theme_examples.js",
+      "bytes": 5375,
+      "sha256": "90721d82f315c09e43e665b19dfa2db1378da02683d6a6cb2dc97105acf6d21e"
     },
     {
       "path": "examples/webview_editor/CMakeLists.txt",
@@ -455,8 +670,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 46740,
-      "sha256": "d67e267ad1721791e4d17978c4056e545c141f9b141a8d9a4e022b4b663cd21e"
+      "bytes": 59581,
+      "sha256": "c64c90e9150b189837abb91241f70ad763630dca13d245d1d43b1f9dc649f0ea"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -465,8 +680,8 @@
     },
     {
       "path": "framework/FEATURES.md",
-      "bytes": 21088,
-      "sha256": "bc50c9f99ec7cf2bd24922bad8798ec4cf3c4d2e5379cd8433b3ac4d068acdf4"
+      "bytes": 21120,
+      "sha256": "375a4cd7680d50baaab8537608d164280033e864d0c7e93ed54c49f28b67ccc7"
     },
     {
       "path": "framework/FILES-AND-STREAMS.md",
@@ -485,8 +700,8 @@
     },
     {
       "path": "framework/FRAMEWORK-COMPARISON.md",
-      "bytes": 6474,
-      "sha256": "6c5e76702dc38e77fea7b7eefe871f2043ca495a24a1b2e968fa271e96bf1a4b"
+      "bytes": 6532,
+      "sha256": "374bc5eb03ecf84955a1bcde1028678887c8359fb1c500ee1a0d44c8adc3bf90"
     },
     {
       "path": "framework/GOG-FORMAT.md",
@@ -504,6 +719,11 @@
       "sha256": "b8330fa6b2418a9fe9d77bfc164d5df01d081eaf0f6e2cd3a15d4899f6234d79"
     },
     {
+      "path": "framework/HOST-REPLAY.md",
+      "bytes": 4488,
+      "sha256": "9caaf5c18569b0a550a04d9653dadb48b6a4dcb5533beb489b7f664f129d46af"
+    },
+    {
       "path": "framework/IMPLEMENTATIONS.md",
       "bytes": 11069,
       "sha256": "8e4c83189395a44597f032e3a4be043e5a5b7148548791242d2da06043cd0116"
@@ -519,6 +739,16 @@
       "sha256": "969aa45ae5223b5666c2ed485d5f00ea0bc439082ae4827a25d8d63861b0bad1"
     },
     {
+      "path": "framework/JSFX-CONVERSION.md",
+      "bytes": 13198,
+      "sha256": "fb71c9843f81516c0d3864806c4f2dcee818f15478675b6bc091b171e7a7b587"
+    },
+    {
+      "path": "framework/JSFX-SESSION-LINK.md",
+      "bytes": 3225,
+      "sha256": "7b5ae5e78534cab8fe7063ce7437866bc6577ddbd2e9d58e5d85e0c53af67fa6"
+    },
+    {
       "path": "framework/LEGACY-EFFECTS.md",
       "bytes": 2223,
       "sha256": "4912467c47ca5f97c9ef1b7e41615177904ff36f8f860daf01204339b6ff5ae2"
@@ -530,13 +760,13 @@
     },
     {
       "path": "framework/MIDI-FILES.md",
-      "bytes": 3067,
-      "sha256": "f0c5299b098406d5aa1eb03bb83e0a4a95cbec77de64c191aa3d47d6189968d0"
+      "bytes": 3475,
+      "sha256": "6162647d90e4391b7647af655f3c7f6da772f27d543d5c8b25d18b2c6035e260"
     },
     {
       "path": "framework/MIDI-OUTPUT.md",
-      "bytes": 6058,
-      "sha256": "a5b3e99b9b8a9060a3bf9cda5365bc5c5e5f6892eecc5b61021e653644a31e5e"
+      "bytes": 14040,
+      "sha256": "00a094ad61f28487c6795497a5f40f9cf4389657613785c55fbc6e1bd70f7a31"
     },
     {
       "path": "framework/NATIVE-HANDOFF.md",
@@ -545,8 +775,13 @@
     },
     {
       "path": "framework/NETWORK-AUDIO.md",
-      "bytes": 20126,
-      "sha256": "0da35e4a321a347dbf2789f8470f7b635ef8c62c30794d3dd962a9bad8d87322"
+      "bytes": 23012,
+      "sha256": "d90b4ea956f9d2c4b23e6df9dd17967c538612ec36de4a92fd7118b5b395bb05"
+    },
+    {
+      "path": "framework/PITCH-SHIFT.md",
+      "bytes": 5283,
+      "sha256": "4c59ba00b9e51e0dd8f1fb8444bae7a99936a61d8d76d4795a336ff65602571e"
     },
     {
       "path": "framework/PITCH-TRACKING.md",
@@ -560,8 +795,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 32767,
-      "sha256": "635d14831c0d8fa4d91aa21b40dc51c820b7fad8bcc1532fbd435bc1c1fd48ed"
+      "bytes": 40875,
+      "sha256": "e31678f7c63aab58f0de3b13be891251ecb8a6d5c588ba7c98808914dbef6acf"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -570,8 +805,8 @@
     },
     {
       "path": "framework/PROJECT-GENERATOR.md",
-      "bytes": 14457,
-      "sha256": "7ec761385703af1b3425caed8c47cfe66a8a191475c8f4e82e4d8aedaa9895a7"
+      "bytes": 17931,
+      "sha256": "9ca2fd7f0ce285eb702bd0b250ee9d2bc7bfd3f4ebbee65a9ef51a27e49c90cf"
     },
     {
       "path": "framework/PROJECT-STATE.md",
@@ -585,8 +820,8 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 11738,
-      "sha256": "5320ae4dd12975b6a8d17c71e68919cd9a1a1e1ec95d282e534b97099b73b2e6"
+      "bytes": 12635,
+      "sha256": "040cf441fc84b952b68a438342513c8f86e42009589a3795a05234c1c7b64df1"
     },
     {
       "path": "framework/RESONANCE-MASK.md",
@@ -599,6 +834,16 @@
       "sha256": "3e4c676051196e9e2577f3b43651c6cd2de89ad8b9e9774ca15d63632cada359"
     },
     {
+      "path": "framework/SESSION-COMPATIBILITY.md",
+      "bytes": 9090,
+      "sha256": "c0e1fabd5cdc12d527d07daad979876e85ea5b786170ff021bfbc874a49c4665"
+    },
+    {
+      "path": "framework/SESSION-LINKS.md",
+      "bytes": 3396,
+      "sha256": "d4c2d8450d1934b9db5fa6a6da346c022575690767ef498e74af6175ae1e3929"
+    },
+    {
       "path": "framework/SYNTHESIS.md",
       "bytes": 5728,
       "sha256": "2ebff1325378fba30ac4f66add24885330c92a01bb69092c68280019fe1af461"
@@ -609,9 +854,14 @@
       "sha256": "ddfd7245883f5b6a218b162a7454ede873fb630139693aaa468807dba46b938d"
     },
     {
+      "path": "framework/THEME-FORMAT.md",
+      "bytes": 3148,
+      "sha256": "476b1f5112c4887bb2ab222d43abd1cf0a2353f8d3fe5ae851d5f65d4f358ad5"
+    },
+    {
       "path": "framework/THIRD_PARTY_NOTICES.md",
-      "bytes": 4463,
-      "sha256": "8b2714d85b2152df179eaad526e2f31004668e2a17f82cfa508ec5e08867d7b7"
+      "bytes": 4553,
+      "sha256": "31333d2d7f080f3b36b1b29a8b2f4e954b93003d90d4c17a6b3a367471035d51"
     },
     {
       "path": "framework/TILT-DYNAMICS.md",
@@ -620,8 +870,8 @@
     },
     {
       "path": "framework/TRANSPORT.md",
-      "bytes": 1903,
-      "sha256": "0d5229618fb9bf22d5fa2f176509a961f7d47c987883e27c31dd94d36a65216d"
+      "bytes": 4015,
+      "sha256": "9c6e2d437a3df57c16f6bd8d9f80a4c9c2c6fb42c6d49ac14eb98bbfd6b984e9"
     },
     {
       "path": "framework/TRG-FORMAT.md",
@@ -635,13 +885,28 @@
     },
     {
       "path": "framework/VALIDATION.md",
-      "bytes": 10529,
-      "sha256": "a7e14308603dd165ca2f85fd5cd1f052fb0f1884567ed249235d0ce7fadbab11"
+      "bytes": 10521,
+      "sha256": "0b83ce0952494a9c59abb122c5cda000e53bf392aa7f329c25332638aac24b1d"
+    },
+    {
+      "path": "framework/VISUAL-AUTHORING-PHASE-2.md",
+      "bytes": 12548,
+      "sha256": "01ab93d582eb9d403c72f44450cd3d9d5125027d500a793ca86cc2b1e75e75a2"
+    },
+    {
+      "path": "framework/VISUAL-SKINS.md",
+      "bytes": 7229,
+      "sha256": "f81e3b9f1f467491e5f2de73be4a848506392f915f695b9c3ec0c66ac4b991bf"
+    },
+    {
+      "path": "framework/VST2-EXPERIMENTAL.md",
+      "bytes": 2915,
+      "sha256": "5e019c2118f2758ec70ab154b4e1bba7f340d7f1016d1627897bce6f88bf882b"
     },
     {
       "path": "framework/WEBVIEW.md",
-      "bytes": 34594,
-      "sha256": "9075d03ab8115cadcb75b9cab47ffa6448a028ecbf443e7ee0bd3ac5636ac2af"
+      "bytes": 45128,
+      "sha256": "592b68b51599de0a617ff26cd658b1b7aaa82ffafb7ccbe7cfefe50c79e9c8f6"
     },
     {
       "path": "framework/cmake/CellAAXInfo.plist.in",
@@ -655,8 +920,8 @@
     },
     {
       "path": "framework/cmake/CellAUv3Info.plist.in",
-      "bytes": 1647,
-      "sha256": "f4e021b69b7917d459e83f79631d6281483f9d6a0d73540f152440314c2abe19"
+      "bytes": 1711,
+      "sha256": "3a2fcec126356f2110ef43b30920fd556f452170c276b088b7c99b350eb8e371"
     },
     {
       "path": "framework/cmake/CellAUv3MacSandbox.entitlements",
@@ -665,8 +930,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 41218,
-      "sha256": "77feadc1475e47377654064e37484ea33be7d8877d8b113a08160d5d004d1816"
+      "bytes": 50769,
+      "sha256": "526e0e5edb29077540f59b24bc84ee6915041b286f8814a02e794c33ebe71857"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -675,8 +940,8 @@
     },
     {
       "path": "framework/cmake/CellConfig.cmake.in",
-      "bytes": 1841,
-      "sha256": "6a4fbf493a216301dca344274a01cc3d80a3d4de977054a9d81af360fe43b6df"
+      "bytes": 2390,
+      "sha256": "42dd24e2118971138ebb7b5fb868a5dd53d1f58a7673a7953dd03e41fa1ac071"
     },
     {
       "path": "framework/cmake/CellGraphics.cmake",
@@ -685,18 +950,18 @@
     },
     {
       "path": "framework/cmake/CellNativeServices.cmake",
-      "bytes": 3680,
-      "sha256": "2167f04b2bf0e3b8346255cc43074460efac9c8c299a57e83efb527a7c9b1ada"
+      "bytes": 3850,
+      "sha256": "239596d6d57eef4a0e06efb84c7e341d7d0b5251e60da5681b00456c56265aba"
     },
     {
       "path": "framework/cmake/CellPluginBundleInfo.plist.in",
-      "bytes": 491,
-      "sha256": "44f8431954f06a32836d435d117e808b718d4c080ab7527ad90a178547fa66f6"
+      "bytes": 497,
+      "sha256": "49e54896a59458dfa09b70cf78965547d5452aa27cb31144776b84e171e62d57"
     },
     {
       "path": "framework/cmake/CellWebView.cmake",
-      "bytes": 1772,
-      "sha256": "a362169d760100968243ac204f43e5ecba78e856d64aa326dec1e645dfa88c59"
+      "bytes": 2060,
+      "sha256": "729b959bb24e9125f50847c4c4624ab5135e0e53e113c6c6b7c759a000815108"
     },
     {
       "path": "framework/cmake/CellWindowsVersion.cmake",
@@ -709,9 +974,19 @@
       "sha256": "8c001c7feadb42b94d25be41f084df4efeef91dc92105ed10498ba0c8ccbfc10"
     },
     {
+      "path": "framework/cmake/toolchains/macos.cmake",
+      "bytes": 812,
+      "sha256": "9823298a1eb7658146e4050630d275b3ce991eb69a3b2983cac20a22fc8f4e30"
+    },
+    {
+      "path": "framework/schemas/cell.ui-theme-pack.v1.schema.json",
+      "bytes": 20841,
+      "sha256": "32d77eb8363b7b7c98519c8e013a21aa22d33cc301986c2ee2a15c33c89c6077"
+    },
+    {
       "path": "framework/wrappers.json",
-      "bytes": 4327,
-      "sha256": "1e5b2d282011c46db2f601b22a5be07afb02a6bf26700ee91a393461c9c5da36"
+      "bytes": 4367,
+      "sha256": "04273757b81b29bbae24090bf78ddaa8385dfe01875ac58ee82bd98b59903d24"
     },
     {
       "path": "include/cell/action_history.hpp",
@@ -734,6 +1009,11 @@
       "sha256": "a7c4eb89acc659cbcf062ef3946b82e723381aedb7d9aabc752b784e13765332"
     },
     {
+      "path": "include/cell/android_ump.hpp",
+      "bytes": 1109,
+      "sha256": "3c621e18a6130bf8dc3e7aea746f1151e517117a3a17a8b05033c5e8d49b1c0e"
+    },
+    {
       "path": "include/cell/ara/archive_stream.hpp",
       "bytes": 7105,
       "sha256": "0042b745a5dc8c02776ffa79a7c9d057d6a55b88178b1a1a66ee9708312875f8"
@@ -750,8 +1030,8 @@
     },
     {
       "path": "include/cell/audio.hpp",
-      "bytes": 3233,
-      "sha256": "5bb32e4baf3a5da0121f2767d7575010ce95c939c4061cb7f4bfbea4153c3628"
+      "bytes": 6163,
+      "sha256": "a65051c8b936adaf6b904b0990d608171deb75f82cfed31a1863b7ce375aab20"
     },
     {
       "path": "include/cell/audio_device.hpp",
@@ -762,6 +1042,11 @@
       "path": "include/cell/audio_file.hpp",
       "bytes": 3042,
       "sha256": "7d0c842cf4445f87128e2f92dd16d232c2fcef7c58e0433576101e49416f191f"
+    },
+    {
+      "path": "include/cell/base64.hpp",
+      "bytes": 2345,
+      "sha256": "32cada65597b0bec59b618e82912ff15d3e69f827fe7f1afb2ed31f72201d57c"
     },
     {
       "path": "include/cell/browser_locations.hpp",
@@ -785,8 +1070,13 @@
     },
     {
       "path": "include/cell/commands.hpp",
-      "bytes": 4253,
-      "sha256": "f4297ac81b3aafdd48ffbb458a4e03e7fa30e660bb22c58e8be85fd3374945fe"
+      "bytes": 4646,
+      "sha256": "17925232659f31b64449ae672a32bb07f515681c0582552504d6cb52e7dd09af"
+    },
+    {
+      "path": "include/cell/control_session.hpp",
+      "bytes": 7355,
+      "sha256": "906bce248300f50d9068b8e3248a0ada636bc815a2f002a60c7a751fad50b048"
     },
     {
       "path": "include/cell/convolution.hpp",
@@ -809,9 +1099,14 @@
       "sha256": "2739f3b9264497515293bdf1ea8f326ec0ae0e937c123fe49220c8127b87ad43"
     },
     {
+      "path": "include/cell/detail/parameter_state.hpp",
+      "bytes": 1808,
+      "sha256": "5c4a3e74bd74e936ee1a4e797cacdca694826ded954fabc8eb5ae6fe9eca1d71"
+    },
+    {
       "path": "include/cell/detail/web_document.hpp",
-      "bytes": 1489,
-      "sha256": "1d191e5e9506850d1349d187ea8bc2e439bee96d5657f0254f6307c1263772e5"
+      "bytes": 2264,
+      "sha256": "e614d16881b8c7adcc580773219189cc8b36c6548b8a7235830052265527c499"
     },
     {
       "path": "include/cell/dispatch.hpp",
@@ -875,8 +1170,8 @@
     },
     {
       "path": "include/cell/graph_project.hpp",
-      "bytes": 2787,
-      "sha256": "58590df7d7023c249244b33540ab708a5f4250104315a50bd531cdedf6f0f849"
+      "bytes": 4465,
+      "sha256": "f91e44db04adb1fb14978e8ec2f424b3ec510c466ed41ad6c2459928ba13997e"
     },
     {
       "path": "include/cell/graphics_effects.hpp",
@@ -920,8 +1215,8 @@
     },
     {
       "path": "include/cell/json.hpp",
-      "bytes": 4290,
-      "sha256": "2cd9afce9dc5cd48df00f0ddcfe4e44e7d6fb1cebd806f954201df883272e0bb"
+      "bytes": 4378,
+      "sha256": "e9a38d762a1858a5b7303c438471814a33cd1e1cb4c8a6d96d4497480a9a9f98"
     },
     {
       "path": "include/cell/knob_position.hpp",
@@ -954,6 +1249,11 @@
       "sha256": "d8e326702c4700d9835ae8c77e29dff4c48aae4898d5d2f74a7538baf746e05a"
     },
     {
+      "path": "include/cell/level_meter.hpp",
+      "bytes": 6945,
+      "sha256": "fb9f112e5a607437d550a6e73e05016b92f49a8db5bcebf62d88de8466abd3a6"
+    },
+    {
       "path": "include/cell/localization.hpp",
       "bytes": 3328,
       "sha256": "894d4a3aa2f67db2e836746acdc4409c01a644caec7e87ae20e3422b81bb283c"
@@ -970,8 +1270,8 @@
     },
     {
       "path": "include/cell/midi.hpp",
-      "bytes": 4629,
-      "sha256": "c5d4146acc748257daa2189527a6681aa352aaa258a62b718083d4a26c208ea0"
+      "bytes": 6628,
+      "sha256": "ad706a12f6375c7b611c21f60dea41bd0c0518b95277ec5172c3e498695eb3ce"
     },
     {
       "path": "include/cell/midi_control.hpp",
@@ -980,8 +1280,8 @@
     },
     {
       "path": "include/cell/midi_delivery.hpp",
-      "bytes": 1547,
-      "sha256": "16031fdc00868af3d07078ca62a9df02a33d614fe75406db2f7d3b7769266dd9"
+      "bytes": 3065,
+      "sha256": "ebf3d4339c7726b2a9db1b3564efdde8365cf054ff2528d696c33ad43e2ee36d"
     },
     {
       "path": "include/cell/midi_devices.hpp",
@@ -1000,8 +1300,8 @@
     },
     {
       "path": "include/cell/midi_tools.hpp",
-      "bytes": 2795,
-      "sha256": "bad5d0f9bc24e36c38e0772c2712fd93856e6e0016367735bb18e1d8d5347901"
+      "bytes": 3344,
+      "sha256": "67f530dcb4885a894c7c95b48b2805b0d64ed77dcfd7624a306f0d3b1f062489"
     },
     {
       "path": "include/cell/mono_reference.hpp",
@@ -1009,9 +1309,14 @@
       "sha256": "03ca68884243852b7a024a3ba4b90747863d8460baaad81ab86f9178ff333efc"
     },
     {
+      "path": "include/cell/musical_timeline.hpp",
+      "bytes": 2511,
+      "sha256": "f99a8e4834043bbf2b107866c7cd14490ea2a89ed10e4b2893758d76539b5059"
+    },
+    {
       "path": "include/cell/network_audio.hpp",
-      "bytes": 3738,
-      "sha256": "0b1deb7028782619e313d81a679689813bfb8da3310d859b8aff371ad3f99b33"
+      "bytes": 4035,
+      "sha256": "a447f07bb6157a3944f23c25f4a9045b6fe18fced71c5afd435bdd89e2e5daab"
     },
     {
       "path": "include/cell/network_audio_clock.hpp",
@@ -1025,8 +1330,8 @@
     },
     {
       "path": "include/cell/network_audio_receiver.hpp",
-      "bytes": 5020,
-      "sha256": "8f1e29782245faf92a20509401ad7082a1859bbc97de2c6aaae24e8af4e6d95a"
+      "bytes": 5080,
+      "sha256": "7ec1823adbdd18866b8b967db82493097d95e644d4787eb75ca9c98a906a314d"
     },
     {
       "path": "include/cell/network_audio_reorder.hpp",
@@ -1035,8 +1340,13 @@
     },
     {
       "path": "include/cell/network_audio_sender.hpp",
-      "bytes": 2517,
-      "sha256": "442f7a967187c9ef5d7ca28a29716da38e962cc21a21e2e655cca72543f5266d"
+      "bytes": 2865,
+      "sha256": "fe6cc20c34e46d6b3913c032d136fec2de4edcefde346b73a909255da4d58a5c"
+    },
+    {
+      "path": "include/cell/network_audio_session.hpp",
+      "bytes": 1865,
+      "sha256": "962f28c2b93a250c734066f4174eaf5a99cb2f4dc256abd3add4decb701ef5e4"
     },
     {
       "path": "include/cell/operation_ack.hpp",
@@ -1054,6 +1364,11 @@
       "sha256": "16f3d4f4034b2c24b02022f74f69268cbb664be9f60659af2fa22d20d2fe2817"
     },
     {
+      "path": "include/cell/parameter_controller.hpp",
+      "bytes": 8366,
+      "sha256": "86ab61634242ac945bdd5bfdbef95d6f43c08e5ad90cf9a403df09ddf0561196"
+    },
+    {
       "path": "include/cell/parameter_restore.hpp",
       "bytes": 1101,
       "sha256": "c383473bbd4fa39c49be549fc2aa5c4138ffedc9a347908a97b8be881221c860"
@@ -1065,8 +1380,8 @@
     },
     {
       "path": "include/cell/parameters.hpp",
-      "bytes": 10589,
-      "sha256": "2ae615318a4a29d89038e3f14871d8922a54b77b85cb0057dd853359dbd4ac93"
+      "bytes": 10746,
+      "sha256": "38e12a1019b948889acda3d9b1a43f799a16033e9144f94d33e7e6cb74c2c91a"
     },
     {
       "path": "include/cell/percussion.hpp",
@@ -1084,9 +1399,14 @@
       "sha256": "8c68480e585f739ac6db930d3a2cb07f75eb329fd2eb18e6817587163ce4a0de"
     },
     {
+      "path": "include/cell/pitch_shift.hpp",
+      "bytes": 26218,
+      "sha256": "364ce4610596a4fcac3a277130a27d9b3e54e52a025ca6de1e01bf3b2170ae52"
+    },
+    {
       "path": "include/cell/plugin.hpp",
-      "bytes": 11763,
-      "sha256": "916e1cbd9626438aa274fc924293621800fa9f7e815604b8b9800aa6a47cf9eb"
+      "bytes": 14928,
+      "sha256": "741460d588254565589755c35c958195c72e90cc99f37293f5d8e1b787c74081"
     },
     {
       "path": "include/cell/polyphase.hpp",
@@ -1105,8 +1425,8 @@
     },
     {
       "path": "include/cell/portable_graph.hpp",
-      "bytes": 12249,
-      "sha256": "6fe14ba320693cace17999d8edd3383dc8732e71840e3748e9cf39ba710899ea"
+      "bytes": 12867,
+      "sha256": "a2e9922b41418373f594a56f5ce0e10148a5e5e5febf2cf4c2c13a5bb1a33383"
     },
     {
       "path": "include/cell/prepared_exchange.hpp",
@@ -1159,9 +1479,19 @@
       "sha256": "4d6594120fdbe770d4273e0ad9debbbc25a00d2b11fdb7e8401bb9e181ff1e8c"
     },
     {
+      "path": "include/cell/session_link.hpp",
+      "bytes": 1902,
+      "sha256": "609aca7f9a85a98d3a15984a4635522d63a4001e4ffc992759386ea8fae89684"
+    },
+    {
+      "path": "include/cell/session_scalar.hpp",
+      "bytes": 1014,
+      "sha256": "13942754423a1ce98ba5312324b33e46b6774a0341e594ffeb2f75a7841db2b6"
+    },
+    {
       "path": "include/cell/smf.hpp",
-      "bytes": 1379,
-      "sha256": "703b0e61fd7b5c9990771799f5504cc34e2acdeaad5bcff67722ad8a6e405f36"
+      "bytes": 1653,
+      "sha256": "dc94e6dfc283b2dbaddc2640a959a36e7fff52e7a59b13a04c56476e8a2ba921"
     },
     {
       "path": "include/cell/state_migration.hpp",
@@ -1230,8 +1560,8 @@
     },
     {
       "path": "include/cell/ui.hpp",
-      "bytes": 11389,
-      "sha256": "d224af92f002ecebed142c6c653a07eead41aaf78ff7531c1e346425a90f236e"
+      "bytes": 12136,
+      "sha256": "fdf38c5c8f886a589a493244d47950c26a15c07648f4cafbb34921cb0e27bfa7"
     },
     {
       "path": "include/cell/ui_components.hpp",
@@ -1254,14 +1584,49 @@
       "sha256": "9075dd4bc2b75a290c743de5b8826da4c1e7264b45f36b552a28c1f5dd64b1de"
     },
     {
+      "path": "include/cell/ui_palette.hpp",
+      "bytes": 1545,
+      "sha256": "797bcc64e3638d5724a0598eb2ee485d938863cd57c9b663edcd6c16af216649"
+    },
+    {
       "path": "include/cell/ui_scaling.hpp",
       "bytes": 2397,
       "sha256": "b7fdcd030e935ad487afb4f7a3d400bb23052df3cd17497338d7450870d1cf22"
     },
     {
+      "path": "include/cell/ui_skin_scene.hpp",
+      "bytes": 1996,
+      "sha256": "4adfd6e35f7202e538a014b9fc96335a5735eb4803a9da6dc7cafa2927fb5a91"
+    },
+    {
+      "path": "include/cell/ui_sliced_artwork.hpp",
+      "bytes": 960,
+      "sha256": "f5d5a6c1b19591320a19cb012463f8505ae95c1761fbb18ad40c79237ec5f6ce"
+    },
+    {
+      "path": "include/cell/ui_theme.hpp",
+      "bytes": 14359,
+      "sha256": "98e31269457a78156436fa0c47007a5e132e1c84ac17728c178ef481d989c278"
+    },
+    {
+      "path": "include/cell/ui_theme_editor.hpp",
+      "bytes": 23692,
+      "sha256": "328e5947356351f498b4d7c89d76e9593f2a935e5667da6d87403c6d8e2932e0"
+    },
+    {
+      "path": "include/cell/ui_theme_library.hpp",
+      "bytes": 6097,
+      "sha256": "ed5569c82c6e1490a062e93af714f3cf50f50622d50ebccd062a27aa092bfbc7"
+    },
+    {
       "path": "include/cell/ui_values.hpp",
       "bytes": 4264,
       "sha256": "ed71b8a40f6832255234d1888f5589b8b13eaa12db2420879c91924be0d7fe75"
+    },
+    {
+      "path": "include/cell/ump_device_queue.hpp",
+      "bytes": 4379,
+      "sha256": "40a9de8fb2113d38c6e018226cc2ab10c4be32b3408fab0695cfdbaca45c94b0"
     },
     {
       "path": "include/cell/unicode.hpp",
@@ -1295,18 +1660,18 @@
     },
     {
       "path": "include/cell/web_meter.hpp",
-      "bytes": 3102,
-      "sha256": "876af596bccb5cc1db37f906ea5d43957bf470e40b334fdc8d264140f769b874"
+      "bytes": 6622,
+      "sha256": "89edba806dab6f59e786b965e2623a018d43e6f92af1d4c45fa8a2ba074d9126"
     },
     {
       "path": "include/cell/web_parameter_bridge.hpp",
-      "bytes": 15689,
-      "sha256": "9b02f184a8a2051484402be6f101a530c30fb088ddf6d5637fd1ba020651d2c0"
+      "bytes": 32723,
+      "sha256": "9ce38376b9e98fcc2c319f9861f7b4d0c5942e8462dd8e2b29a594bbc765d3a1"
     },
     {
       "path": "include/cell/webview.hpp",
-      "bytes": 2663,
-      "sha256": "a8716ec9229076f312d1aced56780901c9bce717df321204a20a9bcb54b4a4fd"
+      "bytes": 2998,
+      "sha256": "40204662c5630ee32625473276dbe7ce61ac7ffe726b8fd9a57827257ebed347"
     },
     {
       "path": "include/cell/widgets/component.hpp",
@@ -1350,8 +1715,8 @@
     },
     {
       "path": "include/cell/wrapper.hpp",
-      "bytes": 4226,
-      "sha256": "bdf200f19cdee5ec02750e55629ffd213567b9af1fe13cd0181381993a5e064d"
+      "bytes": 4338,
+      "sha256": "9a28871cb6b42621283fc0d4d0cc8a963549774d0b55f5aa038054abb30eb987"
     },
     {
       "path": "include/cell/xml.hpp",
@@ -1387,6 +1752,11 @@
       "path": "src/action_history.cpp",
       "bytes": 3934,
       "sha256": "cc4df95a10ae00629ea9daec6dbc14a16d1bc375741df9bfbcaab2a97641ba9b"
+    },
+    {
+      "path": "src/android_ump.cpp",
+      "bytes": 2323,
+      "sha256": "8a5bae8697371d38f5adfc9bc87213ef62aaa78bbd5991abcf274013d9bf8dab"
     },
     {
       "path": "src/ara/source_reader.cpp",
@@ -1430,8 +1800,8 @@
     },
     {
       "path": "src/file.cpp",
-      "bytes": 19090,
-      "sha256": "596d29c6af4b07ffe2ab386fdf3e25c767ea4aa9d00d1c691efb39ba89c423bb"
+      "bytes": 19482,
+      "sha256": "de3561d3db3df0dab1316f7d57f54c2475c50d30b8c82cf93498f03b5a542f40"
     },
     {
       "path": "src/file_streams.cpp",
@@ -1440,33 +1810,33 @@
     },
     {
       "path": "src/files.cpp",
-      "bytes": 11990,
-      "sha256": "823bd5d54a25b404786b1a981c885918cd030386894fa3e7179a33903d681afa"
+      "bytes": 12212,
+      "sha256": "190ec806aeab52514bf56e255f62238919b07005e119cfe727c05a0ed5887936"
     },
     {
       "path": "src/formats/aax.cpp",
-      "bytes": 33439,
-      "sha256": "661dd5365c11ddc84e6cae3763333c5a74d55b958470f974d8891e24c1c8af69"
+      "bytes": 33489,
+      "sha256": "54e79f6ff5a1b8febfdcbba373cb661993932e8a4b978080029d1f99f44f1757"
     },
     {
       "path": "src/formats/android_designer.cpp",
-      "bytes": 8887,
-      "sha256": "1d2d1abe9e071fe390a3469184c942419da84a06f39bbcc3a6cb84e327291c03"
+      "bytes": 9043,
+      "sha256": "e22988b61fdc8c4ff4956e0154c8b2cc677c1c18aee8cf70ca4350931a1344cf"
     },
     {
       "path": "src/formats/au.cpp",
-      "bytes": 17722,
-      "sha256": "93b73f8626e012cb9f95346ef582ddda749bd961611e123ff02133f76b07ac29"
+      "bytes": 18112,
+      "sha256": "7a58cdc360853687b9102f3c8fdf93862007e4f702d51cf99b5abe806beb7709"
     },
     {
       "path": "src/formats/au_editor.hpp",
-      "bytes": 1071,
-      "sha256": "260f67c08817c4eb2484e67013bdf9f2727dc4b79f98e596115a34eb258069d5"
+      "bytes": 992,
+      "sha256": "9565857b35320139b53490297212054d7e7f655668937012265397ca710bc7e6"
     },
     {
       "path": "src/formats/au_editor.mm",
-      "bytes": 12393,
-      "sha256": "72cff6dd84957622547039a7d8fce72731e40c52471a434bce0e1175012de69b"
+      "bytes": 12542,
+      "sha256": "b9e928cb7a0050fda732be9f08d891ba9972f158b62b2bfc6ccc3e7d9d874b37"
     },
     {
       "path": "src/formats/audio_effect.hpp",
@@ -1475,13 +1845,13 @@
     },
     {
       "path": "src/formats/auv3.mm",
-      "bytes": 43166,
-      "sha256": "30b4d6655329dd9660b84ffe6da5c743557d8addaf7f027797b00608038e8e1a"
+      "bytes": 47037,
+      "sha256": "19719a4f89435f9c6a12392c9551fca3c9e8d49c83642d2013ea6869b1a06a6f"
     },
     {
       "path": "src/formats/auv3_automation.hpp",
-      "bytes": 7111,
-      "sha256": "b6520b1bd81bba7ba3067c0f01e433048a872ad7a2cc7bce7ec186307f6e1046"
+      "bytes": 7001,
+      "sha256": "02b45e0b568457965aa54448540013de41425baca09d234049478b16f8cc783d"
     },
     {
       "path": "src/formats/auv3_editor.mm",
@@ -1495,13 +1865,33 @@
     },
     {
       "path": "src/formats/clap.cpp",
-      "bytes": 52313,
-      "sha256": "d4d6a5a4024a61ff4e797020de3d962cbb6c0bc7577e98db0a7b0fbbc4c7ecc2"
+      "bytes": 83213,
+      "sha256": "b5c9a6d0ca12761bc7e64dce9740b45ed7a8e8fce600752ed820e7d6434ab6ad"
+    },
+    {
+      "path": "src/formats/clap_designer_live.hpp",
+      "bytes": 6905,
+      "sha256": "2632546c27b65ddfb7b36de7e098fa1ba834f0160c2f0ec2892bf2db1ccb2e2d"
+    },
+    {
+      "path": "src/formats/clap_trace.hpp",
+      "bytes": 4335,
+      "sha256": "1e2aaf83ed53806a5c9a0c46c184f5066bc8d8f22f35f384c67ed9c73b705111"
+    },
+    {
+      "path": "src/formats/clap_trace_capture.hpp",
+      "bytes": 7012,
+      "sha256": "e322f53d166c65c67d185d1cce7762054540974263c142d240a432bae4e1c8e4"
     },
     {
       "path": "src/formats/cocoa_web_editor.hpp",
       "bytes": 1402,
       "sha256": "e94cb9ea7964c324c99214ad00a766cea2c2d4dfe1df2868de1533d65e5f72bb"
+    },
+    {
+      "path": "src/formats/jsfx.cpp",
+      "bytes": 18252,
+      "sha256": "742cce58be7ffb5391742587ac97ce9714b2fe5cd203dfebb0c609755b32c938"
     },
     {
       "path": "src/formats/ladspa.cpp",
@@ -1530,13 +1920,18 @@
     },
     {
       "path": "src/formats/vst2.cpp",
-      "bytes": 21076,
-      "sha256": "1ca6acc6bf9777392061cde7accff9888017afbce33092f88612483fb90b3c8b"
+      "bytes": 21121,
+      "sha256": "6e3028ce09887de48ba55a0b8891849acb99fff981d3eae47cb9ce9d54d3f15b"
+    },
+    {
+      "path": "src/formats/vst2_abi.hpp",
+      "bytes": 5089,
+      "sha256": "01736e0aaa10c67da95fbe2f43b211891e974bdf9bbfc7bb909884fce1bf0f00"
     },
     {
       "path": "src/formats/vst3.cpp",
-      "bytes": 78690,
-      "sha256": "86c764f91f9db9d1acb5665a7baee4dcf3555c9d043d5dc3d3a6aa7a457add6f"
+      "bytes": 91250,
+      "sha256": "244520bd3baeb816e092a769e5d693480fc971caf35eab25bc33dd26b6ad7760"
     },
     {
       "path": "src/formats/webview2_plugin.hpp",
@@ -1550,8 +1945,8 @@
     },
     {
       "path": "src/graph_project.cpp",
-      "bytes": 15703,
-      "sha256": "dcaef910dd8fc227cc464ad86f0e5cbeabdc62fbd863771677aef43f154e2572"
+      "bytes": 30655,
+      "sha256": "a7c336c020c2f16ca2e2d5fb0f8f39c21a202833f4fdb93edf984ef34e2f6204"
     },
     {
       "path": "src/graphics_effects.cpp",
@@ -1570,8 +1965,8 @@
     },
     {
       "path": "src/json.cpp",
-      "bytes": 12096,
-      "sha256": "19811c60be163d53b58e91ab110f21f4de080e12fc6fdfc2bc97b36d202dfd66"
+      "bytes": 12269,
+      "sha256": "603586243b1ffcee3bc40700fda31d0353134215d514d2fd08afec611e01b5e5"
     },
     {
       "path": "src/ksp.cpp",
@@ -1595,8 +1990,8 @@
     },
     {
       "path": "src/midi_devices.cpp",
-      "bytes": 17876,
-      "sha256": "1d3258aae304815262fb818e3d008f4c58e23e6d2077149815282fd50bb96e2b"
+      "bytes": 17932,
+      "sha256": "2537005f8910f34414759f21ea73a544ae29f18051dbf4af72db460daa731eb8"
     },
     {
       "path": "src/midi_message.cpp",
@@ -1605,8 +2000,18 @@
     },
     {
       "path": "src/midi_tools.cpp",
-      "bytes": 10374,
-      "sha256": "d68651a64dc0541d73a6d11366e86eb4d74ab2fa403f88721bc9195090704de9"
+      "bytes": 11365,
+      "sha256": "89494366538c6f864552467e91a331be2f2c67556a3000406d3ebcaf6dc5c9fe"
+    },
+    {
+      "path": "src/musical_timeline.cpp",
+      "bytes": 12299,
+      "sha256": "7cb41d7b196909c5fa3264ac02bce2e126bd7153e8607910899ac5f3cbb45ce3"
+    },
+    {
+      "path": "src/network_audio_session.cpp",
+      "bytes": 13526,
+      "sha256": "1c8c3eccddf7d3d9dc38015197060895c8926f50eb32f83a312dc70002b0bd00"
     },
     {
       "path": "src/pitch_detection.cpp",
@@ -1615,8 +2020,8 @@
     },
     {
       "path": "src/plugin.cpp",
-      "bytes": 16305,
-      "sha256": "437d18fe21c8e1353f92fc18221c9d53ffbb858010fc05dcd89a8f6602b178a2"
+      "bytes": 22063,
+      "sha256": "dbaffd9e351de850f332030838f72e13fbb7aafd323da8a44dceea5caf20148d"
     },
     {
       "path": "src/pooled_file.cpp",
@@ -1625,8 +2030,8 @@
     },
     {
       "path": "src/portable_graph.cpp",
-      "bytes": 65161,
-      "sha256": "b8dc9ebf1c6d740905a5494e98a3453cd6edac98864869644e1b276f925c5242"
+      "bytes": 70815,
+      "sha256": "491889c07781bbf3df1c39191fdfa67b6257cd17e2862fa9710cb434a5b000ca"
     },
     {
       "path": "src/process.cpp",
@@ -1639,9 +2044,14 @@
       "sha256": "1c09467661c1e5036b58271ba29a7f8aec382ea2fc867705f026d9a8fd253692"
     },
     {
+      "path": "src/session_link.cpp",
+      "bytes": 8331,
+      "sha256": "cfabc992a29bc04c85da406a3903f01268ae6fbcd8e11bb745698c984377c816"
+    },
+    {
       "path": "src/smf.cpp",
-      "bytes": 13679,
-      "sha256": "b1bdb8363b53f32c2eb0ae2acf409a69b3e3dd4a6cab99a46c8c823e268edba3"
+      "bytes": 17073,
+      "sha256": "106fe2720cc0319504947528d47019fa1007cabf45c5e67fe35b91fc3d6d0153"
     },
     {
       "path": "src/state_migration.cpp",
@@ -1680,8 +2090,8 @@
     },
     {
       "path": "src/ui/canvas.cpp",
-      "bytes": 23240,
-      "sha256": "42159354d684132eb5d82264fdcdf376c107c86968c64c506f0dcbee1c544f4a"
+      "bytes": 32168,
+      "sha256": "6e0786a2f20d09af86812917a4b867e62f769264760fb458b93e0cc8715676da"
     },
     {
       "path": "src/ui/effects.cpp",
@@ -1717,6 +2127,11 @@
       "path": "src/ui/platform_transfer_windows.cpp",
       "bytes": 11660,
       "sha256": "33c7c230d4d42c040178cd530b6a33a119defbdedc319f7ffe4f2d3e6fd131ff"
+    },
+    {
+      "path": "src/ui/skin_scene.cpp",
+      "bytes": 59373,
+      "sha256": "339bb2d351d529c812f95fa5d3e4ca56a9ee82032d2df620fe4413fd3672c378"
     },
     {
       "path": "src/ui/timeline.cpp",
@@ -1800,33 +2215,33 @@
     },
     {
       "path": "src/webview/internal.hpp",
-      "bytes": 1141,
-      "sha256": "7e5cde574e4b81fd9d35ba9ac7b283bdd644f7619e7319c2f6272703e0cb73a0"
+      "bytes": 1309,
+      "sha256": "863ddb2ed58ca722fd7c58cfa225be98d1fc59caabff930d4e50d7512f29605d"
     },
     {
       "path": "src/webview/linux.cpp",
-      "bytes": 14188,
-      "sha256": "a2f21d780c022e93f61fb4c60d04c850f60d1badd8802be8f48876e55cc4f9d6"
+      "bytes": 21560,
+      "sha256": "7c84c8956496b8a5245a7a35bd0324d33f37e96ef50dd3a51fb06c085a5c25b3"
     },
     {
       "path": "src/webview/macos.mm",
-      "bytes": 8447,
-      "sha256": "43d2d586f61e69a3fd9d102ab9f98b1e593c48bae59daa936c8b1fdc59ff563e"
+      "bytes": 10928,
+      "sha256": "193724113a6ae931b27365a7ce0a9f7f754219ffde16c55263b7041c25985bc4"
     },
     {
       "path": "src/webview/webview.cpp",
-      "bytes": 5051,
-      "sha256": "5ad6acca245449f5b89f086d927d432c21cbce4faca7f6455bf72898dd94ccbe"
+      "bytes": 7278,
+      "sha256": "81a55987952d86373d16bf7575eea59b6f0d1d6d42e4c1203d6f0515b0d2682a"
     },
     {
       "path": "src/webview/windows.cpp",
-      "bytes": 19456,
-      "sha256": "e32a6d88878fec4ee1ba468b1dc391a960538a02011dfc880f6305ed5d4b2bf0"
+      "bytes": 21965,
+      "sha256": "bcfac3e321daeae821a86aece64d8f64be293b00df286203af0b209c8daf7214"
     },
     {
       "path": "src/wrappers/runtime.cpp",
-      "bytes": 14798,
-      "sha256": "21a7a8bdaf5f4abfe5629f44fd73390c1eb7a17b243d1d81be05949bb6275f64"
+      "bytes": 16082,
+      "sha256": "ecee970535acf4eb6d99b97e2ff4246975be5e417ef7abdc3fed77ee049d838d"
     },
     {
       "path": "src/xml.cpp",
@@ -1847,6 +2262,11 @@
       "path": "tests/analysis_lease_tests.cpp",
       "bytes": 2330,
       "sha256": "805a5d6ae5b21a16a874904339f1d0150bfab75771be058d2a376990cb09c49c"
+    },
+    {
+      "path": "tests/android_expression_tests.cpp",
+      "bytes": 1817,
+      "sha256": "f150294debbe4ee5d5bf13737b83940a882e7e785660ece15aa8afcb17366fc8"
     },
     {
       "path": "tests/android_graph/GraphRendererSmoke.java",
@@ -1900,13 +2320,18 @@
     },
     {
       "path": "tests/convolution_tests.cpp",
-      "bytes": 4412,
-      "sha256": "c9534daef6ed4d9893c2377ee449d130af614a4ec5fce1036042e9b93c49879f"
+      "bytes": 4427,
+      "sha256": "c63c67b72873c8a6cab1f4746006681e953ddde310ddd9b2eed93192b35be72f"
     },
     {
       "path": "tests/dispatch_tests.cpp",
       "bytes": 1757,
       "sha256": "e97216006c637a15a7f90432920c97659236fa54bfc320d6b547cc24ed6be54e"
+    },
+    {
+      "path": "tests/expressive_performance.hpp",
+      "bytes": 2359,
+      "sha256": "d0101b8ffc13017f0331ff7bca1cd77976ee6783588568cff56f1a871701e819"
     },
     {
       "path": "tests/file_dialog_tests.cpp",
@@ -1945,8 +2370,8 @@
     },
     {
       "path": "tests/graph_project_tests.cpp",
-      "bytes": 12448,
-      "sha256": "8172a1fdffa10a5d42dc4e16ccac20e1cbd3d7b5beab719c22aea74c9b988f7c"
+      "bytes": 21298,
+      "sha256": "9d18980189e54483d5bc7c403f9ecd6930b5632c1b9bcde690bdee7542010684"
     },
     {
       "path": "tests/graphics_effects_tests.cpp",
@@ -1970,8 +2395,8 @@
     },
     {
       "path": "tests/json_tests.cpp",
-      "bytes": 4017,
-      "sha256": "330bccb38cf6bfc0be716d921351df2ba81dd812f6a942ef69126916d4515fae"
+      "bytes": 4823,
+      "sha256": "117289e94160bb46aa7945fb9b509b778d4373282f482afc548d2ee0d285752a"
     },
     {
       "path": "tests/ksp_tests.cpp",
@@ -1994,6 +2419,11 @@
       "sha256": "a7931b0970d41ee105cf5bb2889999983313bb79302d9a480ae7d593a2bf5231"
     },
     {
+      "path": "tests/level_meter_tests.cpp",
+      "bytes": 5135,
+      "sha256": "f78e7fb0e132f2d3eccf7dce3ecab4ac4df1c4a82db607fb41bed3fe041dcaf2"
+    },
+    {
       "path": "tests/localization_tests.cpp",
       "bytes": 4529,
       "sha256": "9ab585a43cd14263c6284cfff4def90ce860667628ea729dd683f433b715d546"
@@ -2005,8 +2435,8 @@
     },
     {
       "path": "tests/midi_delivery_tests.cpp",
-      "bytes": 3344,
-      "sha256": "a3a31e04b5f29192800707eb5ec430b5e9ab3788634afa0ed13ac8050c1a6417"
+      "bytes": 6852,
+      "sha256": "f8708a5a29da772f9cca02d11d3f48b9afea11b306f4662f51d8ad8837db3f26"
     },
     {
       "path": "tests/midi_devices_tests.cpp",
@@ -2034,6 +2464,11 @@
       "sha256": "4f609f87db06a3089482fed78f0830ea96f2788753dc366c6180e6eff588ba27"
     },
     {
+      "path": "tests/musical_timeline_tests.cpp",
+      "bytes": 10056,
+      "sha256": "0ec5cec1ae28375cb0e99ad0ad5870f9c41c6ccabafcde7d12793e703f2eb3e6"
+    },
+    {
       "path": "tests/native_control_contract_tests.cpp",
       "bytes": 5363,
       "sha256": "8982a4b7b4f0961a208dc33bc95a9c434ce10098a28a8bcbf3155e2e22fea26e"
@@ -2045,8 +2480,8 @@
     },
     {
       "path": "tests/native_file_tests.cpp",
-      "bytes": 6705,
-      "sha256": "b90b387a34a744693dc28179d74f51e387b342c07d051ac6b2cc1671b5bc4729"
+      "bytes": 7020,
+      "sha256": "0bda97b563b2562242600f08bc08349780bf972474c52569e79d7b3e04ec0cbc"
     },
     {
       "path": "tests/native_windows_window_tests.cpp",
@@ -2057,6 +2492,11 @@
       "path": "tests/native_x11_window_tests.cpp",
       "bytes": 6418,
       "sha256": "239a4644db276129b3d04a0db9886eebcd461a5bed3b3967922bcbb3837c3947"
+    },
+    {
+      "path": "tests/network_audio_session_tests.cpp",
+      "bytes": 10304,
+      "sha256": "abe1117f69e2969775f91f9c4edc7d7bb8116ae24d96e101658138d459baafc4"
     },
     {
       "path": "tests/network_audio_tests.cpp",
@@ -2070,8 +2510,8 @@
     },
     {
       "path": "tests/parameter_hooks_tests.cpp",
-      "bytes": 4473,
-      "sha256": "2b6618a9d98f25746d3ca0e541db61fe846faf3ffee931d8d9207e648521c982"
+      "bytes": 5029,
+      "sha256": "ffde9b7f4c95ff77a4a32ebca9ba10a41045483505986899f57673a5ec406a24"
     },
     {
       "path": "tests/parameter_timeline_tests.cpp",
@@ -2089,6 +2529,11 @@
       "sha256": "e11a25e98e6da22694d38a65527b67c53ee9fe82dfdf6a6f98e48e04399c4f6f"
     },
     {
+      "path": "tests/pitch_shift_tests.cpp",
+      "bytes": 10177,
+      "sha256": "4f2f290336eb89a2ca4f60c0cbff462bb101ab09e63d76960d50766894087a64"
+    },
+    {
       "path": "tests/pooled_file_tests.cpp",
       "bytes": 8297,
       "sha256": "ccea48c0edc57d973d50a27ef921b3a0e5d1decd4f4e3ee51439e8404429d3a2"
@@ -2100,8 +2545,8 @@
     },
     {
       "path": "tests/portable_graph_tests.cpp",
-      "bytes": 71210,
-      "sha256": "a3f2e646b0302f6fb2aa11b8c4380c88cf6359910946b143768bed9bd2cf919e"
+      "bytes": 71370,
+      "sha256": "95ea214797f17d63ad3f041f75d97d19966bb1738406567e8657c47b718c03ea"
     },
     {
       "path": "tests/prepared_exchange_transition_tests.cpp",
@@ -2205,13 +2650,13 @@
     },
     {
       "path": "tests/sdk_transport_consumer/CMakeLists.txt",
-      "bytes": 5008,
-      "sha256": "cbf2e00bb739f82e8b374cd0bab4076b6132b3fbcc5e1abb4504a69c6a346dd2"
+      "bytes": 6451,
+      "sha256": "9d8b3bbbd16b87857eb56bc7ebe434a34e6df72cd6e12026854e5de20dba3b41"
     },
     {
       "path": "tests/sdk_transport_consumer/auv3_host.mm",
-      "bytes": 31174,
-      "sha256": "1be0e17d35bbb7ae3f22cc571d7d709d52992fce43c14bc8e87a99da6d13e6e7"
+      "bytes": 37819,
+      "sha256": "ba2f0704045aa4202b5b47f9a0cb493023c1e89dd9aac7b5ded24811fe01ed0c"
     },
     {
       "path": "tests/sdk_transport_consumer/auv3_instrument_host.mm",
@@ -2224,14 +2669,34 @@
       "sha256": "dc6156af3d481d2d31498175c32bb63ef1584dcbcb80b045d46880aee30b9b71"
     },
     {
+      "path": "tests/sdk_transport_consumer/editor-assets/meter.svg",
+      "bytes": 113,
+      "sha256": "cef5c8b791fda6d01bc723204bf163f234a4d37b460f3e3394bcb9003b0e4dbb"
+    },
+    {
+      "path": "tests/sdk_transport_consumer/editor.html",
+      "bytes": 2450,
+      "sha256": "0837416a3d2dee9cf9bab404b11fe9abc14b9749765ad668df7e1a99f2a569ea"
+    },
+    {
+      "path": "tests/sdk_transport_consumer/editor_bindings.hpp",
+      "bytes": 258,
+      "sha256": "e7b3c9d2da8684b738881f4f146b45ba1a8dc741b33013111436d20aa4082768"
+    },
+    {
+      "path": "tests/sdk_transport_consumer/editor_host.cpp",
+      "bytes": 9495,
+      "sha256": "4e2a97d181a4c0c0e20eaf9ef1adcfa3e8d4aaa03ff0f31aa620b2c1524cb9bd"
+    },
+    {
       "path": "tests/sdk_transport_consumer/host.cpp",
-      "bytes": 35373,
-      "sha256": "44377b93118403059aadeee68231603f8ce78b38f77cd47749a7fb48a1441e7e"
+      "bytes": 58337,
+      "sha256": "9ab75385c4a9790ebaaf40b083dd0f9009a8681a39d029e95ad1f1b3c447f4c0"
     },
     {
       "path": "tests/sdk_transport_consumer/processor.cpp",
-      "bytes": 3402,
-      "sha256": "c8268ce5bf813e6900e4bf47b369e3b99fb6accc26bee1cc30cb58aa0b4dc33f"
+      "bytes": 7848,
+      "sha256": "2cb31ff4551c1426f56b7aa31a3482b8cc4af2b682f3f99e1a6ae36a9f0e5ee9"
     },
     {
       "path": "tests/sdk_trg_consumer/CMakeLists.txt",
@@ -2242,6 +2707,31 @@
       "path": "tests/service_tests.cpp",
       "bytes": 14676,
       "sha256": "49bffd64327e17a5a231944ba7fd4e4f55e66f27d5678be872e2bcf5afe7682f"
+    },
+    {
+      "path": "tests/session_compatibility/CMakeLists.txt",
+      "bytes": 1560,
+      "sha256": "c8004de132d161987df66f4e40cfbb038abc566c7eba0861610ea4a24a5e801e"
+    },
+    {
+      "path": "tests/session_compatibility/baseline.json",
+      "bytes": 78,
+      "sha256": "8ff9823a073bcf5de97c3a46123ec1b37ab4c06aba488bbf243aac2e314c0ce8"
+    },
+    {
+      "path": "tests/session_compatibility/qualify.py",
+      "bytes": 6497,
+      "sha256": "40c5671ef3dac6df2bdac94988c792fc2ab8bea7587b18caca6cd0bd2decf1b1"
+    },
+    {
+      "path": "tests/session_compatibility/session.cpp",
+      "bytes": 15392,
+      "sha256": "26a0411200275c8e91bf789b9edda85ebcd0932f34ed1175f35937aec557f302"
+    },
+    {
+      "path": "tests/session_link_tests.cpp",
+      "bytes": 6299,
+      "sha256": "ef0e2e67bd872fbaf2d5b4ae000c65e443ae8ce9cd9132cebe571f796b34d1cb"
     },
     {
       "path": "tests/smf_tests.cpp",
@@ -2269,24 +2759,49 @@
       "sha256": "213b780d3aee6066123024a20e429d494abbfb1d61679d9bdaa4a24ee3b60bbb"
     },
     {
+      "path": "tests/test_cell_release.py",
+      "bytes": 4291,
+      "sha256": "a9356f430bb0bc7feb152dd49c43da0cbb9d167dd0ecfaa93bea8b2dfb957525"
+    },
+    {
+      "path": "tests/test_doctor_clap.py",
+      "bytes": 2884,
+      "sha256": "30c7f27a42a9e4ea5750e66be78a5f30053dec0b715d5ad05e80ce60fe535fbd"
+    },
+    {
+      "path": "tests/test_embed_jsfx.py",
+      "bytes": 5449,
+      "sha256": "e0b98fa5c9956b44dba4cbb794396919185f49c5dcd28fe8494503f1bc86c02e"
+    },
+    {
+      "path": "tests/test_embed_lua.py",
+      "bytes": 2245,
+      "sha256": "c0018bdbfa02a6dc7dcb3f39a354806992096673796b3bfe31c74bf6cd0426ef"
+    },
+    {
       "path": "tests/test_framework_package.py",
-      "bytes": 10758,
-      "sha256": "12648422cef10b568581fa7c7994da7a688c82d499992323316ded2d19c12d0a"
+      "bytes": 11694,
+      "sha256": "684a401a5cfdabd533eb851be533802b348723e2fb95add76191e0b4c768de46"
     },
     {
       "path": "tests/test_network_audio_devices.py",
-      "bytes": 16217,
-      "sha256": "4660ea1015476e4b3932e369e0d95dd0c7ca348c258ab53765b54141a99b3f77"
+      "bytes": 20037,
+      "sha256": "4abf9d0988f02c86939bef351cb71f2c3c8856fe989f308a02a8449b61bbd570"
     },
     {
       "path": "tests/test_network_audio_wave.py",
-      "bytes": 16654,
-      "sha256": "bef72929d713fe65a82aba8a6d791ed1dd3ed849c2633ff8807c1b7197c19e5a"
+      "bytes": 17156,
+      "sha256": "16d2a199b1c6d80597d8ce8994e990acafac5efad37ed852a9b67ab0f2427d1d"
+    },
+    {
+      "path": "tests/test_portable_archive_cli.py",
+      "bytes": 2977,
+      "sha256": "62fa2d170ac430e7d1eae0040aa582b709390f5ed0cbabb89fe4880c3332ad49"
     },
     {
       "path": "tests/test_project_generator.py",
-      "bytes": 10116,
-      "sha256": "09adcba058822b0e9cea57f8932d98483cdbf2917690c042a1db1c3c984096d3"
+      "bytes": 11738,
+      "sha256": "c260ad67badb4b08c6e2dff2f55281ebff24b058c0ebcc031735ee57e6a5f887"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -2325,13 +2840,13 @@
     },
     {
       "path": "tests/ui_designer_browser_tests.cjs",
-      "bytes": 100284,
-      "sha256": "302e6890929cb04ae956f2b8790a7569b61ccbd1c48a3af5ee04cd9ab97732f9"
+      "bytes": 142479,
+      "sha256": "bc7cf4d9493cecb74e55d14d09f36f76e873d38b2243cd498d47314eb110956b"
     },
     {
       "path": "tests/ui_designer_model_tests.cjs",
-      "bytes": 19685,
-      "sha256": "46cac2df16130a543e7f7e8b14ed0c06a1c5625cb075ee9e9dca613ef21c2180"
+      "bytes": 35079,
+      "sha256": "b5403362fa8b3854bcf25f1bdefdb48b649c3b23570a0c1c5d17fd3a715a73d5"
     },
     {
       "path": "tests/ui_effects_tests.cpp",
@@ -2342,6 +2857,16 @@
       "path": "tests/ui_scaling_tests.cpp",
       "bytes": 16363,
       "sha256": "92ff4392a02410ebf514ed620c77421b12d6329257f0bf3a24e9e35c13a5b3d7"
+    },
+    {
+      "path": "tests/ui_skin_scene_tests.cpp",
+      "bytes": 9599,
+      "sha256": "fba7aa08e106355a2c1cfb0c764c138377d927c1130f910f700ec6f53c6d6c6f"
+    },
+    {
+      "path": "tests/ui_theme_tests.cpp",
+      "bytes": 10974,
+      "sha256": "6997ff68f1766793461b6b81736172873ddcea952ee6127ed2d5ccd57f2bdbb2"
     },
     {
       "path": "tests/utility_tests.cpp",
@@ -2355,8 +2880,8 @@
     },
     {
       "path": "tests/vst2_host.cpp",
-      "bytes": 5799,
-      "sha256": "f373fa87548393d7e3abcdcb6db48f23307be2255c2b661e7ef4c717fe392359"
+      "bytes": 6587,
+      "sha256": "5902c29133be1956e362f9a87b86ae708de52b257f3435e9639e83b374e457df"
     },
     {
       "path": "tests/vst3_cocoa_editor.mm",
@@ -2380,8 +2905,8 @@
     },
     {
       "path": "tests/web_parameter_bridge_tests.cpp",
-      "bytes": 11410,
-      "sha256": "6909dd96edcb1015117a5853cba2258dabe36bee930e3d64b7dd248f6abd993f"
+      "bytes": 29947,
+      "sha256": "4bbced3bbd9d759672d6a529b09b1b7944dad4a00c59eb8e9ef5ba0b9097247d"
     },
     {
       "path": "tests/webview_contract_tests.cpp",
@@ -2415,8 +2940,8 @@
     },
     {
       "path": "tests/wrapper_runtime_tests.cpp",
-      "bytes": 15729,
-      "sha256": "cf06bcd615e9e85e65c5b1251b0a2437e2c2145e524da463d8d207480edb7d6d"
+      "bytes": 18185,
+      "sha256": "4f4994fcfd5f91049e58b46aa2af8bf369f9c649c28d78c88e13677727271827"
     },
     {
       "path": "tests/x11_visual_tests.cpp",
@@ -2427,6 +2952,356 @@
       "path": "tests/xml_tests.cpp",
       "bytes": 4448,
       "sha256": "e2abb5fd6517e473aa9888544853421e76693a095707d2f79182f4ee247f32bd"
+    },
+    {
+      "path": "third_party/clap/LICENSE",
+      "bytes": 1072,
+      "sha256": "ced49f9ef950277afdb56199369ea6e8165ebfdbfbb37ebfe1827e0de892088d"
+    },
+    {
+      "path": "third_party/clap/UPSTREAM",
+      "bytes": 106,
+      "sha256": "afb2139863d52c4b6e1da9bf74c2d8cb1593ef8760541548124ab0be06dedf14"
+    },
+    {
+      "path": "third_party/clap/include/clap/all.h",
+      "bytes": 832,
+      "sha256": "0f2b5d5ec3007443fa35dd6e9b22f44986d5bb011ebb73849cd87776e5f8b22a"
+    },
+    {
+      "path": "third_party/clap/include/clap/audio-buffer.h",
+      "bytes": 1083,
+      "sha256": "efe1d90ba87499fc8f930d9c9c86157e023bede2c6ade01a20de6d2dfef3828e"
+    },
+    {
+      "path": "third_party/clap/include/clap/clap.h",
+      "bytes": 2213,
+      "sha256": "a92456f80610d3be34e0c037b448619cd10e18291d7ea82c9b4c0900c39b669c"
+    },
+    {
+      "path": "third_party/clap/include/clap/color.h",
+      "bytes": 305,
+      "sha256": "acc184298ff9987e90c214e7998110b4bdb4b7d8e56d6a7a6f5ef0832713f6ca"
+    },
+    {
+      "path": "third_party/clap/include/clap/entry.h",
+      "bytes": 6476,
+      "sha256": "ef6b40a61a5aaf3bf3c1473da43aba65d247c7cc1c4dd580d076b258d784a604"
+    },
+    {
+      "path": "third_party/clap/include/clap/events.h",
+      "bytes": 14777,
+      "sha256": "681c975f9b4fc1efd54988911d5520a18c29b79133993c54e3abb1b8fc488b9c"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/ambisonic.h",
+      "bytes": 1972,
+      "sha256": "eabed521abc0677c750937c729c904e302576e7b3890e64a4b27831ea6be7b65"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/audio-ports-activation.h",
+      "bytes": 2578,
+      "sha256": "44ccd8668bfb2badd6c9538dc7135ccdb69d000c0a1990bc580808b95567a8c2"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/audio-ports-config.h",
+      "bytes": 4019,
+      "sha256": "4fea079dd1ac5e2638a697bf045af54a407190078914956dc1aec24796853c83"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/audio-ports.h",
+      "bytes": 4108,
+      "sha256": "560d41cd2985772f1ef0c7720537ebd2b9b1298fa8e82bc8d0665b154cd6405a"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/configurable-audio-ports.h",
+      "bytes": 2349,
+      "sha256": "32fd49778f25988bcd11c78cadd31cab032bb4ddcf0b6dd10c85129ef3cbda12"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/context-menu.h",
+      "bytes": 6034,
+      "sha256": "9e235a77132a2eb3121a94d97b7fbc5924d52be6f1f67505d358764b32112223"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/background-activation.h",
+      "bytes": 1710,
+      "sha256": "3a02cf4c9521ecf356e25848b721d76c456b953515fdbbe16300658e5f6ae493"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/background-progress.h",
+      "bytes": 1608,
+      "sha256": "f9dd0f528461dedf48aaae34686e9b91264920e38b0c5cb3ec8ed87d4c8e5b1b"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/background-state-context.h",
+      "bytes": 1787,
+      "sha256": "1765d5cd5f7586e640fef198fdb808094c9d8fed8a7e3eed07a5eb5aff611fe1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/extensible-audio-ports.h",
+      "bytes": 1205,
+      "sha256": "dcce635ec4c8202f82058f3682a6c8bfe78a7545092d3be88b247196eaeed918"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/flush-events.h",
+      "bytes": 1600,
+      "sha256": "aab8a0cbde25dcd57143327e6c3675c7eaedd00cafe8b0c0eb48e2b7d5ac4944"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/gain-adjustment-metering.h",
+      "bytes": 1279,
+      "sha256": "ea4177b7363bbf2ae87c7b30d8cb8aa14aa0febbfae6ddbaeec6ed42bc08ad51"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/mini-curve-display.h",
+      "bytes": 6311,
+      "sha256": "e93371a0fdfa10eff539fe0efde1567ee3a8d5c0468e67f6269777d3ab5cdda6"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/octave-number.h",
+      "bytes": 1125,
+      "sha256": "612ee7516034dd25338a983b5ef3d55ebc18ee9043dc1693442cf12fad71e292"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/param-hovered.h",
+      "bytes": 874,
+      "sha256": "8eb4849cdbc9498d856d6c5da3232026e7ca28edac4b42ead24bfe5d46821b3d"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/params-origin.h",
+      "bytes": 2339,
+      "sha256": "828be0657d52f6ec6264dd45f1d2fdfee62479c63c70809d0276827d676af34f"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/project-location.h",
+      "bytes": 3539,
+      "sha256": "5f09ac2806fad93fbd40273d777f066ec2a4d2384e27b9d1ac4dd9e33396e3b1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/resource-directory.h",
+      "bytes": 3874,
+      "sha256": "7276929113825a3b23d97ddbd03ad2ba1e41d4332ccd97d9478e543652661150"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/scratch-memory.h",
+      "bytes": 3606,
+      "sha256": "186f42db66fd4107fe4b84e25d0e37066efcf90aaa7eb099a8303305dd5867d1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/transport-control.h",
+      "bytes": 2401,
+      "sha256": "0e9861258818b51b37e576de6398601e567942a2e368e0c3b033f231dd50577d"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/triggers.h",
+      "bytes": 4317,
+      "sha256": "5576da586a679c0b72eb87665b832d64f5d17940d347300c85edaaccab4c4dd1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/tuning.h",
+      "bytes": 2685,
+      "sha256": "7a7979f8abcd7875a6708189d35bb337253b42d350a52bc56c4a0cde285f2b9b"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/undo.h",
+      "bytes": 9304,
+      "sha256": "6d88258bdbd1c42008b4c606490c24cf437db36db754ee0804f9ace1c1712308"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/draft/webview.h",
+      "bytes": 3586,
+      "sha256": "c7d0a1d4ef8869b993d93512365b4fdf39a2b28451c8f0812f89d1ce4f26acb2"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/event-registry.h",
+      "bytes": 596,
+      "sha256": "a673ac102f7af52a18886aa53f218d0fbe8381de745679efa6676eb55c81a9b6"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/gui.h",
+      "bytes": 10064,
+      "sha256": "489c27e5147e3faa19046a86b50fc439ee1d08f45dcd803637f1c30c62dfbc1e"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/latency.h",
+      "bytes": 719,
+      "sha256": "a6ab271c2287817bb5f35a010876c3344357da7d9c380e31ce627949f90e9746"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/log.h",
+      "bytes": 744,
+      "sha256": "4c7a28368df3412a1b44b42188f7b4b25920c52a08fd4b525799a7e76f72263c"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/note-name.h",
+      "bytes": 984,
+      "sha256": "fac02f93927b0e37d0d662d35233b9293a1aced5854d445c37cd11b1985d26d0"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/note-ports.h",
+      "bytes": 2659,
+      "sha256": "0bc144d3b41d0495a2f007abba80bcdf31ad0d76b144245d4344386132463fcf"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/param-indication.h",
+      "bytes": 3098,
+      "sha256": "b60023659350452c61f24017adba5507c9b182f63088ef28862ba0be224cc5a5"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/params.h",
+      "bytes": 16632,
+      "sha256": "aeeb42ac04847f4664ffdea4dea88e637ff6ce1f687d70a44b9f254582a0d29e"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/posix-fd-support.h",
+      "bytes": 1586,
+      "sha256": "713bff1fc10ad29b13c43dd800d92bf9f6aa3e5ee699498a722bd9a5332f42a6"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/preset-load.h",
+      "bytes": 2082,
+      "sha256": "687437dd7eddd9294f625064beb16eb7fb06efab5bc6d26f6e1d262e0f7f106a"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/remote-controls.h",
+      "bytes": 2752,
+      "sha256": "704cd78099ca5f773d0a35081881a5fbfc07ece820f6406eb47fe74c1264e8f1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/render.h",
+      "bytes": 1152,
+      "sha256": "04d36c03bdcc63fd79edb023e9afe3dd02e3e6d9360dd43bc24f33c9c7bb62ba"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/state-context.h",
+      "bytes": 2680,
+      "sha256": "de392a8a7a7616c3e1016e2854578419c0ef6a0f3501a6536225185cb0a566f6"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/state.h",
+      "bytes": 1528,
+      "sha256": "616450227a2e4fa7de0a0c7f8d2e6ef7f7f6ab4f346aca06ad927a391a9b0001"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/surround.h",
+      "bytes": 3582,
+      "sha256": "5dc476e2a3eac9224b01e918840d091f829c3fa70144d4c40ca7ce5e24860739"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/tail.h",
+      "bytes": 599,
+      "sha256": "5cd612fc32a292e0e5f0868cb34a1ca4f3a68336ec1d4b47c8b33190236cff06"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/thread-check.h",
+      "bytes": 4197,
+      "sha256": "0b14e4ff86e4ab10ba46a4b3f644cfcacacede2122b5b4dc1a91b6e3855891d1"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/thread-pool.h",
+      "bytes": 2179,
+      "sha256": "670f90d6a0da76fece9b3e0c1bbb8e1b03325da53f9a3fc1e5116afc414b89d5"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/timer-support.h",
+      "bytes": 851,
+      "sha256": "f3a3cbf10495be51706efb81305e8b319860d2bcdca1fae0d8e42dc14320a26c"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/track-info.h",
+      "bytes": 2201,
+      "sha256": "5ff9f735240b0d7ada1479b36daa961ded9cc892de56600039034053289f84d4"
+    },
+    {
+      "path": "third_party/clap/include/clap/ext/voice-info.h",
+      "bytes": 1849,
+      "sha256": "b7c1f6fe01007f582bdc360f66e44e64dbf1c7b90737f63abf08f50a27d92617"
+    },
+    {
+      "path": "third_party/clap/include/clap/factory/draft/plugin-invalidation.h",
+      "bytes": 1771,
+      "sha256": "aa6c6275a1cc5c4f66ae0c476c046e7397225fd1bcd2623e3f136e44184ee64c"
+    },
+    {
+      "path": "third_party/clap/include/clap/factory/draft/plugin-state-converter.h",
+      "bytes": 4234,
+      "sha256": "88cb6215d4e79f9ad0f1dc9a430ddd0ae8489280e5bfad17430720d934d36633"
+    },
+    {
+      "path": "third_party/clap/include/clap/factory/plugin-factory.h",
+      "bytes": 1738,
+      "sha256": "10024390809a13ed3f758ddd10ae1beded43dbee3ce1acc090ffa73730a98301"
+    },
+    {
+      "path": "third_party/clap/include/clap/factory/preset-discovery.h",
+      "bytes": 15605,
+      "sha256": "50fa2ade36f2ec1f0a19ded5708226114295bc96de45c2342a579cb6b4b9ab27"
+    },
+    {
+      "path": "third_party/clap/include/clap/fixedpoint.h",
+      "bytes": 466,
+      "sha256": "58f50936f9539e39b1cf01dfe70f9e95f179c9d730fa6686fbb490b6a7769e8a"
+    },
+    {
+      "path": "third_party/clap/include/clap/host.h",
+      "bytes": 2152,
+      "sha256": "2cfb8845f53f6f04cc69b7714afad7fd2c3b92728f268cbad9ebc2d7d055db7c"
+    },
+    {
+      "path": "third_party/clap/include/clap/id.h",
+      "bytes": 161,
+      "sha256": "7c8cdeea37bdcc4df1be83473fd42712e1b005c45cb64d5b1fde2f892a182ea4"
+    },
+    {
+      "path": "third_party/clap/include/clap/plugin-features.h",
+      "bytes": 2883,
+      "sha256": "99aff972b7d887ba1bb7370e776373f8500f5b5b9f8f698e60374fd4ce01cc23"
+    },
+    {
+      "path": "third_party/clap/include/clap/plugin.h",
+      "bytes": 5128,
+      "sha256": "d2a178137349749eb1dd9c1d6a437300309044626dcc14b0f6e31995f1c5f25b"
+    },
+    {
+      "path": "third_party/clap/include/clap/private/macros.h",
+      "bytes": 1149,
+      "sha256": "861b57a204da34542413c021110dc4740f3dd27bc7a1f6ba3619092c7fd90b17"
+    },
+    {
+      "path": "third_party/clap/include/clap/private/std.h",
+      "bytes": 217,
+      "sha256": "6e489536d32a059a7f27ccf3c2833e3e09f16336c1aa77d9101c714e70053011"
+    },
+    {
+      "path": "third_party/clap/include/clap/process.h",
+      "bytes": 2194,
+      "sha256": "93132a2dc8c3ce7073c652ae0c9fa386bebb5ce23408a95a77842d2d85bae0a2"
+    },
+    {
+      "path": "third_party/clap/include/clap/stream.h",
+      "bytes": 1248,
+      "sha256": "bec9b7c95007ec729a668697d9e0637d0cea57eb767504de5744dbce6741957f"
+    },
+    {
+      "path": "third_party/clap/include/clap/string-sizes.h",
+      "bytes": 461,
+      "sha256": "e8ebc287f05c3f068788f27b2db4bfd5727b252e8cc806064cb3dce7eb608b27"
+    },
+    {
+      "path": "third_party/clap/include/clap/timestamp.h",
+      "bytes": 313,
+      "sha256": "848e362e19c388dd088c0b2de682be08be628082079a77b2652722296c060acc"
+    },
+    {
+      "path": "third_party/clap/include/clap/universal-plugin-id.h",
+      "bytes": 818,
+      "sha256": "f25fd6e0479d9f0e0ec54a8e573bbba380d89db18322e51f0de91382624f45ad"
+    },
+    {
+      "path": "third_party/clap/include/clap/version.h",
+      "bytes": 1506,
+      "sha256": "fb9f4863d4e636d07cfb16d661a3f54794347e5cb6952f3d402227ad306eb0a0"
     },
     {
       "path": "third_party/sndfile/COPYING",
@@ -2465,13 +3340,38 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 17729,
-      "sha256": "4b89dd2547a995e3a1a0267f2835b690719025327d20388a9076e93cbb3e6c55"
+      "bytes": 45869,
+      "sha256": "57898b8cd213dd3312f4326e13027fcc8478a557f851eb6baa70c5a76593b917"
+    },
+    {
+      "path": "tools/cell_release.py",
+      "bytes": 11013,
+      "sha256": "9606bbf3b113ec3f0622e8f36b36a442257a4a524af4085e7a3de102d2d85575"
+    },
+    {
+      "path": "tools/clap_session.hpp",
+      "bytes": 7423,
+      "sha256": "f8d0fe671689eea4dd3f660ef1924146c825cc992289d7e72d37582f2468719f"
+    },
+    {
+      "path": "tools/doctor_clap.cpp",
+      "bytes": 25790,
+      "sha256": "79fe38426226476f1365624d23c51f8954d4fd70a50ac04bfc2e672fca6c46ab"
+    },
+    {
+      "path": "tools/embed_jsfx.py",
+      "bytes": 15226,
+      "sha256": "5e10e51a5b5940ef74854fe23a252969a798077e0c54bd9757d895ff824d6d94"
+    },
+    {
+      "path": "tools/embed_lua.py",
+      "bytes": 11524,
+      "sha256": "384aeff52bf71bcfff567ad73fb1f0ce9034b17c161712abfab6cd0d9c89c816"
     },
     {
       "path": "tools/embed_resource.py",
-      "bytes": 801,
-      "sha256": "35d8d220d48b8df3c8756d9f46c41ed6cf5c3c19c2c19a82aca65ffbf8bc015f"
+      "bytes": 2508,
+      "sha256": "76ea58f328ec7d3e183ef5618b2ebd098beeeeac282274f5b7822c1a197bdbde"
     },
     {
       "path": "tools/generate_unicode_case.py",
@@ -2480,28 +3380,33 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 17242,
-      "sha256": "9d53818136945c14b132b9867b9983db04db1c4cb797bee3c50f6ca22a6f8cea"
+      "bytes": 21261,
+      "sha256": "fda6953e00cb765ededc7429bb86003994cb2e7897baa62cfa21b755249e0637"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 16471,
-      "sha256": "fe9878e3d8acd27ea967f78d01fce40ee70391a527b18f03f43b33ac8c8fed86"
+      "bytes": 19388,
+      "sha256": "c20921430eb2c3867a5474111863b9c0603e97571f803277e1825a72b7d65f17"
     },
     {
       "path": "tools/project/README.md",
-      "bytes": 5856,
-      "sha256": "d0ac0a57d1d1afd97211e3093a7e5904596a3da1b9cee26681ac17a28128550d"
+      "bytes": 6619,
+      "sha256": "3a035f2282e64763ec9af1742235dac1d6758017a5bbf709e7ad69b1216e601b"
     },
     {
       "path": "tools/project/check_au_bundle.py",
-      "bytes": 5296,
-      "sha256": "17ca2c93909571a5d6f64468a23402c9a76fee958adfb4c6754c9dba31932053"
+      "bytes": 5482,
+      "sha256": "6b27cb63cc4bd79c60fb8206cf781fe1dbbe691d105ef2bd9f217e0641daf706"
     },
     {
       "path": "tools/project/github-ci.yml",
       "bytes": 1157,
       "sha256": "7ff1697885ef1ec14bb1307aa55a7ce6e2e1a217cbb692ce43c859c2716befa1"
+    },
+    {
+      "path": "tools/project/open-in-reaper.lua",
+      "bytes": 1794,
+      "sha256": "9627cf94fea6dea8c5af8500c8a5aea6e3016ea7d634a1baffa25bd368c0bf9e"
     },
     {
       "path": "tools/project/parameter-ids.tsv",
@@ -2552,6 +3457,11 @@
       "path": "tools/qualify_reaper.py",
       "bytes": 14915,
       "sha256": "1558f1ed36834737f93975329af8e6c43dcc33e1c8d0e419fa71df4512e37603"
+    },
+    {
+      "path": "tools/release_clap.cpp",
+      "bytes": 25577,
+      "sha256": "1e7052346f4d829bb1359eb26e5c6a649fb9dc9acab1cc55417be01be7b4d975"
     }
   ]
 }

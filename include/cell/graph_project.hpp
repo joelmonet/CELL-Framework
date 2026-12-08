@@ -6,22 +6,60 @@
 
 namespace cell::graph {
 
-struct Project {
-    Document graph;
-    std::shared_ptr<audio::AudioFileReader> source;
+class ProjectArchive;
+
+struct RenderTolerance {
+    double maximumAbsolute{};
+    double maximumRms{};
 };
 
-// Worker-thread operations. A project owns one graph and the original bytes
-// of one compatible native WAVE source. Creation publishes exclusively.
-// Keep source files stable during packing and project files stable while open.
+struct Project {
+    Project(Document, std::shared_ptr<audio::AudioFileReader>,
+            std::shared_ptr<const ProjectArchive> = {});
+
+    Document graph;
+    std::shared_ptr<audio::AudioFileReader> source;
+
+    // Verified manifest and logical aliases from the archive as opened.
+    // A directly constructed Project has no archive and returns empty views.
+    std::string_view manifest() const noexcept;
+    RenderTolerance renderTolerance() const noexcept;
+    std::string_view assetDigest(std::string_view name) const noexcept;
+    std::unique_ptr<InputStream> openAsset(std::string_view sha256) const;
+
+private:
+    std::shared_ptr<const ProjectArchive> archive_;
+    friend void saveProjectWithGraph(const File&, const File&, const Document&, const audio::FileWorkCheck&);
+};
+
+struct NamedAsset {
+    std::string name;
+    File file;
+};
+
+struct ProjectOptions {
+    // Optional source tag or commit identifying the build that packed the project.
+    std::string producerRevision;
+    std::span<const NamedAsset> assets;
+    RenderTolerance tolerance{};
+};
+
+// Worker-thread operations. New archives embed a native WAVE source and
+// optional supporting assets. Keep files stable while packing or opened.
 void saveProject(const File& destination, const Document&, const File& wave,
                  const audio::FileWorkCheck& = {});
-// Verify the original archive and publish a new project with the replacement
-// graph and a byte-for-byte copy of the embedded WAVE.
+void saveProjectWithAssets(const File& destination, const Document&, const File& wave,
+                           const ProjectOptions&, const audio::FileWorkCheck& = {});
+// Publish a revision preserving verified assets. A changed graph detaches
+// the reserved "reference" alias because it describes the previous render.
 void saveProjectWithGraph(const File& destination, const File& project, const Document& replacement,
                           const audio::FileWorkCheck& = {});
 Project openProject(const File&, const audio::FileWorkCheck& = {});
-// Verify the complete archive and publish the untouched WAVE bytes exclusively.
+// Verify the archive's graph, asset and render identities against a separately
+// retained trusted manifest. Throws if either document is invalid or differs.
+void verifyProjectManifest(const Project&, std::string_view trustedManifest);
+void extractProjectAsset(const File& project, std::string_view sha256, const File& destination,
+                         const audio::FileWorkCheck& = {});
 void extractProjectWave(const File& project, const File& destination,
                         const audio::FileWorkCheck& = {});
 
@@ -45,6 +83,8 @@ void renderProject(const Project&, const File& destination, const audio::FileWor
 // A positive tolerance is an absolute per-sample threshold.
 RenderComparison compareProjectRender(const Project&, audio::AudioFileReader& reference,
                                       double tolerance = 0, const audio::FileWorkCheck& = {});
+// Compare against the embedded reference and apply the archive's peak and RMS limits.
+RenderComparison compareProjectReference(const Project&, const audio::FileWorkCheck& = {});
 
 struct RenderBlockTiming {
     std::int64_t firstFrame;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 #include <cell/midi.hpp>
+#include <cell/musical_timeline.hpp>
 
 namespace cell::midi {
 struct ControllerMap {
@@ -32,6 +33,9 @@ public:
     void reset()noexcept;
     void requestPanic()noexcept{panic_=true;}
     bool process(std::uint32_t frames,std::span<const MidiEvent>,Output&,const Transport& = {})noexcept;
+    // Opt in to key-aware note mapping at the project's absolute sample.
+    bool processInKey(std::uint32_t frames, std::span<const MidiEvent>, Output&,
+                      const MusicalTimeline&, std::uint64_t sample, const Transport& = {}) noexcept;
     ToolsStats stats()const noexcept{return stats_;}
 private:
     static constexpr std::uint16_t none=0xffff;
@@ -39,13 +43,15 @@ private:
     void clear()noexcept;
     bool panic(Output&,std::uint32_t)noexcept;
     bool send(Output&,std::uint32_t,unsigned,unsigned,unsigned,unsigned=3)noexcept;
-    bool noteOn(const MidiEvent&,Output&)noexcept;
+    bool noteOn(const MidiEvent&,Output&,const MusicalTimeline::Key*)noexcept;
     bool noteOff(unsigned key,unsigned velocity,std::uint32_t,Output&)noexcept;
-    bool message(const MidiEvent&,Output&)noexcept;
+    bool message(const MidiEvent&,Output&,const MusicalTimeline*,std::uint64_t)noexcept;
+    bool processBlock(std::uint32_t, std::span<const MidiEvent>, Output&, const Transport&,
+                      const MusicalTimeline*, std::uint64_t) noexcept;
     bool releaseChannel(unsigned,std::uint32_t,Output&)noexcept;
     unsigned destination(unsigned)const noexcept;
     std::uint16_t destinations(unsigned)const noexcept;
-    int pitch(int)const noexcept;
+    int pitch(int,const MusicalTimeline::Key*)const noexcept;
     ToolsConfig config_{};ToolsStats stats_{};
     std::array<Voice,voices> voices_{};std::array<std::uint16_t,2048> heads_{},tails_{},owners_{};
     std::array<std::array<std::uint16_t,16>,16> channelOwners_{};

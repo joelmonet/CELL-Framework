@@ -21,6 +21,7 @@ commercial licenses.
 | Working examples and designs for new products | [IMPLEMENTATIONS.md](IMPLEMENTATIONS.md) |
 | Create a standalone, plug-in, or mobile project | [PROJECT-GENERATOR.md](PROJECT-GENERATOR.md) |
 | Portable processing graph and sample-timed brightness automation | [PORTABLE-GRAPH.md](PORTABLE-GRAPH.md) |
+| Transpose prepared audio with its duration and sample origin preserved | [PITCH-SHIFT.md](PITCH-SHIFT.md) |
 | Why choose Cell; comparison and tradeoffs | [FRAMEWORK-COMPARISON.md](FRAMEWORK-COMPARISON.md) |
 | Optional original system-WebView integration | [WEBVIEW.md](WEBVIEW.md) |
 | Optional visual analysis that expires when polling stops | [ANALYSIS-LEASE.md](ANALYSIS-LEASE.md) |
@@ -55,7 +56,7 @@ commercial licenses.
 - Original CPU blur/shadow/glow effects, bounded LRU caches and DPI-aware layers.
 - Optional system-browser hosting through WebView2, WKWebView and WebKitGTK,
   plus an explicit parameter/gesture bridge. Browser work stays outside audio.
-- CLAP/VST3 adapter sources and build helpers, a VST2.4 prototype, and an AAX
+- CLAP/VST3 adapter sources and build helpers, experimental VST2.4 compatibility, and an AAX
   Native build path. AAX uses a separately supplied SDK and explicit product
   IDs, with Linux link and export smoke coverage.
 - Optional native audio-device I/O and direct ARA source-access services.
@@ -165,13 +166,20 @@ guess byte order from a displayed GUID. New-product deterministic IDs must not
 replace existing identities. State migration also needs actual original chunks,
 assets and routing checks; matching the plugin name alone is insufficient.
 
-VST2.4 requires the original SDK, license and explicit `VST2_ID`. AAX requires
-the Avid SDK, matching library, explicit manufacturer/product/type/chunk IDs,
-native host tests and applicable signing. Their source adapters are prototypes;
-see [wrappers.json](wrappers.json). No proprietary SDK or signing service is
-included.
+For deprecated hosts, set `VST2_EXPERIMENTAL` and an explicit `VST2_ID`
+to build the [experimental VST2.4 compatibility adapter](VST2-EXPERIMENTAL.md).
+Developers with the original SDK can supply it using `VST2_SDK`.
+AAX requires the Avid SDK, matching library, explicit
+manufacturer/product/type/chunk IDs, native host tests and applicable signing.
+
+Use the [JSFX conversion guide](JSFX-CONVERSION.md) to package a self-contained
+EEL2 or numeric Lua effect with the native wrappers. The [REAPER JSFX Session Link bridge](JSFX-SESSION-LINK.md)
+connects JSFX running inside REAPER to other CELL plug-ins.
 
 ## Threading and ownership
+
+Use [session links](SESSION-LINKS.md) to pass an envelope, meter, or control
+snapshot between participating plug-in instances.
 
 The audio callback receives prepared buffers, parameter/MIDI events and
 transport. It must not allocate, access files/network, wait on locks or destroy

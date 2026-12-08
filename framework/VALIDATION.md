@@ -135,7 +135,7 @@ source manifest hashes and command logs used for the final checks.
 | macOS browser backend | Original WKWebView source included; explicit main-thread ownership, retained parent and delegate cleanup. | No Apple compile/runtime test executed in this environment. |
 | Example and packaging | Installed consumer checks physical fractional values and begin/value/end host edits; source package CRC/hash/allow-list checks pass. | See accompanying records for final extracted/relocated consumer checks; examples are not complete production applications. |
 | Existing graphics effects | r36 immutable records include 66 Linux groups, focused Windows-under-Wine checks, sanitizer and external consumer evidence. | Historical results are tied to r36. There is no new GPU Canvas backend or comparative whole-plugin performance result. |
-| Format adapters | Existing CLAP/VST3 Linux generic consumer evidence documented in wrappers.json; product Windows/Linux VST3 evidence is separate. | VST2/AAX remain prototypes; broad host, multi-bus and native platform qualification remains work. |
+| Format adapters | Existing CLAP/VST3 Linux generic consumer evidence documented in wrappers.json. VST2 has a dedicated experimental host probe. | Qualification inside legacy hosts such as OBS and broad native platform testing remain open. |
 
 The release records should distinguish compilation, contract tests, native
 browser tests and native DAW/hardware tests. An implementation's presence does

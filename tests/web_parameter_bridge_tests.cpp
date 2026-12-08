@@ -1,4 +1,5 @@
 #include <cell/web_parameter_bridge.hpp>
+#include <cell/parameter_controller.hpp>
 #include <cell/web_meter.hpp>
 #include <iostream>
 #include <thread>
@@ -6,6 +7,70 @@ using namespace cell;
 namespace {
 void check(bool v,const char* text){if(!v)throw std::runtime_error(text);}
 class Gain final:public Processor{void prepare(const ProcessSpec&)override{}void reset()noexcept override{}void process(AudioBlock<float>,const ParameterBank&,const Transport&,std::span<const MidiEvent>)noexcept override{}};
+
+void hardwareController() {
+    using Controller = midi::ParameterController;
+    using Mode = Controller::Mode;
+    using Result = Controller::Result;
+    constexpr auto gain = stableId("gain"), mode = stableId("mode");
+    const std::array<Parameter, 2> fields{{
+        {gain, "gain", "Gain", "", 0, 1, .5},
+        {mode, "mode", "Mode", "", 0, 3, 1, 1}
+    }};
+    PluginDescriptor descriptor{"cell.controller.test", "Controller test", "Cell", "1", 2, fields};
+    Engine engine(descriptor, std::make_unique<Gain>());
+    engine.prepare(48000, 64);
+    ControlSession controls(engine);
+    const std::array allowed{gain};
+    web::ParameterBridge editor(engine, allowed, true, {}, {}, &controls);
+    Controller fader(controls, gain, {.mode = Mode::pickup});
+    check(fader.takeFeedback() == 64 && !fader.takeFeedback(), "Controller feedback did not deduplicate");
+    fader.beginTouch();
+    check(fader.move(.1) == Result::waitingForPickup && fader.move(.25) == Result::waitingForPickup &&
+          !controls.isEditing(gain) && engine.parameters().get(gain) == .5,
+          "Pickup moved a recalled value before crossing it");
+    check(fader.move(.6) == Result::applied && fader.move(.8) == Result::applied &&
+          controls.isEditing(gain) && fader.endTouch(), "Hardware gesture did not follow the fader");
+    check(fader.takeFeedback() == 102 && editor.apply(R"({"type":"undo-parameter"})") &&
+          engine.parameters().get(gain) == .5 && fader.takeFeedback() == 64,
+          "Designer could not undo the whole fader gesture or refresh feedback");
+
+    check(fader.move(.4) == Result::waitingForPickup && engine.parameters().set(gain, .7) &&
+          fader.move(.9) == Result::waitingForPickup && fader.move(.69) == Result::applied,
+          "Automation allowed pickup to cross using a stale input position");
+    fader.beginTouch();
+    check(fader.move(.75) == Result::applied && engine.parameters().set(gain, .3) &&
+          fader.takeFeedback() == 38 && !controls.isEditing(gain) && fader.move(.9) == Result::waitingForPickup &&
+          fader.reset() && !controls.canUndo(), "Automation did not interrupt the controller's held gesture");
+
+    Controller absolute(controls, gain, {.minimum = .25, .maximum = .75});
+    check(editor.apply(R"({"type":"begin","key":"gain"})") && absolute.move(1) == Result::busy &&
+          editor.apply(R"({"type":"end","key":"gain"})") && absolute.move(1) == Result::applied &&
+          engine.parameters().get(gain) == .75 && absolute.takeFeedback() == 127,
+          "Hardware write stole a Designer gesture or ignored the mapped range");
+
+    Controller encoder(controls, mode, {.mode = Mode::relative});
+    check(encoder.move(1) == Result::applied && engine.parameters().get(mode) == 2 &&
+          encoder.move(-1) == Result::applied && engine.parameters().get(mode) == 1 &&
+          encoder.move(0) == Result::unchanged && encoder.move(.5) == Result::invalid &&
+          encoder.move(127) == Result::applied && engine.parameters().get(mode) == 3 &&
+          encoder.move(1) == Result::unchanged, "Relative controller did not advance and clamp detents");
+
+    const auto midi1 = MidiEvent{0, {0xb2, 7, 64}, 3};
+    check(!absolute.receiveCc(midi1, {1, 7}) && !absolute.receiveCc(midi1, {2, 8}) &&
+          absolute.receiveCc(midi1, {2, 7}) == Result::applied, "MIDI 1 CC was routed to the wrong control");
+    const auto ump = MidiEvent::universalPacket(0, std::array{0x43b20700u, 0x87654321u});
+    check(!absolute.receiveCc(ump, {2, 7, 0}) && absolute.receiveCc(ump, {2, 7, 3}) == Result::applied &&
+          engine.parameters().get(gain) == std::lerp(.25, .75, 0x87654321u / 4294967295.0),
+          "MIDI 2 hardware control lost its group or full resolution");
+    check(encoder.receiveCc({0, {0xb2, 7, 127}, 3}, {2, 7}) == Result::applied &&
+          encoder.receiveCc({0, {0xb2, 7, 63}, 3}, {2, 7, 0, Controller::EncoderEncoding::binaryOffset}) == Result::applied &&
+          encoder.receiveCc({0, {0xb2, 7, 65}, 3}, {2, 7, 0, Controller::EncoderEncoding::signMagnitude}) == Result::applied &&
+          engine.parameters().get(mode) == 0, "Relative CC conventions did not move by one detent");
+
+    Controller missing(controls, UINT32_MAX, {});
+    check(missing.move(.4) == Result::unavailable && !missing.takeFeedback(), "Missing control was exposed");
+}
 
 class Librarian final : public Processor, public ParameterPresentationSource, public EditorStatusSource,
                          public WritableProgramMemory, public StateExtension, public web::ActionTarget {
@@ -135,10 +200,13 @@ void magicstompBridge() {
 }
 }
 int main(){try{
+    hardwareController();
     magicstompBridge();
     const std::array<Parameter,2> fields{{{stableId("gain"),"gain","Gain","dB",-60,12,0,.1},{stableId("private"),"private","Hidden","",0,1,0,1}}};
     PluginDescriptor descriptor{"cell.web.test","Web test","Cell","1",2,fields};Engine engine(descriptor,std::make_unique<Gain>());engine.prepare(48000,64);
-    const std::array allowed{stableId("gain")};web::ParameterBridge bridge(engine,allowed);
+    const std::array allowed{stableId("gain")};
+    ControlSession shared(engine);
+    web::ParameterBridge bridge(engine, allowed, true, {}, {}, &shared);
     const auto before=json::read(bridge.snapshot());check(before["parameters"].array()->size()==1,"bridge exported unlisted parameters");
     {
         const std::array watched{stableId("gain"), stableId("private")};
@@ -166,6 +234,39 @@ int main(){try{
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-9})")&&engine.parameters().get(stableId("gain"))==-9,"web plain value");
     for(auto text:{R"({"type":"parameter","key":"private","value":1})",R"({"type":"parameter","key":"gain","value":100})",R"({"type":"parameter","key":"gain","value":null})",R"({"type":"parameter","key":"gain","value":-8.1234})",R"({"type":"loadFile","key":"gain","value":0})","{bad}"})check(!bridge.apply(text)&&engine.parameters().get(stableId("gain"))==-9,"invalid/unlisted bridge request changed a value");
     check(bridge.apply(R"({"type":"end","key":"gain"})")&&bridge.activeGestures()==0,"web end gesture");
+    // A controller mixer and the Designer use the same gesture and history.
+    auto& controls = bridge.controls();
+    check(&controls == &shared, "Designer did not attach to the hardware session");
+    const auto view = controls.describe(allowed[0]);
+    check(view && view->presentation.field.unit == "dB" && view->value == -9 &&
+          !controls.describe(UINT32_MAX), "Controller metadata differed from Designer metadata");
+    check(controls.undo() && engine.parameters().get(allowed[0]) == 0,
+          "Controller could not undo a Designer gesture");
+    check(*json::read(bridge.snapshot())["controlHistory"]["redo"].boolean() &&
+          bridge.apply(R"({"type":"redo-parameter"})") && engine.parameters().get(allowed[0]) == -9,
+          "Designer could not redo the shared gesture");
+    check(controls.begin(allowed[0]) && controls.setNormalized(allowed[0], .5) &&
+          !bridge.apply(R"({"type":"undo-parameter"})") &&
+          !bridge.apply(R"({"type":"parameter","key":"gain","value":-2})") &&
+          controls.setPresented(allowed[0], -6) && controls.end(allowed[0]),
+          "Controller could not complete a continuous gesture");
+    check(bridge.apply(R"({"type":"undo-parameter"})") && engine.parameters().get(allowed[0]) == -9 &&
+          controls.canRedo(), "The continuous hardware gesture did not undo in one step");
+    check(engine.parameters().set(allowed[0], -8) && !controls.redo() &&
+          engine.parameters().get(allowed[0]) == -8, "Undo history overwrote a host edit");
+    controls.clearHistory();
+    check(!controls.canUndo() && !controls.canRedo(), "Clearing history retained stale edits");
+    const auto other = stableId("private");
+    check(controls.setNormalized(other, 0) && controls.canUndo() &&
+          !bridge.apply(R"({"type":"undo-parameter"})") && controls.undo(),
+          "The browser could undo a hardware edit outside its allow-list");
+    controls.clearHistory();
+    for (std::size_t index = 0; index < ControlSession::historyCapacity + 4; ++index)
+        check(controls.setPresented(allowed[0], index % 2 ? -5 : -3), "Bounded history could not accept a new edit");
+    for (std::size_t index = 0; index < ControlSession::historyCapacity; ++index)
+        check(controls.undo(), "Undo lost a retained edit");
+    check(!controls.canUndo(), "Undo exceeded its declared capacity");
+    check(controls.setPresented(allowed[0], -9) && !controls.canRedo(), "A new edit retained a stale redo branch");
     check(!bridge.apply(R"({"type":"end","key":"gain"})"),"unowned web end");
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-12.1})"),"fractional step rejected due to floating-point representation");
     check(bridge.apply(R"({"type":"parameter","key":"gain","value":-12})"),"one-shot gesture failed");
@@ -295,6 +396,48 @@ int main(){try{
     check(levels() == std::array{-6.0, -9.0}, "incorrect multichannel peak or RMS");
     meters.clear();
     check(levels() == std::array{-60.0, -60.0}, "meter did not clear");
+    check(meters.levels().heldPeak == 0.f, "Clearing the meter kept its old peak");
+    audio.block().channel(0)[0] = -1.5f;
+    meters.publish(audio.block().slice(0, 1));
+    audio.block().clear();
+    meters.publish(audio.block());
+    const auto overloadMessage = json::read(meters.snapshot());
+    const auto& overload = *overloadMessage["meters"].array();
+    check(overload[0]["value"].number() && *overload[0]["value"].number() == 3.5 &&
+          *overload[0]["maximum"].number() == 6.0 && *overload[1]["heldPeak"].number() == 3.5 &&
+          overload[0]["clipped"].boolean() && *overload[0]["clipped"].boolean(),
+          "The Web meter lost a between-poll overload or clipped the headroom reading to 0 dBFS");
+    meters.setEnabled(true);
+    check(meters.levels().clipped, "A repeated visible poll reset the meter");
+    meters.setEnabled(false);
+    meters.setEnabled(true);
+    check(levels() == std::array{-60.0, -60.0}, "A reopened editor exposed the previous session's meter");
+    meters.publish(audio.block());
+    check(!meters.levels().clipped && meters.levels().heldPeak == 0.f, "A reopened meter inherited an old peak hold");
+    struct ReductionProbe final : GainReductionSource {
+        mutable int reads{};
+        float gainReductionDb() const noexcept override { ++reads; return 7.25f; }
+    } reduction;
+    web::OutputMeter dynamics;
+    dynamics.setGainReductionSource(&reduction);
+    dynamics.publish(audio.block());
+    check(reduction.reads == 0, "A hidden editor polled gain reduction");
+    dynamics.setEnabled(true);
+    dynamics.publish(audio.block());
+    const auto rendered = json::read(dynamics.snapshot());
+    const auto& readouts = *rendered["meters"].array();
+    check(readouts.size() == 4 && readouts[2]["key"].text() == "output-vu" &&
+          *readouts[2]["value"].number() == -20. && readouts[3]["key"].text() == "gain-reduction" &&
+          *readouts[3]["value"].number() == 7.3 && reduction.reads == 1,
+          "The meter bridge did not carry VU and processor-owned gain reduction");
+    dynamics.publish(audio.block(), false);
+    check(dynamics.levels().reduction == 0.f && reduction.reads == 1, "A bypassed effect reported stale gain reduction");
+    const web::OutputMeter::Levels reference{.vu = dbToGain(-20.f)};
+    const auto calibration = json::read(web::OutputMeter::snapshot(reference, reference, {}, -20.));
+    const auto& vuReadouts = *calibration["meters"].array();
+    check(vuReadouts[4]["key"].text() == "output-vu" && *vuReadouts[4]["value"].number() == 0. &&
+          vuReadouts[5]["key"].text() == "input-vu" && *vuReadouts[5]["value"].number() == 0.,
+          "A custom 0 VU reference did not apply to input and output");
     const auto combined = json::read(web::OutputMeter::snapshot({.25f,.125f},
         web::OutputMeter::Levels{.5f,.25f}, 6.f));
     const auto& signals = *combined["meters"].array();

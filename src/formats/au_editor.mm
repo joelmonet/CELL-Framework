@@ -79,8 +79,12 @@ public:
         if (visible_ == visible) return;
         visible_ = visible;
 #if defined(CELL_AU_EDITOR_METERS)
-        if (visible) connection_->meterReaders.fetch_add(1, std::memory_order_relaxed);
-        else connection_->meterReaders.fetch_sub(1, std::memory_order_relaxed);
+        if (visible) {
+            if (connection_->meterReaders.fetch_add(1, std::memory_order_relaxed) == 0)
+                connection_->meter.setEnabled(true);
+        } else if (connection_->meterReaders.fetch_sub(1, std::memory_order_relaxed) == 1) {
+            connection_->meter.setEnabled(false);
+        }
 #endif
         browser_.setVisible(visible);
         if (!visible && !polling_) bridge_.cancel();

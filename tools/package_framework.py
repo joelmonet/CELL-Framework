@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 
 FILES = {
+    "tests/android_expression_tests.cpp", "tests/expressive_performance.hpp",
     "README.md",
     ".github/workflows/apple-sdk.yml",
     ".github/workflows/android-quickstart.yml",
@@ -21,7 +22,7 @@ FILES = {
     "framework/SESSION-COMPATIBILITY.md",
     "tests/session_compatibility/CMakeLists.txt", "tests/session_compatibility/baseline.json",
     "tests/session_compatibility/qualify.py", "tests/session_compatibility/session.cpp",
-    "examples/portable_graph/tempo-modulation.json",
+    "examples/portable_graph/tempo-modulation.json", "examples/portable_graph/make_archive.py",
     "examples/ui_designer/index.html", "examples/ui_designer/designer.js",
     "examples/ui_designer/model.js", "examples/ui_designer/runtime.js",
     "examples/ui_designer/fonts.js", "tools/build_designer_fonts.py",
@@ -32,7 +33,7 @@ FILES = {
     "examples/sdk_gain/standalone.cpp", "framework/RASPBERRY-PI.md",
     "tests/convolution_tests.cpp",
     "framework/ANALYSIS-LEASE.md", "tests/analysis_lease_tests.cpp", "framework/RESONANCE-MASK.md", "framework/SYNTHESIS.md", "tests/resonance_mask_tests.cpp", "tests/physical_percussion_tests.cpp", "tests/wavetable_synthesis_tests.cpp",
-    "src/graph_project.cpp", "tests/graph_project_tests.cpp",
+    "src/graph_project.cpp", "tests/graph_project_tests.cpp", "tests/test_portable_archive_cli.py",
     "src/network_audio_session.cpp", "examples/network_audio/paired_link.hpp", "src/android_ump.cpp",
     "tests/network_audio_session_tests.cpp",
     "examples/portable_graph/parallel.json", "examples/portable_graph/compensated.json", "examples/portable_graph/intent.json", "examples/portable_graph/saturation.json", "examples/portable_graph/surround.json", "examples/portable_graph/position.json",
@@ -84,7 +85,7 @@ FILES = {
     "examples/auv3_gain/instrument_check.mm",
     "src/portable_graph.cpp", "examples/portable_graph/processor.hpp",
     "examples/portable_graph/main.cpp", "examples/portable_graph/example.json", "examples/portable_graph/reordered.json",
-    "tests/portable_graph_tests.cpp", "framework/PORTABLE-GRAPH.md",
+    "tests/portable_graph_tests.cpp", "src/musical_timeline.cpp", "tests/musical_timeline_tests.cpp", "examples/portable_graph/musical-timeline.json", "framework/PORTABLE-GRAPH.md",
     "framework/VALIDATION.md", "framework/FEATURES.md", "framework/IMPLEMENTATIONS.md", "framework/FRAMEWORK-COMPARISON.md", "framework/WEBVIEW.md",
     "framework/cmake/CellWebView.cmake", "src/webview/internal.hpp", "src/webview/webview.cpp", "src/webview/linux.cpp", "src/webview/windows.cpp", "src/webview/macos.mm", "src/webview/compat/EventToken.h",
     "framework/cmake/CellPluginBundleInfo.plist.in",
@@ -170,6 +171,21 @@ FILES = {
     'assets/CellBrandGrotesk-SemiBold.ttf', 'assets/Rajdhani-SemiBold.ttf',
     'assets/SpaceGrotesk-OFL.txt', 'assets/Rajdhani-OFL.txt', 'assets/BRAND-FONTS.json',
     'src/midi_tools.cpp', 'tests/midi_tools_tests.cpp', 'tests/midi_control_tests.cpp',
+    'src/session_link.cpp', 'tests/session_link_tests.cpp', 'framework/SESSION-LINKS.md',
+    'framework/JSFX-SESSION-LINK.md', 'examples/reaper_session_link/CMakeLists.txt',
+    'examples/reaper_session_link/extension.cpp', 'examples/reaper_session_link/Cell Session Link.lua',
+    'examples/reaper_session_link/Cell Session Send.jsfx', 'examples/reaper_session_link/Cell Session Receive.jsfx',
+    'tools/embed_lua.py', 'tests/test_embed_lua.py',
+    'tools/embed_jsfx.py', 'tests/test_embed_jsfx.py', 'src/formats/jsfx.cpp', 'framework/JSFX-CONVERSION.md',
+    'examples/jsfx_effect/CMakeLists.txt', 'examples/jsfx_effect/CellTrim.jsfx', 'examples/jsfx_effect/render_check.cpp',
+    'examples/jsfx_effect/state_check.cpp', 'examples/jsfx_effect/CellMidiVelocity.jsfx',
+    'examples/jsfx_effect/midi_clap_check.cpp', 'examples/jsfx_effect/midi_vst3_check.cpp',
+    'examples/jsfx_effect/midi_auv3_check.mm', 'examples/jsfx_effect/midi_fixture.hpp',
+    'examples/jsfx_effect/CellSysExBank.jsfx',
+    'examples/jsfx_effect/make_bank_dump.py', 'examples/jsfx_effect/CellSysExBank.lua',
+    'examples/jsfx_effect/CellTempoDelay.jsfx', 'examples/jsfx_effect/reaper_tempo_check.py',
+    'examples/jsfx_effect/reaper_tempo_setup.lua', 'examples/jsfx_effect/delay/clock.jsfx-inc',
+    'examples/jsfx_effect/delay/division.jsfx-inc',
     'tests/latest_exchange_tests.cpp',
     'tests/callback_gate_tests.cpp',
     'src/read_ahead.cpp', 'tests/read_ahead_tests.cpp',
@@ -177,6 +193,7 @@ FILES = {
     'src/audio_device.cpp', 'cmake/CellAudioDevice.cmake', 'licenses/miniaudio.txt',
     'framework/CMakeLists.txt', 'framework/README.md', 'framework/THIRD_PARTY_NOTICES.md', 'framework/wrappers.json', 'framework/INTERACTIONS.md',
     'framework/cmake/CellAddPlugin.cmake', 'framework/cmake/CellConfig.cmake.in', 'framework/cmake/CellAAXInfo.plist.in',
+    'framework/cmake/toolchains/macos.cmake', 'framework/VST2-EXPERIMENTAL.md',
     'examples/control_gallery/CMakeLists.txt', 'examples/control_gallery/gallery.cpp', 'examples/sdk_gain/CMakeLists.txt', 'examples/sdk_gain/gain.hpp',
     'examples/sdk_gain/processor.cpp', 'examples/sdk_gain/main.cpp', 'examples/sdk_gain/editor.cpp',
     'framework/UI-STANDARDS.md', 'framework/SERVICES.md',
@@ -193,7 +210,8 @@ FILES = {
     'src/formats/clap.cpp', 'src/formats/clap_trace.hpp', 'src/formats/clap_trace_capture.hpp', 'src/formats/clap_designer_live.hpp', 'src/formats/vst3.cpp', 'src/formats/webview2_plugin.hpp', 'src/formats/cocoa_web_editor.hpp', 'src/formats/reaper_project.hpp', 'src/formats/vst2.cpp', 'src/formats/aax.cpp', 'src/wrappers/runtime.cpp',
     'tools/embed_resource.py', 'tools/package_framework.py', 'tools/audit_wrapper_sources.py', 'tools/audit_interaction_sources.py',
     'tests/service_tests.cpp', 'tests/json_tests.cpp', 'tests/ui_components_tests.cpp', 'tests/product_query_tests.cpp', 'tests/wrapper_runtime_tests.cpp', 'tests/parameter_timeline_tests.cpp',
-    'tests/allocation_watch.hpp', 'tests/vst2_host.cpp', 'tests/test_framework_package.py', 'tests/interaction_tests.cpp',
+    'tests/allocation_watch.hpp', 'tests/vst2_host.cpp', 'src/formats/vst2_abi.hpp', 'tests/level_meter_tests.cpp',
+    'tests/test_framework_package.py', 'tests/interaction_tests.cpp',
     'tests/prepared_exchange_transition_tests.cpp', 'tests/sample_clock_tests.cpp',
     'tests/sdk_audio_consumer/CMakeLists.txt', 'tests/sdk_audio_consumer/main.cpp',
     'assets/Inter.ttf', 'assets/Inter-Bold.ttf', 'assets/DejaVuSansMono.ttf',
@@ -221,6 +239,9 @@ def check_cmake_inputs(root, names):
             if not included:
                 raise ValueError(f'{script} references unpackaged CMake input: {path}')
 
+
+# Original offline pitch module packaging
+FILES.update({'framework/PITCH-SHIFT.md', 'tests/pitch_shift_tests.cpp'})
 
 def source_files(root):
     root = Path(root).resolve(strict=True)

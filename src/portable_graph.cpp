@@ -19,12 +19,13 @@ void require(bool condition, const char* message) {
 }
 
 void fields(const Value& value, std::initializer_list<std::string_view> names,
-            std::initializer_list<std::string_view> optional = {}) {
+            std::initializer_list<std::string_view> optional = {}, std::string_view extra = {}) {
     const auto* object = value.object();
     require(object, "Expected a graph object");
     const auto present = std::count_if(optional.begin(), optional.end(),
                                        [&](auto key) { return object->contains(key); });
-    require(object->size() == names.size() + present, "Unexpected graph fields");
+    require(object->size() == names.size() + present + (!extra.empty() && object->contains(extra)),
+            "Unexpected graph fields");
     for (const auto name : names)
         require(object->contains(name), "Missing graph field");
 }
@@ -111,6 +112,31 @@ std::string_view Document::Node::controlKey() const noexcept {
     return {};
 }
 
+std::pair<std::string_view, unsigned> Document::Node::capability() const noexcept {
+    switch (kind) {
+    case Kind::gain: return {"gain", 1};
+    case Kind::lowpass: return {"lowpass", 1};
+    case Kind::delay: return {"delay", 1};
+    case Kind::saturator: return {"saturator", 1};
+    case Kind::channelMap: return {"channelMap", 1};
+    case Kind::pan: return {"pan", 1};
+    case Kind::azimuth: return {"azimuth", 1};
+    case Kind::tremolo: return {"tremolo", 1};
+    }
+    return {};
+}
+
+std::vector<NodeCapability> Document::nodeCapabilities() const {
+    std::vector<NodeCapability> result;
+    result.reserve(nodes_.size());
+    for (const auto& node : nodes_) {
+        const auto [type, version] = node.capability();
+        result.push_back({node.id, type, version});
+    }
+    std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    return result;
+}
+
 std::uint32_t Document::Node::latency() const noexcept {
     switch (oversampling) {
     case 2: return dsp::Oversampler<1>::latency;
@@ -130,7 +156,7 @@ Document Document::parse(std::string_view text) {
     require(parallel || schema == "cell.graph.v1", "Unsupported graph schema");
     if (hasModulation)
         fields(root, {"schema", "sampleRate", "nodes", "connections", "automation", "intents", "lfos", "modulation"},
-               {"listenerYaw", "listenerYawCurve", "speakerLayout", "tempoMap"});
+               {"listenerYaw", "listenerYawCurve", "speakerLayout", "tempoMap", "musicalTimeline"});
     else if (hasIntents)
         fields(root, {"schema", "sampleRate", "nodes", "connections", "automation", "intents"},
                {"listenerYaw", "listenerYawCurve", "speakerLayout"});
@@ -167,12 +193,17 @@ Document Document::parse(std::string_view text) {
         require(!id.empty() && id.size() <= 64 && id != "input" && id != "output",
                 "Invalid graph node ID");
         const auto type = node["type"].text();
+        constexpr std::string_view versionField = "capabilityVersion";
+        const auto nodeFields = [&](std::initializer_list<std::string_view> keys,
+                                    std::initializer_list<std::string_view> optional = {}) {
+            fields(node, keys, optional, versionField);
+        };
         Node definition{};
         if (type == "gain") {
-            fields(node, {"id", "type", "gainDb"});
+            nodeFields({"id", "type", "gainDb"});
             definition = {std::string(id), Kind::gain, number(node["gainDb"], -60, 12), -60, 12};
         } else if (parallel && type == "channelMap") {
-            fields(node, {"id", "type", "sources"});
+            nodeFields({"id", "type", "sources"});
             const auto& sources = array(node["sources"], 64);
             require(!sources.empty(), "Channel map needs at least one output");
             setWidth(static_cast<unsigned>(sources.size()));
@@ -185,9 +216,9 @@ Document Document::parse(std::string_view text) {
             }
         } else if (parallel && type == "azimuth") {
             if (hasIntents)
-                fields(node, {"id", "type", "source", "azimuth"}, {"speakers", "distanceMeters", "azimuthCurve", "distanceCurve"});
+                nodeFields({"id", "type", "source", "azimuth"}, {"speakers", "distanceMeters", "azimuthCurve", "distanceCurve"});
             else
-                fields(node, {"id", "type", "source", "azimuth", "speakers"});
+                nodeFields({"id", "type", "source", "azimuth", "speakers"});
             const bool inheritsLayout = !node.object()->contains("speakers");
             require(!inheritsLayout || hasLayout, "Azimuth needs speakers or a shared speaker layout");
             usesLayout |= inheritsLayout;
@@ -222,36 +253,39 @@ Document Document::parse(std::string_view text) {
                 require(gap > 0 && gap <= 180, "Azimuth speakers must be distinct with gaps no greater than 180 degrees");
             }
         } else if (parallel && type == "pan") {
-            fields(node, {"id", "type", "source", "pan"});
+            nodeFields({"id", "type", "source", "pan"});
             const auto source = integer(node["source"]);
             require(source < 2, "Stereo pan source must be channel 0 or 1");
             setWidth(2);
             definition = {std::string(id), Kind::pan, number(node["pan"], -1, 1), -1, 1};
             definition.panSource = static_cast<unsigned>(source);
         } else if (parallel && type == "tremolo") {
-            fields(node, {"id", "type", "rateHz", "depth"});
+            nodeFields({"id", "type", "rateHz", "depth"});
             definition = {std::string(id), Kind::tremolo, number(node["depth"], 0, 1), 0, 1};
             definition.rateHz = number(node["rateHz"], .01, 100);
         } else if (parallel && type == "saturator") {
-            fields(node, {"id", "type", "driveDb", "oversampling"});
+            nodeFields({"id", "type", "driveDb", "oversampling"});
             const auto factor = integer(node["oversampling"]);
             require(factor == 1 || factor == 2 || factor == 4 || factor == 8 || factor == 16,
                     "Saturator oversampling must be 1, 2, 4, 8 or 16");
             definition = {std::string(id), Kind::saturator, number(node["driveDb"], 0, 36),
                           0, 36, 0, static_cast<unsigned>(factor)};
         } else if (parallel && type == "delay") {
-            fields(node, {"id", "type", "frames"});
+            nodeFields({"id", "type", "frames"});
             const auto frames = integer(node["frames"]);
             require(frames > 0 && frames <= 1048576, "Delay node frames must be in [1, 1048576]");
             definition = {std::string(id), Kind::delay, 0, 0, 0, static_cast<std::uint32_t>(frames)};
         } else {
             require(type == "lowpass", "Unsupported graph node type");
-            fields(node, {"id", "type", "brightness", "minHz", "maxHz"});
+            nodeFields({"id", "type", "brightness", "minHz", "maxHz"});
             const auto minimum = number(node["minHz"], 20, rate * .49);
             const auto maximum = number(node["maxHz"], minimum, rate * .49);
             require(maximum > minimum, "Brightness range must increase");
             definition = {std::string(id), Kind::lowpass, number(node["brightness"], 0, 1), minimum, maximum};
         }
+        const auto version = node.object()->contains(versionField) ? integer(node[versionField]) : 1u;
+        if (version != definition.capability().second)
+            throw std::invalid_argument("Unsupported graph node capability version for " + std::string(id));
         require(byId.emplace(id, definition).second, "Duplicate graph node ID");
     }
 
@@ -354,6 +388,10 @@ Document Document::parse(std::string_view text) {
     };
 
     if (hasModulation) {
+        if (root.object()->contains("musicalTimeline")) {
+            require(!root.object()->contains("tempoMap"), "Choose either musicalTimeline or tempoMap");
+            document.musicalTimeline_ = MusicalTimeline::parse(document.sampleRate_, json::write(root["musicalTimeline"]));
+        }
         if (root.object()->contains("tempoMap")) {
             const auto& points = array(root["tempoMap"], 1024);
             require(!points.empty(), "Tempo map must start at sample zero");
@@ -370,7 +408,8 @@ Document Document::parse(std::string_view text) {
             fields(source, {"id"}, {"rateHz", "beatsPerCycle", "waveform", "phase", "clock"});
             const bool beatSynced = source.object()->contains("beatsPerCycle");
             require(beatSynced != source.object()->contains("rateHz"), "LFO needs exactly one rate mode");
-            require(!beatSynced || !document.tempoMap_.empty(), "Beat-synced LFO requires a tempo map");
+            require(!beatSynced || !document.tempoMap_.empty() || document.musicalTimeline_,
+                    "Beat-synced LFO requires a tempo lane");
             const auto id = source["id"].text();
             require(!id.empty() && id.size() <= 64 &&
                     lfoIds.emplace(id, document.lfos_.size()).second, "Invalid or duplicate LFO ID");
@@ -616,6 +655,15 @@ Document Document::withBrightness(std::string_view node, double value, std::uint
     return withAutomation({&point, 1});
 }
 
+Document Document::withMusicalTimeline(const MusicalTimeline& timeline) const {
+    auto root = *json::read(serialize()).object();
+    require(root.at("schema").text() == "cell.graph.v4", "Musical timeline attachment requires a v4 graph");
+    require(timeline.sampleRate() == sampleRate_, "Musical timeline sample rate differs from its graph");
+    root.erase("tempoMap");
+    root.insert_or_assign("musicalTimeline", json::read(timeline.serialize()));
+    return Document::parse(json::write(Value(std::move(root))));
+}
+
 Player::Player(const Document& document, const ProcessSpec& spec)
     : spec_(spec), routing_(document.routing_), latency_(document.latency_) {
     require(!document.nodes_.empty() && spec.sampleRate == document.sampleRate_ && spec.channels > 0 &&
@@ -656,6 +704,24 @@ Player::Player(const Document& document, const ProcessSpec& spec)
             auto phase = static_cast<std::uint64_t>(std::ldexp(lfo.phase, 64));
             if (!lfo.beatSynced) {
                 prepared.segments.push_back({0, phase, phaseStep(lfo.rate)});
+                continue;
+            }
+            if (const auto* timeline = document.musicalTimeline()) {
+                const auto tempos = timeline->tempos();
+                prepared.segments.reserve(tempos.size());
+                const double scale = 1.0 / (60 * lfo.rate * spec.sampleRate);
+                for (std::size_t i = 0; i < tempos.size(); ++i) {
+                    const auto& point = tempos[i];
+                    if (!prepared.segments.empty()) {
+                        const auto& previous = prepared.segments.back();
+                        const auto offset = point.sample - previous.sample;
+                        phase = previous.slope ? previous.rampPhase(offset) : previous.phase + offset * previous.step;
+                    }
+                    const double slope = point.rampToNext ?
+                        (tempos[i + 1].bpm - point.bpm) * scale / static_cast<double>(tempos[i + 1].sample - point.sample) : 0;
+                    prepared.segments.push_back({point.sample, phase, phaseStep(point.bpm / (60 * lfo.rate)),
+                                                 point.bpm * scale, slope});
+                }
                 continue;
             }
             prepared.segments.reserve(document.tempoMap_.size());
@@ -1067,6 +1133,13 @@ float Player::Lfo::value(std::uint64_t phase) const noexcept {
     return static_cast<float>(std::sin(2 * std::numbers::pi * cycle));
 }
 
+std::uint64_t Player::Lfo::Segment::rampPhase(std::uint64_t offset) const noexcept {
+    const auto frames = static_cast<long double>(offset);
+    const auto cycles = frames * (velocity + static_cast<long double>(slope) * frames / 2);
+    const auto fractional = cycles - std::floor(cycles);
+    return phase + static_cast<std::uint64_t>(std::ldexp(fractional, 64));
+}
+
 void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noexcept {
     auto next = std::upper_bound(segments.begin(), segments.end(), sample,
         [](std::uint64_t frame, const Segment& segment) { return frame < segment.sample; });
@@ -1074,12 +1147,32 @@ void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noex
         const auto& segment = *std::prev(next);
         // Unsigned phase wraps modulo one cycle. Each segment starts with the
         // exact accumulated phase of the preceding tempo.
-        auto phase = segment.phase + (sample - segment.sample) * segment.step;
-        const auto count = next == segments.end() ? output.size() :
+        const auto offset = sample - segment.sample;
+        auto phase = segment.phase + offset * segment.step;
+        auto step = segment.step;
+        std::uint64_t stepDelta{};
+        auto count = next == segments.end() ? output.size() :
             static_cast<std::size_t>(std::min<std::uint64_t>(output.size(), next->sample - sample));
+        if (segment.slope) {
+            // Reanchor on a fixed grid so a host's block size cannot change
+            // the rounded phase or accumulate long-term ramp quantization.
+            constexpr std::uint64_t interval = 256;
+            const auto within = offset % interval;
+            const auto anchor = offset - within;
+            phase = segment.rampPhase(anchor);
+            const auto velocity = segment.velocity + static_cast<long double>(segment.slope) * (anchor + .5L);
+            step = static_cast<std::uint64_t>(std::ldexp(velocity, 64));
+            stepDelta = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(std::ldexp(static_cast<long double>(segment.slope), 64)));
+            if (within)
+                phase += within * step + (within * (within - 1) / 2) * stepDelta;
+            step += within * stepDelta;
+            count = std::min(count, static_cast<std::size_t>(interval - within));
+        }
         for (auto& frame : output.first(count)) {
             frame = value(phase);
-            phase += segment.step;
+            phase += step;
+            step += stepDelta;
         }
         output = output.subspan(count);
         sample += count;
@@ -1090,16 +1183,22 @@ void Player::Lfo::fill(std::span<float> output, std::uint64_t sample) const noex
 
 void Player::Lfo::fillFromHost(std::span<float> output, const Transport& host,
                                double rate, std::uint64_t offset) const noexcept {
-    auto cycle = std::fmod(host.beatPosition, hostBeatsPerCycle) / hostBeatsPerCycle;
+    const bool ramping = host.playing && host.tempoIncrement != 0;
+    const auto position = ramping ? advanceTransport(host, rate, static_cast<std::uint32_t>(offset)) : host;
+    auto cycle = std::fmod(position.beatPosition, hostBeatsPerCycle) / hostBeatsPerCycle;
     if (cycle < 0)
         cycle += 1;
     const auto anchor = cycle < 1 ? static_cast<std::uint64_t>(std::ldexp(cycle, 64)) : 0;
-    const auto step = host.playing ? static_cast<std::uint64_t>(
-        std::ldexp(host.tempo / (60 * hostBeatsPerCycle * rate), 64)) : 0;
-    auto phase = segments.front().phase + anchor + offset * step;
+    const auto scale = 1 / (60 * hostBeatsPerCycle * rate);
+    auto step = host.playing ? static_cast<std::uint64_t>(
+        std::ldexp((position.tempo + (ramping ? host.tempoIncrement * .5 : 0)) * scale, 64)) : 0;
+    const auto delta = ramping ? static_cast<std::uint64_t>(
+        static_cast<std::int64_t>(std::ldexp(host.tempoIncrement * scale, 64))) : 0;
+    auto phase = segments.front().phase + anchor + (ramping ? 0 : offset * step);
     for (auto& frame : output) {
         frame = value(phase);
         phase += step;
+        step += delta;
     }
 }
 
@@ -1159,8 +1258,10 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         block.frames > std::numeric_limits<std::uint32_t>::max() - block.offset)
         return false;
     ScopedNoDenormals denormals;
+    const auto finalTempo = transport.tempo + block.frames * transport.tempoIncrement;
     const auto* host = transport.tempoValid && transport.beatPositionValid &&
-        std::isfinite(transport.beatPosition) && transport.tempo >= 1 && transport.tempo <= 1000 ?
+        std::isfinite(transport.beatPosition) && transport.tempo >= 1 && transport.tempo <= 1000 &&
+        (!transport.playing || (finalTempo >= 1 && finalTempo <= 1000)) ?
         &transport : nullptr;
     std::uint32_t offset = 0;
     const auto end = position_ + block.frames;

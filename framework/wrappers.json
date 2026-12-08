@@ -81,8 +81,8 @@
         "macos",
         "windows"
       ],
-      "status": "new-unbuilt-prototype",
-      "sdk": "separately supplied VST2.4 SDK; not present in this workspace",
+      "status": "experimental-legacy-compatibility",
+      "sdk": "CELL 64-bit compatibility ABI with VST2_EXPERIMENTAL, or a separately supplied VST2.4 SDK",
       "explicit_id_required": true
     },
     "aax": {

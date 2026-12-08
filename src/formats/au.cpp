@@ -45,6 +45,9 @@ public:
         events_.reserve(engine_.parameters().descriptors().size());
 #if defined(CELL_AU_WEB_EDITOR)
         editor_ = cell::au::registerEditorConnection(GetComponentInstance());
+#if defined(CELL_AU_EDITOR_METERS)
+        editor_->meter.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
+#endif
         editor_->programs = [this]() -> std::optional<cell::ProgramCatalog> {
             if (!dynamic_cast<const cell::ProgramMemory*>(&engine_.processor())) return {};
             const auto fields = engine_.parameters().descriptors();
@@ -114,6 +117,9 @@ public:
         try {
             synchronizeParameters();
             engine_.prepare(rate, frames, channels);
+#if defined(CELL_AU_EDITOR_METERS)
+            editor_->meter.prepare(rate);
+#endif
             scratch_.resize(channels, frames);
         } catch (...) {
             AUEffectBase::Cleanup();
@@ -175,12 +181,17 @@ public:
                     UInt32 frames) AUSDK_RTSAFE override {
         const auto status = AUEffectBase::Render(flags, timestamp, frames);
         if (editor_->meterReaders.load(std::memory_order_relaxed) == 0) return status;
-        if (status != noErr || !frames || (flags & kAudioUnitRenderAction_OutputIsSilence)) {
+        if (status != noErr) {
             editor_->meter.clear();
             return status;
         }
-        const auto output = GetOutput0().GetBufferListOrError();
+        if (!frames) return status;
         const auto channels = GetNumberOfChannels();
+        if (flags & kAudioUnitRenderAction_OutputIsSilence) {
+            editor_->meter.publish({nullptr, channels, frames, 0}, false);
+            return status;
+        }
+        const auto output = GetOutput0().GetBufferListOrError();
         if (!output || channels > 2 || !validBuffers(*output, channels, frames, false)) {
             editor_->meter.clear();
             return status;

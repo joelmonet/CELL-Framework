@@ -1,0 +1,49 @@
+desc:Cell Session Receive
+// SPDX-License-Identifier: Apache-2.0
+options:gmem=CellSessionLink_v1
+slider1:0<0,65535,1>Link slot (0 = disconnected)
+in_pin:Left
+in_pin:Right
+out_pin:Left
+out_pin:Right
+
+@init
+radix = 16777216;
+gain = 1;
+target = 1;
+last_revision = 0;
+last_slot = 0;
+age = 0;
+
+@block
+slot = floor(slider1);
+slot != last_slot ? (
+    last_revision = 0;
+    target = 1;
+    last_slot = slot;
+);
+packed = slot >= 1 && slot <= 65535 ? atomic_get(gmem[2 * slot + 1]) : 0;
+revision = floor(packed / radix);
+revision > 0 && revision < radix ? (
+    revision != last_revision ? (
+        last_revision = revision;
+        age = 0;
+        target = (packed - revision * radix) / (radix - 1);
+    ) : (
+        age += samplesblock;
+        age >= 0.25 * srate ? target = 1;
+    );
+) : (
+    last_revision = 0;
+    target = 1;
+);
+remaining = max(1, min(samplesblock, ceil(0.01 * srate)));
+step = (target - gain) / remaining;
+
+@sample
+remaining > 0 ? (
+    gain += step;
+    remaining -= 1;
+);
+spl0 *= gain;
+spl1 *= gain;

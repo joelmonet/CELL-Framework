@@ -11,7 +11,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include <cell/midi.hpp>
+#include "../expressive_performance.hpp"
 #if CELL_TRANSPORT_CLAP
 #include <clap/clap.h>
 #include <clap/ext/preset-load.h>
@@ -262,6 +262,67 @@ void run(const char *path, const char *dumpPath) {
           "CLAP did not pass a valid negative beat position");
     process.transport = nullptr;
   }
+  {
+    clap_event_transport_t opening{};
+    opening.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE |
+                    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE | CLAP_TRANSPORT_HAS_TIME_SIGNATURE |
+                    CLAP_TRANSPORT_IS_PLAYING | CLAP_TRANSPORT_IS_LOOP_ACTIVE;
+    opening.tempo = 120;
+    opening.tempo_inc = .25;
+    opening.song_pos_beats = 5 * CLAP_BEATTIME_FACTOR;
+    opening.song_pos_seconds = static_cast<clap_sectime>(-.01 * CLAP_SECTIME_FACTOR);
+    opening.bar_start = 4 * CLAP_BEATTIME_FACTOR;
+    opening.bar_number = 1;
+    opening.loop_start_beats = 2 * CLAP_BEATTIME_FACTOR;
+    opening.loop_end_beats = 6 * CLAP_BEATTIME_FACTOR;
+    opening.tsig_num = opening.tsig_denom = 4;
+    auto change = opening;
+    change.header = {sizeof(change), 31, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
+    change.tempo = 90;
+    change.tempo_inc = -.125;
+    change.song_pos_beats = change.bar_start = 2 * CLAP_BEATTIME_FACTOR;
+    change.song_pos_seconds = 0;
+    change.bar_number = 0;
+    change.tsig_num = 7;
+    change.tsig_denom = 8;
+    auto superseded = change;
+    superseded.tempo = 101;
+    auto truncated = change;
+    truncated.header.time = 24;
+    truncated.header.size = sizeof(clap_event_header_t);
+    auto automation = event;
+    automation.value = .625;
+    auto atBoundary = automation;
+    atBoundary.header.time = 31;
+    auto afterBoundary = automation;
+    afterBoundary.header.time = 47;
+    auto end = event;
+    end.header.time = process.frames_count;
+    using Entries = std::array<const clap_event_header_t*, 7>;
+    Entries entries{&automation.header, &truncated.header, &atBoundary.header,
+                    &superseded.header, &change.header, &afterBoundary.header, &end.header};
+    const clap_input_events_t timed{
+        &entries, [](const clap_input_events_t*) -> std::uint32_t { return Entries{}.size(); },
+        [](const clap_input_events_t* e, std::uint32_t n) { return (*static_cast<const Entries*>(e->ctx))[n]; }};
+    process.transport = &opening;
+    process.in_events = &timed;
+    check(plugin->process(plugin, &process) != CLAP_PROCESS_ERROR, "Timed CLAP transport render failed");
+    const auto rampBeat = [](double anchor, double bpm, double slope, unsigned frames) {
+      return float(anchor + frames * (bpm + slope * frames / 2) / (48000 * 60));
+    };
+    check(values[0][16] == 120.f && std::abs(values[0][17] - rampBeat(5, 120, .25, 17)) < 1e-6f &&
+          values[0][18] == 124.25f && values[0][24] == 124.25f &&
+          values[1][17] == 404.f && values[1][18] == -463.f &&
+          values[1][19] == 1.f && values[1][20] == 4.f,
+          "CLAP did not advance the ramp and pre-roll start through automation");
+    check(values[0][31] == 2.f && values[0][32] == 90.f &&
+          values[1][31] == 708.f && values[1][32] == 0.f &&
+          values[1][33] == 0.f && values[1][34] == 4.f &&
+          std::abs(values[0][47] - rampBeat(2, 90, -.125, 16)) < 1e-6f && values[0][48] == 88.f,
+          "CLAP did not apply the last timed loop and meter update at the shared frame");
+    process.transport = nullptr;
+    process.in_events = &events;
+  }
   const auto *notePorts = static_cast<const clap_plugin_note_ports_t *>(
       plugin->get_extension(plugin, CLAP_EXT_NOTE_PORTS));
   clap_note_port_info_t midiPort{};
@@ -284,7 +345,7 @@ void run(const char *path, const char *dumpPath) {
   badSysEx.header.time = 45;
   badSysEx.buffer = malformed.data();
   badSysEx.size = malformed.size();
-  using Incoming = std::array<const clap_event_header_t *, 4>;
+  using Incoming = std::array<const clap_event_header_t *, cell::test::expressivePerformance.size() + 1>;
   Incoming incoming{};
   const clap_input_events_t midiInput{
       &incoming,
@@ -302,14 +363,15 @@ void run(const char *path, const char *dumpPath) {
     unsigned limit{49};
     std::span<std::uint8_t> sysEx;
     unsigned sysExCount{}, sysExFrame{};
-    clap_event_midi2_t ump{};
+    std::array<clap_event_midi2_t, cell::test::expressivePerformance.size()> ump{};
     unsigned umpEvents{};
   } captured;
   const clap_output_events_t midiOutput{&captured,
       [](const clap_output_events_t *list, const clap_event_header_t *header) {
         auto &capture = *static_cast<CapturedMidi *>(list->ctx);
         if (header->type == CLAP_EVENT_MIDI2) {
-          capture.ump = *reinterpret_cast<const clap_event_midi2_t *>(header);
+          if (capture.umpEvents < capture.ump.size())
+            capture.ump[capture.umpEvents] = *reinterpret_cast<const clap_event_midi2_t *>(header);
           ++capture.umpEvents;
           return true;
         }
@@ -403,8 +465,8 @@ void run(const char *path, const char *dumpPath) {
   incoming = {&event.header, &expression.header, &reserved.header, nullptr};
   captured = {};
   check(plugin->process(plugin, &process) != CLAP_PROCESS_ERROR && captured.umpEvents == 1 &&
-        captured.ump.header.time == 27 && captured.ump.port_index == 0 &&
-        std::ranges::equal(captured.ump.data, expression.data) && values[1][27] == 188.f && values[1][28] == 0.f,
+        captured.ump[0].header.time == 27 && captured.ump[0].port_index == 0 &&
+        std::ranges::equal(captured.ump[0].data, expression.data) && values[1][27] == 188.f && values[1][28] == 0.f,
         "CLAP lost per-note expression, precision, or its offset across an automation split");
   process.in_events = &events;
   process.out_events = nullptr;
@@ -706,6 +768,8 @@ void run(const char *path, const char *dumpPath) {
   check(config->select(plugin, 0) && plugin->activate(plugin, 48000, 1, 64) && plugin->start_processing(plugin),
         "Could not reactivate for the control-thread SysEx probe");
   in.channel_count = out.channel_count = 2;
+  in.data32 = ins.data();
+  out.data32 = outs.data();
   clap_process_t queued{};
   queued.frames_count = 64;
   queued.audio_inputs = &in;
@@ -722,6 +786,31 @@ void run(const char *path, const char *dumpPath) {
         "Control-thread SysEx did not arrive byte-exact at frame zero");
   check(plugin->process(plugin, &queued) != CLAP_PROCESS_ERROR && captured.sysExCount == 1,
         "A consumed SysEx message was emitted twice");
+  std::array<clap_event_midi2_t, cell::test::expressivePerformance.size()> take{};
+  std::array<cell::MidiEvent, take.size()> received{};
+  for (std::size_t index = 0; index < take.size(); ++index) {
+    const auto& event = cell::test::expressivePerformance[index];
+    auto& staged = take[index];
+    staged.header = {sizeof(staged), event.frame, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI2, 0};
+    staged.data[0] = event.first;
+    staged.data[1] = event.second;
+    incoming[index] = &staged.header;
+  }
+  captured = {};
+  queued.in_events = &midiInput;
+  check(plugin->process(plugin, &queued) != CLAP_PROCESS_ERROR && captured.umpEvents == take.size(),
+        "CLAP lost events from the shared expressive take");
+  for (std::size_t index = 0; index < take.size(); ++index) {
+    const auto& event = captured.ump[index];
+    check(event.port_index == 0, "CLAP changed the take's MIDI port");
+    received[index] = cell::MidiEvent::universalPacket(event.header.time, std::span(event.data).first(2));
+    if (const auto pitchOrPressure = cell::midi::perNoteExpression(received[index]))
+      check(values[1][event.header.time] == 128.f + pitchOrPressure->note,
+            "CLAP did not deliver the take's expression to the processor");
+  }
+  check(cell::test::matchesExpressivePerformance(received), "CLAP changed the shared expressive take");
+  std::cout << "PASS: CLAP UMP shared expressive take\n";
+
   plugin->stop_processing(plugin);
   plugin->deactivate(plugin);
   plugin->destroy(plugin);
@@ -817,11 +906,22 @@ void run(const char *path, const char *dumpPath) {
       beat.state |= ProcessContext::kProjectTimeMusicValid;
       check(processor->process(data) == kResultOk && values[0][0] == -.25f,
             "VST3 did not pass a valid negative beat position");
+      beat.state |= ProcessContext::kTimeSigValid;
+      beat.timeSigNumerator = 7;
+      beat.timeSigDenominator = 8;
+      check(queue->addPoint(0, .625, point) == kResultOk &&
+                processor->process(data) == kResultOk && values[1][0] == 708.f,
+            "VST3 did not pass a reported time signature");
+      beat.state &= ~ProcessContext::kTimeSigValid;
+      check(processor->process(data) == kResultOk && values[1][0] == -1.f,
+            "VST3 used a time signature without the host availability flag");
+      check(queue->addPoint(0, .5, point) == kResultOk, "Could not restore VST3 probe automation");
       data.processContext = nullptr;
       check(processor->process(data) == kResultOk,
             "Transport VST3 missing context render failed");
       output(values, false);
-      EventList eventInputs(3), eventOutputs(4);
+      const int32 midiCapacity = int32(cell::test::expressivePerformance.size());
+      EventList eventInputs(midiCapacity), eventOutputs(midiCapacity);
       auto bytes = sysExPayload;
       Event sysex{};
       sysex.type = Event::kDataEvent;
@@ -924,6 +1024,70 @@ void run(const char *path, const char *dumpPath) {
             eventOutputs.getEvent(0, sent) == kResultOk && sent.type == Event::kNoteOffEvent &&
             sent.noteOff.noteId == original && values[1][21] == 0.f,
             "VST3 retained a released voice in its expression mapping");
+      eventInputs.clear();
+      eventOutputs.clear();
+      Event stalePressure{};
+      stalePressure.type = Event::kPolyPressureEvent;
+      stalePressure.sampleOffset = 17;
+      stalePressure.polyPressure = {0, 60, .75f, original};
+      check(eventInputs.addEvent(stalePressure) == kResultOk, "Could not stage pressure after note release");
+      check(processor->process(data) == kResultOk && eventOutputs.getEventCount() == 0 && values[1][17] == 0.f,
+            "VST3 forwarded pressure to a released voice");
+
+      eventInputs.clear();
+      eventOutputs.clear();
+      constexpr double valueMax = 4294967295.0;
+      for (const auto& item : cell::test::expressivePerformance) {
+        Event staged{};
+        staged.sampleOffset = item.frame;
+        const int16 channel = (item.first >> 16) & 15;
+        const int16 pitch = (item.first >> 8) & 127;
+        const auto velocity = float(item.second >> 16) / 65535.f;
+        switch ((item.first >> 20) & 15) {
+          case 9: staged.type = Event::kNoteOnEvent;
+            staged.noteOn = {channel, pitch, 0, velocity, 0, item.voice}; break;
+          case 8: staged.type = Event::kNoteOffEvent;
+            staged.noteOff = {channel, pitch, velocity, item.voice, 0}; break;
+          case 6: staged.type = Event::kNoteExpressionValueEvent;
+            staged.noteExpressionValue = {kTuningTypeID, item.voice, item.second / valueMax}; break;
+          case 10: staged.type = Event::kPolyPressureEvent;
+            staged.polyPressure = {channel, pitch, float(item.second / valueMax), item.voice}; break;
+          default: check(false, "Unsupported event in expressive take");
+        }
+        check(eventInputs.addEvent(staged) == kResultOk, "Could not stage the shared expressive take in VST3");
+      }
+      const auto& take = cell::test::expressivePerformance;
+      check(processor->process(data) == kResultOk && eventOutputs.getEventCount() == int32(take.size()),
+            "VST3 lost events from the shared expressive take");
+      for (std::size_t index = 0; index < take.size(); ++index) {
+        Event expected{}, actual{};
+        check(eventInputs.getEvent(int32(index), expected) == kResultOk &&
+              eventOutputs.getEvent(int32(index), actual) == kResultOk &&
+              actual.sampleOffset == expected.sampleOffset && actual.type == expected.type,
+              "VST3 changed the take's event type or timing");
+        const auto frame = actual.sampleOffset;
+        switch (actual.type) {
+          case Event::kNoteOnEvent:
+            check(actual.noteOn.noteId == expected.noteOn.noteId && actual.noteOn.channel == expected.noteOn.channel &&
+                  actual.noteOn.pitch == expected.noteOn.pitch && actual.noteOn.velocity == expected.noteOn.velocity,
+                  "VST3 changed a note-on"); break;
+          case Event::kNoteOffEvent:
+            check(actual.noteOff.noteId == expected.noteOff.noteId && actual.noteOff.channel == expected.noteOff.channel &&
+                  actual.noteOff.pitch == expected.noteOff.pitch && actual.noteOff.velocity == expected.noteOff.velocity,
+                  "VST3 changed a release or its velocity"); break;
+          case Event::kPolyPressureEvent:
+            check(actual.polyPressure.noteId == expected.polyPressure.noteId && actual.polyPressure.channel == expected.polyPressure.channel &&
+                  actual.polyPressure.pitch == expected.polyPressure.pitch && actual.polyPressure.pressure == expected.polyPressure.pressure &&
+                  values[1][frame] == 128.f + actual.polyPressure.pitch, "VST3 changed per-note pressure"); break;
+          case Event::kNoteExpressionValueEvent:
+            check(actual.noteExpressionValue.noteId == expected.noteExpressionValue.noteId &&
+                  actual.noteExpressionValue.typeId == kTuningTypeID &&
+                  actual.noteExpressionValue.value == expected.noteExpressionValue.value &&
+                  values[1][frame] == 128.f + ((take[index].first >> 8) & 127), "VST3 changed per-note pitch"); break;
+          default: check(false, "Unexpected event returned for expressive take");
+        }
+      }
+      std::cout << "PASS: VST3 shared expressive take\n";
       processor->setProcessing(false);
       component->setActive(false);
     }

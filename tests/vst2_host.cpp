@@ -1,10 +1,17 @@
 #include <cell/audio.hpp>
+#if defined(CELL_VST2_EXPERIMENTAL_ABI)
+#include "vst2_abi.hpp"
+using namespace cell::vst2::abi;
+#else
 #include "pluginterfaces/vst2.x/aeffectx.h"
+#endif
 #include <cstring>
 #include <iostream>
 #include <vector>
 #if defined(_WIN32)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
 #else
 #include <dlfcn.h>
 #endif
@@ -24,6 +31,8 @@ struct Module {
     using Factory=AEffect* (VSTCALLBACK *)(audioMasterCallback);
 #if defined(_WIN32)
     HMODULE handle{};
+#elif defined(__APPLE__)
+    CFBundleRef handle{};
 #else
     void* handle{};
 #endif
@@ -31,6 +40,13 @@ struct Module {
     explicit Module(const char* path){
 #if defined(_WIN32)
         handle=LoadLibraryA(path);if(handle)factory=reinterpret_cast<Factory>(GetProcAddress(handle,"VSTPluginMain"));
+#elif defined(__APPLE__)
+        const auto url=CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault,
+            reinterpret_cast<const UInt8*>(path), CFIndex(std::strlen(path)), true);
+        if(!url)return;
+        handle=CFBundleCreate(kCFAllocatorDefault,url);
+        CFRelease(url);
+        if(handle)factory=reinterpret_cast<Factory>(CFBundleGetFunctionPointerForName(handle,CFSTR("VSTPluginMain")));
 #else
         handle=dlopen(path,RTLD_NOW|RTLD_LOCAL);if(handle)factory=reinterpret_cast<Factory>(dlsym(handle,"VSTPluginMain"));
 #endif
@@ -38,6 +54,8 @@ struct Module {
     ~Module(){
 #if defined(_WIN32)
         if(handle)FreeLibrary(handle);
+#elif defined(__APPLE__)
+        if(handle){CFBundleUnloadExecutable(handle);CFRelease(handle);}
 #else
         if(handle)dlclose(handle);
 #endif
@@ -63,13 +81,14 @@ void exercise(const char* path){
     effect->setParameter(effect,0,.75f); // -6 dB in the example's -60..+12 range
     check(std::abs(effect->getParameter(effect,0)-.75f)<1e-6,"VST2 normalized round trip");
     effect->setParameter(effect,1,0);check(effect->getParameter(effect,1)==0,"unknown parameter access");
-    check(instance.call(effMainsChanged,0,1)==1&&instance.call(effStartProcess)==1,"VST2 mains/start");
+    check(instance.call(effMainsChanged,0,1)==1,"VST2 mains on");
     timeInfo.sampleRate=48000;timeInfo.tempo=93;timeInfo.ppqPos=9;timeInfo.samplePos=100;
     timeInfo.timeSigNumerator=7;timeInfo.timeSigDenominator=8;timeInfo.flags=kVstTempoValid|kVstPpqPosValid|kVstTimeSigValid|kVstTransportPlaying|kVstTransportCycleActive;
     std::vector<float> left(1025,1),right(1025,2);float* buffers[]{left.data(),right.data()};
     effect->processReplacing(effect,buffers,buffers,VstInt32(left.size()));
     const auto gain=cell::dbToGain(-6);
     for(std::size_t frame=0;frame<left.size();++frame)check(std::abs(left[frame]-gain)<2e-6f&&std::abs(right[frame]-2*gain)<3e-6f,"oversized in-place VST2 block cutoff or gain error");
+    check(instance.call(effStartProcess)==1,"VST2 explicit start after mains on");
     void* borrowed{};const auto length=instance.call(effGetChunk,0,0,&borrowed);
     check(length>0&&borrowed,"VST2 active state save");
     std::vector<std::byte> state(static_cast<const std::byte*>(borrowed),static_cast<const std::byte*>(borrowed)+length);

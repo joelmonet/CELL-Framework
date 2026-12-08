@@ -132,6 +132,96 @@ removal or reconnect. Use `AndroidUmpPort::send` on the device worker for
 outbound packets.
 
 
+## Replay the same expressive performance
+
+The shared recording in `tests/expressive_performance.hpp` uses a sample-aligned
+48 kHz timeline. It plays two overlapping notes, bends the first voice, applies
+pressure to the second, and checks expression on the second voice after the
+first releases. Each release carries velocity. The fixture is synthetic so
+the same events can run in CI.
+
+The transport consumer's `transport_clap`, `transport_vst3` and
+`transport_auv3_ump` tests replay the take through the actual adapter. CLAP
+and AUv3 compare the original UMP words. VST3 compares its native event types,
+sample offsets, voice IDs, tuning, float pressure and release velocity. A
+separate VST3 check uses same-pitch overlaps and rejects pressure and tuning
+for a released host voice. UMP wire destinations address voices by group,
+channel and key. The shared wire take uses distinct pitches so each is
+independently addressable.
+
+Build `cell_android_expression_tests` with
+`CELL_SDK_EXPRESSIVE_MIDI_PROBE=ON` to replay the same take into the
+device queue as timestamped Android wire bytes. The test crosses an audio
+block boundary and verifies the reset notification on flush. The Android
+quickstart job runs the probe on its x86-64 emulator using `adb`. To run a
+build on a connected phone, push the matching ABI's executable to
+`/data/local/tmp`, set its executable bit, and run it from `adb shell`.
+The probe exercises byte framing and callback timing. A USB or Bluetooth
+controller connected through `AndroidUmpPort` is a separate hardware check.
+
+## Share parameter control with the Designer
+
+Use `<cell/control_session.hpp>` on a serialized control thread. Give a
+hardware controller and the Designer the same `ControlSession` so both see
+the current musical view and the same 32-edit undo history.
+
+```cpp
+cell::ControlSession controls(engine);
+cell::web::ParameterBridge designer(engine, allowedIds, true, {}, {}, &controls);
+
+// Dispatch MIDI CC on your control thread after mapping it to a stable ID.
+if (auto view = controls.describe(gainId); view && !view->presentation.readOnly)
+    controls.setNormalized(gainId, ccValue / 127.0);
+```
+
+The view contains the original parameter ID, units, range, curve, choices,
+formatted-value support and optional display codes. Dynamic lane
+presentation follows `ParameterPresentationSource`. Group updates to one
+fader into a single history entry using `begin`, `setNormalized` or
+`setPresented`, and `end`. Close each gesture on controller disconnect.
+Use `clearHistory()` on project replacement or preset load. The Designer
+bridge clears its history when it successfully recalls a program. Undo
+and redo use normal host-facing edit gestures and refuse to overwrite a
+newer value supplied by automation or another writer.
+
+Exported Designer editors can bind their own buttons to
+`window.cellParameterHistory.undo()` and `redo()`. The object exposes
+`canUndo` and `canRedo`, which follow the bridge's parameter snapshots.
+The history API leaves DAW shortcuts with the host. The Designer bridge
+applies its allow-list to history operations.
+
+### Map hardware knobs and encoders
+
+`<cell/parameter_controller.hpp>` binds a single control to a stable
+parameter ID on the shared session. Dispatch device messages on the control
+thread. A pickup fader waits until its movement crosses or reaches the
+current value. A change from the host, Designer or another controller
+re-arms pickup. Reset the binding on disconnect or preset changes that
+retain the same parameter value.
+
+```cpp
+using Controller = cell::midi::ParameterController;
+Controller fader(controls, gainId, {.mode = Controller::Mode::pickup});
+Controller encoder(controls, modeId, {.mode = Controller::Mode::relative});
+
+fader.beginTouch();
+fader.receiveCc(faderEvent, {.channel = 0, .number = 7});
+fader.endTouch();
+encoder.receiveCc(encoderEvent, {.channel = 0, .number = 16,
+    .encoding = Controller::EncoderEncoding::binaryOffset});
+if (auto value = fader.takeFeedback())
+    sendControllerFeedback(*value);
+```
+
+Keep the touch gesture open across the movement messages to record one
+undo step. A pending pickup leaves the parameter available to the Designer.
+`receiveCc` accepts MIDI 1 bytes and UMP CC, including full 32-bit MIDI 2
+absolute values. Relative 7-bit encoders support two's complement, binary
+offset and sign magnitude. Pass signed ticks to `move` for other device
+conventions. Relative controls advance a native parameter step when it
+has detents. Feedback is a deduplicated 7-bit value. The device adapter routes feedback to its output
+and filters device echoes from its input.
+
 ## Clock availability and MPE event lifetimes (r38 source guidance)
 
 `Transport::samplePosition` is meaningful as a running sample clock only when

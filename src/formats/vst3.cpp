@@ -78,7 +78,7 @@ struct DesignerReply {
     bool changed{};
 };
 constexpr bool designerHasOutputMeter = std::ranges::any_of(cell::designer::meters, [](std::string_view key) {
-    return key == "output-peak" || key == "output-rms";
+    return key == "output-peak" || key == "output-rms" || key == "output-vu" || key == "gain-reduction";
 });
 #endif
 
@@ -262,6 +262,10 @@ public:
     }
     tresult PLUGIN_API initialize(FUnknown* context) override {
         const auto result=AudioEffect::initialize(context);if(result!=kResultOk)return result;
+#if defined(CELL_VST3_WEB_EDITOR)
+        if constexpr (designerHasOutputMeter)
+            editorMeter_.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
+#endif
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine_.processor()))extension->nativeHostContext("VST3",context,true);
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine_.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
         addAudioInput(STR16("Input"),SpeakerArr::kStereo);addAudioOutput(STR16("Output"),SpeakerArr::kStereo);if(cell::plugin::descriptor().supportsSidechain)addAudioInput(STR16("Sidechain"),SpeakerArr::kStereo,BusTypes::kAux,0);if(cell::plugin::descriptor().acceptsMidi)addEventInput(STR16("MIDI Input"),16);if(cell::plugin::descriptor().producesMidi)addEventOutput(STR16("MIDI Output"),16);return kResultOk;
@@ -282,6 +286,9 @@ public:
         if(active_||setup.symbolicSampleSize!=kSample32||setup.maxSamplesPerBlock<=0)return kInvalidArgument;
         try {
             engine_.prepare(setup.sampleRate, std::uint32_t(setup.maxSamplesPerBlock), channels_);
+#if defined(CELL_VST3_WEB_EDITOR)
+            if constexpr (designerHasOutputMeter) editorMeter_.prepare(setup.sampleRate);
+#endif
             if (engine_.descriptor().supportsSysEx && engine_.descriptor().producesMidi)
                 sysExOutput_.prepare(cell::midi::sysExByteCapacity);
         } catch (...) { return kInvalidArgument; }
@@ -341,6 +348,12 @@ public:
             auto* fields = reply->getAttributes();
             if (!fields || fields->setInt("session", session) != kResultOk ||
                 fields->setFloat("peak", levels.peak) != kResultOk || fields->setFloat("rms", levels.rms) != kResultOk)
+                return kResultFalse;
+            if (levels.heldPeak && (fields->setFloat("heldPeak", *levels.heldPeak) != kResultOk ||
+                                    fields->setInt("clipped", levels.clipped) != kResultOk))
+                return kResultFalse;
+            if ((levels.vu && fields->setFloat("vu", *levels.vu) != kResultOk) ||
+                (levels.reduction && fields->setFloat("gainReduction", *levels.reduction) != kResultOk))
                 return kResultFalse;
             return sendMessage(reply);
         }
@@ -432,7 +445,7 @@ public:
         if(const auto* context=data.processContext){transport.playing=(context->state&ProcessContext::kPlaying)!=0;transport.recording=(context->state&ProcessContext::kRecording)!=0;transport.looping=(context->state&ProcessContext::kCycleActive)!=0;
             transport.samplePosition=context->projectTimeSamples;transport.samplePositionValid=true;if((context->state&ProcessContext::kTempoValid)&&std::isfinite(context->tempo)&&context->tempo>0){transport.tempo=context->tempo;transport.tempoValid=true;}
             if((context->state&ProcessContext::kProjectTimeMusicValid)&&std::isfinite(context->projectTimeMusic)){transport.beatPosition=context->projectTimeMusic;transport.beatPositionValid=true;}
-            if((context->state&ProcessContext::kTimeSigValid)&&context->timeSigNumerator>0&&context->timeSigNumerator<=65535&&context->timeSigDenominator>0&&context->timeSigDenominator<=65535){transport.numerator=std::uint16_t(context->timeSigNumerator);transport.denominator=std::uint16_t(context->timeSigDenominator);}}
+            if((context->state&ProcessContext::kTimeSigValid)&&context->timeSigNumerator>0&&context->timeSigNumerator<=65535&&context->timeSigDenominator>0&&context->timeSigDenominator<=65535){transport.numerator=std::uint16_t(context->timeSigNumerator);transport.denominator=std::uint16_t(context->timeSigDenominator);transport.timeSignatureValid=true;}}
         cell::AudioBlock<float> side;if(cell::plugin::descriptor().supportsSidechain&&data.numInputs>1&&data.inputs&&data.inputs[1].channelBuffers32&&(data.inputs[1].numChannels==1||data.inputs[1].numChannels==2)){auto& bus=data.inputs[1];bool valid=true;for(int c=0;c<bus.numChannels;++c)valid&=bus.channelBuffers32[c]!=nullptr;if(valid)side={bus.channelBuffers32,std::uint32_t(bus.numChannels),std::uint32_t(data.numSamples),0};}
         cell::midi::SysExBudget sysEx;
         const auto& descriptor = engine_.descriptor();
@@ -460,18 +473,24 @@ public:
                 } else if (event.type == Event::kNoteOffEvent) {
                     const auto& e = event.noteOff;
                     if (e.channel < 0 || e.channel > 15 || e.pitch < 0 || e.pitch > 127) continue;
-                    midi.data = {std::uint8_t(0x80 | e.channel), std::uint8_t(e.pitch), 0};
+                    const auto velocity = std::isfinite(e.velocity) ? std::clamp(e.velocity, 0.f, 1.f) : 0.f;
+                    midi.data = {std::uint8_t(0x80 | e.channel), std::uint8_t(e.pitch),
+                                 std::uint8_t(std::lround(velocity * 127))};
                     if (descriptor.supportsUmp) {
-                        midi = notePacket(midi.frame, e.channel, e.pitch, e.noteId, 8,
-                                          std::isfinite(e.velocity) ? e.velocity : 0.f);
+                        midi = notePacket(midi.frame, e.channel, e.pitch, e.noteId, 8, velocity);
                         inputNotes_.off(e.noteId, e.channel, e.pitch);
                     }
                 } else if (event.type == Event::kPolyPressureEvent) {
                     const auto& e = event.polyPressure;
                     if (e.channel < 0 || e.channel > 15 || e.pitch < 0 || e.pitch > 127 || !std::isfinite(e.pressure)) continue;
                     midi.data = {std::uint8_t(0xa0 | e.channel), std::uint8_t(e.pitch), std::uint8_t(std::lround(std::clamp(e.pressure, 0.f, 1.f) * 127))};
-                    if (descriptor.supportsUmp)
+                    if (descriptor.supportsUmp) {
+                        if (e.noteId != -1) {
+                            const auto* voice = inputNotes_.find(e.noteId);
+                            if (!voice || voice->channel != e.channel || voice->pitch != e.pitch) continue;
+                        }
                         midi = expressionPacket(midi.frame, e.channel, e.pitch, e.noteId, 0xa, 0, e.pressure);
+                    }
                 } else if (event.type == Event::kNoteExpressionValueEvent && descriptor.supportsUmp) {
                     const auto mapped = noteExpression(inputNotes_, midi.frame, event.noteExpressionValue);
                     if (!mapped) continue;
@@ -814,8 +833,26 @@ public:
             if (!attributes || attributes->getInt("session", session) != kResultOk ||
                 attributes->getFloat("peak", peak) != kResultOk || attributes->getFloat("rms", rms) != kResultOk ||
                 !std::isfinite(peak) || !std::isfinite(rms) || peak < 0 || rms < 0) return kInvalidArgument;
-            if (meterViews_ && session == meterSession_)
-                meterLevels_ = {static_cast<float>(std::min(peak, 1.0)), static_cast<float>(std::min(rms, 1.0))};
+            if (meterViews_ && session == meterSession_) {
+                constexpr auto ceiling = 2.0; // Above the Web meter's +6 dBFS scale.
+                meterLevels_ = {static_cast<float>(std::min(peak, ceiling)), static_cast<float>(std::min(rms, ceiling))};
+                double held{};
+                int64 clipped{};
+                if (attributes->getFloat("heldPeak", held) == kResultOk &&
+                    attributes->getInt("clipped", clipped) == kResultOk &&
+                    std::isfinite(held) && held >= 0 && (clipped == 0 || clipped == 1)) {
+                    meterLevels_.heldPeak = static_cast<float>(std::min(held, ceiling));
+                    meterLevels_.clipped = clipped != 0;
+                }
+                const auto readLevel = [&](const char* key, double maximum) -> std::optional<float> {
+                    double value{};
+                    if (attributes->getFloat(key, value) != kResultOk || !std::isfinite(value) || value < 0)
+                        return {};
+                    return static_cast<float>(std::min(value, maximum));
+                };
+                meterLevels_.vu = readLevel("vu", ceiling);
+                meterLevels_.reduction = readLevel("gainReduction", 60.);
+            }
             return kResultOk;
         }
 #endif

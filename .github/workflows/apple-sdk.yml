@@ -69,13 +69,13 @@ jobs:
           xcrun --sdk "$APPLE_SDK" --show-sdk-version
           cmake_args=(
             -G Xcode
-            "-DCMAKE_OSX_SYSROOT=$APPLE_SDK"
             "-DCMAKE_OSX_ARCHITECTURES=$APPLE_ARCH"
             "-DCMAKE_OSX_DEPLOYMENT_TARGET=$APPLE_DEPLOYMENT"
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
           )
           sdk_args=(-DCELL_SDK_AUV3_EXAMPLE=ON)
           if [[ "$APPLE_SDK" == macosx ]]; then
+            cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/cell-source/Cell-Framework/framework/cmake/toolchains/macos.cmake")
             sdk_args+=(
               -DCELL_SDK_EXAMPLES=ON
               -DCELL_SDK_TESTS=ON
@@ -88,7 +88,7 @@ jobs:
             # bundle path without Xcode's EFFECTIVE_PLATFORM_NAME placeholder.
             platform_config="$RUNNER_TEMP/cell-xcode-platform.cmake"
             printf '%s\n' 'set_property(GLOBAL PROPERTY XCODE_EMIT_EFFECTIVE_PLATFORM_NAME OFF)' > "$platform_config"
-            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_PROJECT_INCLUDE=$platform_config")
+            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$APPLE_SDK" "-DCMAKE_PROJECT_INCLUDE=$platform_config")
           fi
           cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/framework" \
             -B "$RUNNER_TEMP/cell-build" "${cmake_args[@]}" "${sdk_args[@]}" \
@@ -138,9 +138,26 @@ jobs:
             --output-junit "$RUNNER_TEMP/cell-results/consumer.xml" || result=1
           ctest --test-dir "$RUNNER_TEMP/cell-transport" -C Release --output-on-failure --no-tests=error \
             --output-junit "$RUNNER_TEMP/cell-results/transport.xml" || result=1
+          if [[ "$result" -ne 0 ]]; then
+            python3 - "$RUNNER_TEMP/cell-results" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          def escaped(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          for path in sorted(Path(sys.argv[1]).glob("*.xml")):
+              for case in ET.parse(path).iter("testcase"):
+                  issue = case.find("failure")
+                  if issue is not None:
+                      detail = (case.findtext("system-out") or issue.text or issue.get("message") or "See CTest output").strip()
+                      print(f"::error title=macOS {path.stem} contract failed::{escaped(case.attrib['name'] + chr(10) + detail[-1800:])}")
+          PY
+          fi
           exit "$result"
       - name: Qualify a generated release on macOS
-        if: matrix.sdk == 'macosx'
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
         run: |
           cell="$RUNNER_TEMP/cell-sdk/bin/cell"
           project="$RUNNER_TEMP/generated-release"
@@ -151,7 +168,7 @@ jobs:
           "$cell" release "$project" --build-dir "$build" --previous "$baseline" \
             --report "$RUNNER_TEMP/cell-results/generated-release.json"
       - name: Validate and render the Audio Unit in Core Audio
-        if: matrix.sdk == 'macosx'
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/cell-results"

@@ -1,0 +1,12 @@
+desc:Cell JSFX Trim
+author:Cell Framework
+tags:utility gain
+slider1:gain_db=0<-24,12,0.1>Trim (dB)
+slider4:polarity=0<0,1,1{Normal,Invert}>Polarity
+
+@slider
+factor = 10 ^ (gain_db / 20) * (polarity == 0 ? 1 : -1);
+
+@sample
+spl0 *= factor;
+spl1 *= factor;

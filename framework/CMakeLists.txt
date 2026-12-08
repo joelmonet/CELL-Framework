@@ -13,6 +13,7 @@ option(CELL_SDK_WEBVIEW "Build optional native system WebView hosting" OFF)
 option(CELL_SDK_EXAMPLES "Build the independent SDK examples" OFF)
 option(CELL_SDK_AUV3_EXAMPLE "Build the Apple AUv3 reference effect and its containing app" OFF)
 option(CELL_SDK_TESTS "Build framework contract/header checks" OFF)
+option(CELL_SDK_REAPER_SESSION_LINK "Build the optional REAPER JSFX Session Link extension" OFF)
 option(CELL_SDK_AUDIO_DEVICE "Build optional device I/O using a supplied miniaudio header" OFF)
 option(CELL_SDK_NETWORK_AUTH "Build authenticated UDP audio sessions with OpenSSL Crypto" OFF)
 option(CELL_SDK_KSP "Build the independent bounded KSP language runtime" ON)
@@ -32,6 +33,8 @@ add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/session_link.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/musical_timeline.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/jobs.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/read_ahead.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/history.cpp"
@@ -59,6 +62,9 @@ target_include_directories(cell_core PUBLIC
     $<BUILD_INTERFACE:${CELL_FRAMEWORK_SOURCE_ROOT}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
 target_link_libraries(cell_core PUBLIC Threads::Threads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(cell_core PRIVATE rt)
+endif()
 if(CELL_SDK_NETWORK_AUTH)
     find_package(OpenSSL 1.1.1 REQUIRED COMPONENTS Crypto)
     add_library(cell_network_auth STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/network_audio_session.cpp")
@@ -217,6 +223,8 @@ if(NOT CMAKE_CROSSCOMPILING AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Window
     install(TARGETS cell-doctor-clap cell-release-clap RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 endif()
 set_property(GLOBAL PROPERTY CELL_RESOURCE_EMBED_SCRIPT "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py")
+set_property(GLOBAL PROPERTY CELL_JSFX_GENERATOR "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py")
+set_property(GLOBAL PROPERTY CELL_LUA_COMPILER "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_lua.py")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake")
 if(CELL_SDK_AUV3_EXAMPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
@@ -270,6 +278,47 @@ if(CELL_SDK_EXAMPLES)
         add_subdirectory("${CELL_FRAMEWORK_SOURCE_ROOT}/examples/effects_gallery" "${CMAKE_CURRENT_BINARY_DIR}/effects-gallery")
     endif()
 endif()
+option(CELL_SDK_EXPRESSIVE_MIDI_PROBE "Build the recorded MIDI 2.0 device queue probe" ${CELL_SDK_TESTS})
+set(cell_reaper_example "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/reaper_session_link")
+if(CELL_SDK_REAPER_SESSION_LINK)
+    add_subdirectory("${cell_reaper_example}" reaper-session-link)
+    install(TARGETS reaper_cell_session_link
+        LIBRARY DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link")
+endif()
+install(FILES
+    "${cell_reaper_example}/CMakeLists.txt"
+    "${cell_reaper_example}/extension.cpp"
+    "${cell_reaper_example}/Cell Session Link.lua"
+    "${cell_reaper_example}/Cell Session Send.jsfx"
+    "${cell_reaper_example}/Cell Session Receive.jsfx"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/reaper_session_link")
+install(FILES
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CMakeLists.txt"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTrim.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellTempoDelay.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellMidiVelocity.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellSysExBank.jsfx"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/CellSysExBank.lua"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/make_bank_dump.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_fixture.hpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_vst3_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_auv3_check.mm"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/midi_clap_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/render_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/state_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/reaper_tempo_check.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/reaper_tempo_setup.lua"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/jsfx_effect")
+install(FILES
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/delay/clock.jsfx-inc"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/jsfx_effect/delay/division.jsfx-inc"
+    DESTINATION "${CMAKE_INSTALL_DATADIR}/cell/examples/jsfx_effect/delay")
+if(CELL_SDK_EXPRESSIVE_MIDI_PROBE)
+    add_executable(cell_android_expression_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/android_expression_tests.cpp")
+    target_link_libraries(cell_android_expression_tests PRIVATE Cell::Core)
+endif()
+
 if(CELL_SDK_TESTS)
     if(CELL_SDK_WEBVIEW)
         add_executable(cell_webview_contract_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/webview_contract_tests.cpp")
@@ -306,6 +355,11 @@ if(CELL_SDK_TESTS)
         endif()
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            if(TARGET cell_graph_demo)
+                add_test(NAME cell_portable_archive_cli COMMAND "${Python3_EXECUTABLE}"
+                    "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_portable_archive_cli.py" "$<TARGET_FILE:cell_graph_demo>")
+                set_tests_properties(cell_portable_archive_cli PROPERTIES TIMEOUT 30)
+            endif()
             if(TARGET cell_network_audio_wave)
                 add_test(NAME cell_network_audio_wave COMMAND "${Python3_EXECUTABLE}"
                     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_network_audio_wave.py"
@@ -332,11 +386,16 @@ if(CELL_SDK_TESTS)
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_project_generator.py")
             add_test(NAME cell_doctor COMMAND "${Python3_EXECUTABLE}"
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_cell_doctor.py")
+            add_test(NAME cell_jsfx_imports COMMAND "${Python3_EXECUTABLE}" -B
+                "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_embed_jsfx.py")
         endif()
     endif()
     add_executable(cell_web_parameter_bridge_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/web_parameter_bridge_tests.cpp")
     target_link_libraries(cell_web_parameter_bridge_tests PRIVATE Cell::Core)
     add_test(NAME cell_web_parameter_bridge COMMAND cell_web_parameter_bridge_tests)
+    add_executable(cell_level_meter_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/level_meter_tests.cpp")
+    target_link_libraries(cell_level_meter_tests PRIVATE Cell::Core)
+    add_test(NAME cell_level_meter COMMAND cell_level_meter_tests)
     cell_add_graphics_tests("${CELL_FRAMEWORK_SOURCE_ROOT}" ${CELL_SDK_UI})
     add_executable(cell_module_jobs_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/module_jobs_tests.cpp")
     target_link_libraries(cell_module_jobs_tests PRIVATE Cell::Core)
@@ -458,9 +517,15 @@ if(CELL_SDK_TESTS)
     add_executable(cell_pitch_detection_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/pitch_detection_tests.cpp")
     target_link_libraries(cell_pitch_detection_tests PRIVATE Cell::Core)
     add_test(NAME cell_pitch_detection COMMAND cell_pitch_detection_tests)
+    add_executable(cell_pitch_shift_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/pitch_shift_tests.cpp")
+    target_link_libraries(cell_pitch_shift_tests PRIVATE Cell::Core)
+    add_test(NAME cell_pitch_shift COMMAND cell_pitch_shift_tests)
     add_executable(cell_midi_delivery_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/midi_delivery_tests.cpp")
     target_link_libraries(cell_midi_delivery_tests PRIVATE Cell::Core)
     add_test(NAME cell_midi_delivery COMMAND cell_midi_delivery_tests)
+    if(TARGET cell_android_expression_tests)
+        add_test(NAME cell_android_expression COMMAND cell_android_expression_tests)
+    endif()
     add_executable(cell_midi_control_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/midi_control_tests.cpp")
     target_link_libraries(cell_midi_control_tests PRIVATE Cell::Core)
     add_test(NAME cell_midi_control COMMAND cell_midi_control_tests)
@@ -479,6 +544,12 @@ if(CELL_SDK_TESTS)
     add_test(NAME cell_callback_gate COMMAND cell_callback_gate_tests)
     target_link_libraries(cell_latest_exchange_tests PRIVATE Cell::Core)
     add_test(NAME cell_latest_exchange COMMAND cell_latest_exchange_tests)
+    if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows|Darwin)$")
+        add_executable(cell_session_link_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/session_link_tests.cpp")
+        target_link_libraries(cell_session_link_tests PRIVATE Cell::Core)
+        add_test(NAME cell_session_link COMMAND cell_session_link_tests)
+        set_tests_properties(cell_session_link PROPERTIES TIMEOUT 15)
+    endif()
     add_executable(cell_fxp_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/fxp_tests.cpp")
     target_link_libraries(cell_fxp_tests PRIVATE Cell::Core)
     add_test(NAME cell_fxp COMMAND cell_fxp_tests)
@@ -518,6 +589,10 @@ if(CELL_SDK_TESTS)
     add_executable(cell_portable_graph_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/portable_graph_tests.cpp")
     target_link_libraries(cell_portable_graph_tests PRIVATE Cell::DSP)
     add_test(NAME cell_portable_graph COMMAND cell_portable_graph_tests)
+    add_executable(cell_musical_timeline_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/musical_timeline_tests.cpp")
+    target_link_libraries(cell_musical_timeline_tests PRIVATE Cell::AudioFiles)
+    add_test(NAME cell_musical_timeline COMMAND cell_musical_timeline_tests
+        "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/portable_graph/musical-timeline.json")
     add_executable(cell_graph_project_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/graph_project_tests.cpp")
     target_link_libraries(cell_graph_project_tests PRIVATE Cell::AudioFiles)
     add_test(NAME cell_graph_project COMMAND cell_graph_project_tests)
@@ -610,9 +685,21 @@ if(CELL_SDK_TESTS)
     endif()
     if(TARGET CellGain_VST2)
         add_executable(cell_vst2_host "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/vst2_host.cpp")
-        target_include_directories(cell_vst2_host PRIVATE "${CELL_GAIN_VST2_SDK}")
+        if(CELL_GAIN_VST2_EXPERIMENTAL)
+            target_compile_definitions(cell_vst2_host PRIVATE CELL_VST2_EXPERIMENTAL_ABI=1)
+            target_include_directories(cell_vst2_host PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats")
+        else()
+            target_include_directories(cell_vst2_host PRIVATE "${CELL_GAIN_VST2_SDK}")
+        endif()
         target_link_libraries(cell_vst2_host PRIVATE Cell::Core ${CMAKE_DL_LIBS})
-        add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_FILE:CellGain_VST2>")
+        if(APPLE)
+            target_link_libraries(cell_vst2_host PRIVATE "-framework CoreFoundation")
+            add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_BUNDLE_DIR:CellGain_VST2>")
+            file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cell-vst2-bundle-$<CONFIG>.txt"
+                CONTENT "$<TARGET_BUNDLE_DIR:CellGain_VST2>\n$<TARGET_FILE:CellGain_VST2>\n")
+        else()
+            add_test(NAME cell_vst2_host COMMAND cell_vst2_host "$<TARGET_FILE:CellGain_VST2>")
+        endif()
     endif()
     add_executable(cell_sample_clock_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/sample_clock_tests.cpp")
     target_link_libraries(cell_sample_clock_tests PRIVATE Cell::Core)
@@ -663,9 +750,13 @@ install(DIRECTORY "${CELL_FRAMEWORK_SOURCE_ROOT}/include/cell" DESTINATION "${CM
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BINARY_DIR}/CellConfigVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAddPlugin.cmake"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_resource.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_jsfx.py"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/embed_lua.py"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
+install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
+    DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellPluginBundleInfo.plist.in"
@@ -678,6 +769,8 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/webview2_plugin.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/cocoa_web_editor.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/jsfx.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/vst2_abi.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/aax.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/au.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/au_editor.hpp"

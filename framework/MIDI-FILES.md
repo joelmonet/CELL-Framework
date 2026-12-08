@@ -34,6 +34,13 @@ intermediate duration. SMPTE divisions support 24, 25, 29.97, and 30 fps; the
 for its time map. Band Aide imports type-0 and type-1 files as one editable clip;
 it does not combine unrelated type-2 sequences.
 
+Use `midi::importMusicalTimeline` to turn explicit PPQ tempo, meter, and
+key-signature metadata into project samples at a chosen sample rate.
+Imported tempo events are steps. A meter event starts a new bar at its
+tick. Key signatures become a tonic and major or natural-minor pitch
+classes. A missing meter or key leaves that lane unavailable. SMPTE tempo
+conversion remains available through `SmfTimeMap`.
+
 File I/O, message construction from untrusted/large packets, and final release
 of large payloads belong on control or worker threads. The three-byte prepared
 realtime event API remains separate. A zero-allocation small-message factory

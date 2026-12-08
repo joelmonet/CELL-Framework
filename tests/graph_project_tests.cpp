@@ -1,8 +1,11 @@
 // Original Cell Framework implementation; see LICENSE.
 #include <cell/files.hpp>
 #include <cell/graph_project.hpp>
+#include <cell/hash.hpp>
+#include <cell/json.hpp>
 #include <cell/uuid.hpp>
 #include <array>
+#include <cfenv>
 #include <iostream>
 
 namespace {
@@ -139,6 +142,17 @@ void test(const File& root) {
           "Tolerance allowed a sample above the limit");
     rejects([&] { (void)graph::compareProjectRender(reopened, *alteredReader, -1); }, "tolerance");
 
+    const auto strictRmsFile = root.getChildFile("strict-rms.cellgraph");
+    const std::array imperfectReference{graph::NamedAsset{"reference", alteredFile}};
+    graph::saveProjectWithAssets(strictRmsFile, graph, extracted, {"", imperfectReference, {.125, .0001}});
+    const auto strictRms = graph::compareProjectReference(graph::openProject(strictRmsFile));
+    check(!strictRms.matches && strictRms.maximumError == .125 && strictRms.rmsError > .0001,
+          "Archive acceptance ignored its RMS limit");
+    rejects([&] {
+        graph::saveProjectWithAssets(root.getChildFile("invalid-tolerance.cellgraph"), graph, extracted,
+                                     {"", imperfectReference, {.1, .2}});
+    }, "render tolerance");
+
     const auto shorter = root.getChildFile("shorter.wav");
     {
         auto writer = audio::createWaveFile(shorter, options);
@@ -180,6 +194,131 @@ void test(const File& root) {
     check(!failedExtraction.exists(), "Corrupt project published an extracted wave");
     check(corrupted.replaceWithData(bytes.data(), bytes.size() - 1), "Failed to create truncated project");
     rejects([&] { (void)graph::openProject(corrupted); }, "payload sizes");
+}
+
+void archivalProject(const File& root) {
+    const auto graph = graph::Document::parse(R"({
+        "schema":"cell.graph.v2","sampleRate":48000,
+        "nodes":[{"id":"z","type":"delay","frames":3,"capabilityVersion":1},
+                 {"id":"a","type":"gain","gainDb":-5.25}],
+        "connections":[{"from":"input","to":"z"},{"from":"z","to":"a"},{"from":"a","to":"output"}],
+        "automation":[{"sample":509,"node":"a","parameter":"gainDb","value":-2.25}]
+    })");
+    const auto wave = root.getChildFile("extracted.wav");
+    const auto reference = root.getChildFile("archive-reference.wav");
+    graph::renderProject({graph, audio::openAudioFile(wave)}, reference);
+    const auto note = root.getChildFile("note.txt");
+    const std::string noteText = "Original recording setup";
+    check(note.replaceWithData(noteText.data(), noteText.size()), "Could not write archival note");
+    const auto archive = root.getChildFile("archival.cellgraph");
+    const std::array extras{graph::NamedAsset{"note", note}, graph::NamedAsset{"note-copy", note},
+                            graph::NamedAsset{"reference", reference}, graph::NamedAsset{"source-copy", wave}};
+    graph::saveProjectWithAssets(archive, graph, wave, {"fixture/portability", extras, {1e-6, 1e-7}});
+    const auto project = graph::openProject(archive);
+    const auto meta = json::read(project.manifest());
+    const auto* capabilities = meta["nodeCapabilities"].array();
+    check(meta["producerRevision"].text() == "fixture/portability" &&
+          capabilities && capabilities->size() == 2 && (*capabilities)[0]["id"].text() == "a" &&
+          (*capabilities)[1]["type"].text() == "delay" && *(*capabilities)[1]["version"].unsignedInteger() == 1 &&
+          meta["assets"].object()->size() == 3 && project.assetDigest("note") == project.assetDigest("note-copy") &&
+          project.assetDigest("source") == project.assetDigest("source-copy") &&
+          *meta["render"]["blockFrames"].unsignedInteger() == 512 &&
+          *meta["render"]["frames"].unsignedInteger() == 17006 &&
+          *meta["render"]["timeReferenceSamples"].unsignedInteger() == 128 &&
+          meta["render"]["referenceSha256"].text() == project.assetDigest("reference") &&
+          project.renderTolerance().maximumAbsolute == 1e-6 && project.renderTolerance().maximumRms == 1e-7,
+          "Archival manifest lost its recipe, acceptance criteria or deduplication");
+    Sha256 noteHash;
+    noteHash.update(std::as_bytes(std::span(noteText.data(), noteText.size())));
+    check(noteHash.hex() == project.assetDigest("note"), "Asset digest is not the original content hash");
+    check(!project.openAsset("missing"), "Missing digest exposed an asset");
+    const auto extracted = root.getChildFile("notes-extracted.txt");
+    graph::extractProjectAsset(archive, project.assetDigest("note-copy"), extracted);
+    check(files::readBounded(note.nativePath(), 100) == files::readBounded(extracted.nativePath(), 100),
+          "Asset extraction modified the original");
+    const auto expected = audio::openWaveStream(project.openAsset(project.assetDigest("reference")));
+    check(graph::compareProjectReference(project).matches, "Embedded render differs");
+    const auto callerMode = std::fegetround();
+    check(std::fesetround(FE_DOWNWARD) == 0, "Could not set host rounding mode");
+    const auto comparison = graph::compareProjectRender(project, *expected);
+    const auto modeAfterRender = std::fegetround();
+    std::fesetround(callerMode);
+    check(comparison.matches && modeAfterRender == FE_DOWNWARD, "Offline renderer used or changed host rounding");
+
+    const auto unchanged = root.getChildFile("archival-copy.cellgraph");
+    graph::saveProjectWithGraph(unchanged, archive, project.graph);
+    const auto bytes = files::readBounded(archive.nativePath(), 512 * 1024);
+    check(bytes == files::readBounded(unchanged.nativePath(), 512 * 1024), "Unchanged revision modified the archive");
+    const auto revised = root.getChildFile("archival-edit.cellgraph");
+    const std::array points{graph::AutomationPoint{"a", "gainDb", 512, -3}};
+    graph::saveProjectWithGraph(revised, archive, graph.withAutomation(points));
+    const auto edit = graph::openProject(revised);
+    check(edit.assetDigest("reference").empty() && !edit.openAsset(project.assetDigest("reference")) &&
+          edit.assetDigest("note") == project.assetDigest("note") &&
+          edit.assetDigest("source") == project.assetDigest("source") &&
+          edit.renderTolerance().maximumAbsolute == 1e-6, "Edit retained a stale reference or lost assets");
+    rejects([&] { (void)graph::compareProjectReference(edit); }, "no embedded render reference");
+
+    std::string badGraph = graph.serialize();
+    const auto pin = badGraph.find("\"capabilityVersion\":1");
+    check(pin != std::string::npos, "Explicit capability pin was lost");
+    badGraph[pin + std::string_view("\"capabilityVersion\":").size()] = '2';
+    try {
+        (void)graph::Document::parse(badGraph);
+        throw std::runtime_error("Unknown node version was accepted");
+    } catch (const std::invalid_argument& error) {
+        check(std::string_view(error.what()).find("capability version for z") != std::string_view::npos,
+              "Wrong node capability diagnostic");
+    }
+
+    const auto tampered = root.getChildFile("archival-tampered.cellgraph");
+    auto changed = bytes;
+    const std::string_view text(reinterpret_cast<const char*>(changed.data()), changed.size());
+    const auto block = text.find("\"blockFrames\":512");
+    check(block != std::string_view::npos, "Stored render block size was lost");
+    changed[block + std::string_view("\"blockFrames\":").size()] = std::byte{'6'};
+    // Re-sign the container checksum to exercise the independent recipe check.
+    Sha256 hash;
+    hash.update(std::span(changed).first(changed.size() - 32));
+    const auto checksum = hash.finish();
+    std::copy(checksum.begin(), checksum.end(), changed.end() - 32);
+    check(tampered.replaceWithData(changed.data(), changed.size()), "Could not create tampered recipe");
+    rejects([&] { graph::openProject(tampered); }, "manifest does not match");
+}
+
+void legacyProject(const File& root) {
+    const auto text = R"({"schema":"cell.graph.v1","sampleRate":48000,
+        "nodes":[{"id":"echo","type":"gain","gainDb":0}],
+        "connections":[{"from":"input","to":"echo"},{"from":"echo","to":"output"}],"automation":[]})";
+    const auto wav = files::readBounded(root.getChildFile("extracted.wav").nativePath(), 128 * 1024);
+    std::vector<std::byte> bytes;
+    const auto append = [&](std::string_view string) {
+        const auto raw = std::as_bytes(std::span(string.data(), string.size()));
+        bytes.insert(bytes.end(), raw.begin(), raw.end());
+    };
+    const auto size = [&](std::uint64_t value) {
+        for (unsigned i = 0; i < 64; i += 8)
+            bytes.push_back(std::byte((value >> i) & 0xff));
+    };
+    append("CELLGP01");
+    size(std::string_view(text).size());
+    size(wav.size());
+    append(text);
+    bytes.insert(bytes.end(), wav.begin(), wav.end());
+    Sha256 hash;
+    hash.update(bytes);
+    const auto digest = hash.finish();
+    bytes.insert(bytes.end(), digest.begin(), digest.end());
+    const auto legacy = root.getChildFile("legacy-v1.cellgraph");
+    files::atomicWrite(legacy.nativePath(), bytes);
+    const auto project = graph::openProject(legacy);
+    check(project.assetDigest("source").size() == 64 &&
+          audio::openWaveStream(project.openAsset(project.assetDigest("source")))->info().frames == 17003 &&
+          project.graph.nodeCapabilities().front().version == 1, "Legacy archive did not migrate its asset identity");
+    const auto revised = root.getChildFile("legacy-upgraded.cellgraph");
+    graph::saveProjectWithGraph(revised, legacy, project.graph);
+    check(graph::openProject(revised).assetDigest("source") == project.assetDigest("source"),
+          "Legacy upgrade changed the asset identity");
 }
 
 void multichannelProject(const File& root) {
@@ -229,6 +368,8 @@ int main() {
         root = File::getSpecialLocation(File::tempDirectory).getChildFile("cell-project-" + Uuid().toString());
         check(root.createDirectory().wasOk(), "Could not create private project test workspace");
         test(root);
+        archivalProject(root);
+        legacyProject(root);
         multichannelProject(root);
         check(root.deleteRecursively(), "Could not clean up project test workspace");
     } catch (const std::exception& error) {

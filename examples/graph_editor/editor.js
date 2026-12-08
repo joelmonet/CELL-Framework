@@ -90,6 +90,10 @@ function moveInHistory(from, to) {
     render();
 }
 
+function savedTempo(document) {
+    return document.musicalTimeline?.tempo ?? document.tempoMap;
+}
+
 function load(data, name, embeddedWave) {
     if (data?.schema !== "cell.graph.v4" || !Array.isArray(data.lfos) ||
         !Array.isArray(data.modulation) || !Array.isArray(data.nodes) || !Array.isArray(data.automation)) {
@@ -98,12 +102,17 @@ function load(data, name, embeddedWave) {
     if (!Number.isSafeInteger(data.sampleRate) || !inRange(data.sampleRate, 8000, 384000)) {
         throw new Error("The graph sample rate must be a whole number from 8,000 to 384,000 Hz.");
     }
-    if ("tempoMap" in data) {
-        const points = data.tempoMap;
+    if ("musicalTimeline" in data && (data.musicalTimeline?.schema !== "cell.musical-timeline.v1" || "tempoMap" in data)) {
+        throw new Error("Choose one supported saved musical timeline.");
+    }
+    if ("tempoMap" in data || "musicalTimeline" in data) {
+        const points = savedTempo(data);
         if (!Array.isArray(points) || points.length < 1 || points.length > tempoLimits.count ||
             points.some((point, index) => !Number.isSafeInteger(point?.sample) ||
                 (index === 0 ? point.sample !== 0 : point.sample <= points[index - 1].sample) ||
-                !inRange(point.bpm, tempoLimits.minimum, tempoLimits.maximum))) {
+                !inRange(point.bpm, tempoLimits.minimum, tempoLimits.maximum) ||
+                (data.musicalTimeline && "curve" in point &&
+                    (point.curve !== "hold" && (point.curve !== "linear" || index === points.length - 1))))) {
             throw new Error("The tempo map must start at sample zero and advance in sample order.");
         }
     }
@@ -113,7 +122,7 @@ function load(data, name, embeddedWave) {
             throw new Error("A graph LFO has invalid settings.");
         }
         const beats = "beatsPerCycle" in lfo;
-        if (beats === ("rateHz" in lfo) || (beats && !data.tempoMap) ||
+        if (beats === ("rateHz" in lfo) || (beats && !savedTempo(data)) ||
             ("clock" in lfo && (!beats || lfo.clock !== "host")) ||
             !inRange(beats ? lfo.beatsPerCycle : lfo.rateHz, ...rateRanges[beats ? "beats" : "hz"])) {
             throw new Error("An LFO has an invalid rate or clock.");
@@ -372,7 +381,7 @@ byId("remove-lfo").onclick = () => {
 };
 
 function renderTempo() {
-    const points = graph.tempoMap ?? [];
+    const points = savedTempo(graph) ?? [];
     const list = byId("tempo-points");
     list.replaceChildren();
     byId("create-map").hidden = points.length !== 0;
@@ -412,6 +421,22 @@ function renderTempo() {
             caption.append(input);
             row.append(caption);
         }
+        if (graph.musicalTimeline && index + 1 < points.length) {
+            row.classList.add("tempo-ramp-row");
+            const label = document.createElement("label");
+            label.textContent = "Curve";
+            const select = document.createElement("select");
+            select.setAttribute("aria-label", "Curve after tempo point " + (index + 1));
+            select.add(new Option("Hold", "hold"));
+            select.add(new Option("Linear ramp", "linear"));
+            select.value = point.curve ?? "hold";
+            select.onchange = () => {
+                point.curve = select.value;
+                markDirty();
+            };
+            label.append(select);
+            row.append(label);
+        }
         if (index > 0) {
             const remove = document.createElement("button");
             remove.type = "button";
@@ -419,6 +444,7 @@ function renderTempo() {
             remove.setAttribute("aria-label", "Remove tempo point " + (index + 1));
             remove.onclick = () => {
                 points.splice(index, 1);
+                if (points.at(-1)?.curve === "linear") points.at(-1).curve = "hold";
                 renderTempo();
                 byId("tempo-sample").focus();
                 markDirty();
@@ -867,7 +893,7 @@ function render(record = false) {
 }
 
 function ensureTempoMap() {
-    graph.tempoMap ??= [{sample: 0, bpm: 120}];
+    if (!savedTempo(graph)) graph.tempoMap = [{sample: 0, bpm: 120}];
 }
 
 byId("create-map").onclick = () => {
@@ -881,7 +907,7 @@ byId("add-tempo").onsubmit = event => {
     const input = byId("tempo-sample");
     const sample = input.valueAsNumber;
     const bpm = byId("tempo-bpm").valueAsNumber;
-    const points = graph.tempoMap;
+    const points = savedTempo(graph);
     if (!Number.isSafeInteger(sample) || sample < 1 || points.some(point => point.sample === sample)) {
         report("Choose a positive whole sample number that is not in the tempo map.", true);
         return;
@@ -897,7 +923,7 @@ byId("add-tempo").onsubmit = event => {
 byId("lfo-clock").onchange = event => {
     const lfo = graph.lfos[selected];
     const clock = event.target.value;
-    const bpm = graph.tempoMap?.[0].bpm ?? 120;
+    const bpm = savedTempo(graph)?.[0].bpm ?? 120;
     if (clock === "hz") {
         const [minimum, maximum] = rateRanges.hz;
         lfo.rateHz = Math.max(minimum, Math.min(maximum, bpm / (60 * lfo.beatsPerCycle)));

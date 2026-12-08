@@ -340,7 +340,7 @@ Contract: [ARA-SOURCES.md](ARA-SOURCES.md).
 | --- | --- | --- |
 | CLAP / `cell_add_clap_plugin` | Original adapter source | Supply official headers; Linux factory/lifecycle and consumer checks exist. Qualify native platforms/hosts for each product. |
 | VST3 / `cell_add_vst3_plugin` | Original adapter source | Supply supported official SDK; processor/controller, state, GUI and MIDI services. Preserve original class IDs explicitly for replacements. Multi-bus/surround and host coverage need separate qualification. |
-| VST2.4 / `cell_add_vst2_plugin` | Prototype source | Original SDK/license and explicit numeric ID required; no SDK bundled and no runtime qualification claimed. |
+| VST2.4 / `cell_add_vst2_plugin` | Experimental legacy compatibility | 64-bit effects use CELL's own ABI declarations or a separately supplied Steinberg SDK. An explicit numeric ID is required. |
 | AAX / `cell_add_aax_plugin` | Linked Linux test module and tested ACF exports | Avid SDK and stable product IDs. Windows/macOS bundle builds, Pro Tools runtime, latency adoption and signing require qualification. |
 | Version/resource helper | CMake/resource templates | Consistent standalone version suffixes and Windows binary version metadata. Product naming and release packaging remain consumer responsibilities. |
 

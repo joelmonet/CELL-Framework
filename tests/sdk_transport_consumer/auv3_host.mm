@@ -3,6 +3,7 @@
 #import <AudioToolbox/AUAudioUnitImplementation.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMIDI/CoreMIDI.h>
+#include "../expressive_performance.hpp"
 #include <cell/plugin.hpp>
 #include <array>
 #include <cmath>
@@ -37,7 +38,7 @@ struct MidiObservation {
     cell::MidiEvent event;
     double parameter{};
 };
-std::array<MidiObservation, 8> observedMidi;
+std::array<MidiObservation, 16> observedMidi;
 std::size_t observedMidiCount{};
 bool midiInRange{};
 unsigned resets{};
@@ -566,6 +567,75 @@ void verifyUmp(AUAudioUnit* unit) {
             event.ump[1] == sequence[2 * i + 1], "AUv3 changed UMP data or sample timing");
     }
     require(captured.count == 3 && captured.words == sequence, "AUv3 output changed UMP order or precision");
+
+    // The render kernel captures host callbacks when resources are allocated.
+    [unit deallocateRenderResources];
+    const auto& take = cell::test::expressivePerformance;
+    struct TakeCapture {
+        std::array<cell::MidiEvent, cell::test::expressivePerformance.size()> events{};
+        unsigned count{}, recovered{};
+    } returned;
+    auto* returnedTake = &returned;
+    constexpr auto next = renderTime + frames;
+    constexpr std::array recoveryControls{64u, 120u, 123u};
+    constexpr auto recoveryCount = 16 * recoveryControls.size();
+    unit.MIDIOutputEventListBlock = ^OSStatus(AUEventSampleTime time, std::uint8_t cable, const MIDIEventList* events) {
+        if (time < next || time >= next + frames || cable != 0 || events->protocol != kMIDIProtocol_2_0 ||
+            events->numPackets != 1 || events->packet[0].wordCount != 2) return kAudioUnitErr_InvalidPropertyValue;
+        const auto words = std::span(events->packet[0].words).first<2>();
+        // Reallocation clears the live MIDI 2.0 group from the first render.
+        // Accept those frame-zero messages before capturing the new performance.
+        if (time == next) {
+            const auto index = returnedTake->recovered;
+            if (index >= recoveryCount) return kAudioUnitErr_InvalidPropertyValue;
+            const auto expected = cell::midi::umpAllNotesControl(
+                1, 0, index / recoveryControls.size(), recoveryControls[index % recoveryControls.size()]);
+            if (words[0] != expected.ump[0] || words[1] != expected.ump[1])
+                return kAudioUnitErr_InvalidPropertyValue;
+            ++returnedTake->recovered;
+            return noErr;
+        }
+        if (returnedTake->count == returnedTake->events.size()) return kAudioUnitErr_InvalidPropertyValue;
+        returnedTake->events[returnedTake->count++] = cell::MidiEvent::universalPacket(
+            static_cast<std::uint32_t>(time - next), words);
+        return noErr;
+    };
+    allocate(unit);
+    const auto scheduleTake = unit.scheduleMIDIEventListBlock;
+    require(scheduleTake != nil, "AU host did not provide a MIDI event-list scheduler for the take");
+    for (const auto& event : take) {
+        MIDIEventList single{};
+        const auto words = std::array<UInt32, 2>{event.first, event.second};
+        const auto* added = MIDIEventListAdd(&single, sizeof(single), MIDIEventListInit(&single, kMIDIProtocol_2_0),
+                                             0, words.size(), words.data());
+        require(added && scheduleTake(next + event.frame, 0, &single) == noErr,
+            "Could not schedule the shared expressive take in AUv3");
+    }
+    render(unit, nullptr, next, nil, noErr, unit.renderBlock);
+    require(midiInRange && observedMidiCount == take.size(),
+        "The AUv3 processor did not receive the complete shared expressive take");
+    require(returned.recovered == recoveryCount, "AUv3 did not clear the previous MIDI 2.0 group after reallocation");
+    require(returned.count == take.size(), "The AUv3 host did not receive the complete shared expressive take");
+    std::array<cell::MidiEvent, cell::test::expressivePerformance.size()> processorTake{};
+    for (std::size_t i = 0; i < processorTake.size(); ++i) processorTake[i] = observedMidi[i].event;
+    if (!cell::test::matchesExpressivePerformance(processorTake) ||
+            !cell::test::matchesExpressivePerformance(returned.events)) {
+        auto printPacket = [](const cell::MidiEvent& event) {
+            std::cerr << event.frame << '/' << unsigned(event.umpCount) << ':' << std::hex
+                      << event.ump[0] << ',' << event.ump[1] << std::dec;
+        };
+        for (std::size_t i = 0; i < take.size(); ++i) {
+            std::cerr << "UMP " << i << " expected ";
+            printPacket(take[i].packet());
+            std::cerr << " processor ";
+            printPacket(processorTake[i]);
+            std::cerr << " host ";
+            printPacket(returned.events[i]);
+            std::cerr << '\n';
+        }
+        throw std::runtime_error("AUv3 changed pressure, pitch, overlap or release in the shared expressive take");
+    }
+    std::cout << "PASS: AUv3 UMP shared expressive take\n";
     [unit deallocateRenderResources];
 }
 

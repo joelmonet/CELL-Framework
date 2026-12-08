@@ -183,6 +183,12 @@ public:
     // are ignored and processing continues without allocating or taking locks.
     void process(AudioBlock<float> block, std::span<const ParameterEvent> events = {},
                  const Transport& transport = {}, std::span<const MidiEvent> midi = {},AudioBlock<float> sidechain={},midi::Output* output=nullptr) noexcept;
+    // Complete transport snapshots in frame order, each within the block.
+    // The last snapshot at a shared frame takes effect before rendering it.
+    void process(AudioBlock<float> block, std::span<const ParameterEvent> events,
+                 const Transport& transport, std::span<const MidiEvent> midi,
+                 AudioBlock<float> sidechain, midi::Output* output,
+                 std::span<const TransportEvent> transportEvents) noexcept;
     // Host flush, serialized with process. Also safe before prepare. These
     // inbound edits do not enter the outgoing automation queue.
     void applyParameterEvents(std::span<const ParameterEdit>) noexcept;

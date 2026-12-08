@@ -150,7 +150,7 @@ async function download(page, id, directory) {
         gain = Number(await fader.inputValue());
 
         const meter = preview.getByRole("meter", {name: "Broadcast Peak"});
-        assert.equal(await meter.getAttribute("max"), "0");
+        assert.equal(await meter.getAttribute("max"), "6");
         assert.ok(Number(await meter.getAttribute("value")) > -60);
         await page.getByLabel("Viewport").selectOption("phone");
         assert.ok((await page.locator("#preview-panel iframe").boundingBox()).width <= 390);
@@ -278,6 +278,21 @@ async function download(page, id, directory) {
         assert.deepEqual(messages.map(message => message.type), ["begin", "parameter", "end"]);
         assert.equal(messages[1].key, "gain");
         await fs.writeFile(path.join(temp, "gestures.jsonl"), messages.map(message => JSON.stringify(message)).join("\n") + "\n");
+        const controlHistory = await exportPage.evaluate(({parameters}) => {
+            const previous = window.sent;
+            window.sent = [];
+            window.cellParameterHistory.undo();
+            window.receive({type: "parameters", parameters, revision: 1, controlHistory: {undo: true, redo: false}});
+            window.cellParameterHistory.undo();
+            window.cellParameterHistory.redo();
+            window.receive({type: "parameter-delta", base: 1, revision: 2, parameters: [], removed: [],
+                controlHistory: {undo: false, redo: true}});
+            window.cellParameterHistory.redo();
+            const commands = window.sent.map(item => item.type);
+            window.sent = previous;
+            return commands;
+        }, project);
+        assert.deepEqual(controlHistory, ["undo-parameter", "redo-parameter"]);
         await exportPage.evaluate(() => { window.sent.length = 0; });
         await slider.scrollIntoViewIfNeeded();
         const drag = await slider.boundingBox();
@@ -1548,6 +1563,21 @@ async function download(page, id, directory) {
         await hardwareExport.locator('main[data-layout="phone"] .fader[data-hardware-artwork=cap]').waitFor();
         assert.equal(await hardwareExport.locator("main > .panel-background").getAttribute("src"), savedBackground(savedHardware));
         assert.equal(await hardwareExport.locator(".stepper .led-code").textContent(), "A1");
+        const peakMeter = hardwareExport.getByRole("meter", {name: "Output peak"});
+        const peakFace = peakMeter.locator("..");
+        const showPeak = signal => hardwareExport.evaluate(signal => window.receive({type: "meters", meters: [{
+            key: "output-peak", minimum: -60, unit: "dBFS", ...signal
+        }]}), signal);
+        await showPeak({value: -6, maximum: 6, heldPeak: 1.2, clipped: true});
+        assert.equal(await peakMeter.getAttribute("aria-valuetext"), "-6.0 dBFS, peak hold 1.2 dBFS, clipping detected");
+        assert.equal(await peakFace.locator(".meter-hold").isVisible(), true);
+        assert.match(await peakFace.locator(".meter-track").getAttribute("style"), /--meter-clip: 90\.9/);
+        assert.match(await peakFace.locator(".meter-fill").evaluate(node => getComputedStyle(node).backgroundImage), /linear-gradient/);
+        assert.equal(await peakFace.locator("..").locator("output").textContent(), "-6.0 dBFS · CLIP");
+        await showPeak({value: -18, maximum: 0});
+        assert.equal(await peakMeter.getAttribute("aria-valuetext"), "-18.0 dBFS");
+        assert.equal(await peakFace.locator(".meter-hold").isVisible(), false);
+        assert.equal(await peakFace.locator("..").locator("output").textContent(), "-18.0 dBFS");
         const reductionRing = hardwareExport.locator(".knob-reduction-ring");
         const reductionReading = hardwareExport.getByRole("meter", {name: "Input trim gain reduction"});
         const knobValue = hardwareExport.getByRole("slider", {name: "Input trim"});
@@ -1978,6 +2008,36 @@ async function download(page, id, directory) {
                 tree.indexOf('button "Decrease Mode"') < tree.indexOf('slider "Drive"')), true);
 
         }
+        const meterDesigner = await context.newPage();
+        await meterDesigner.route(origin + "/**", serveDesigner);
+        await meterDesigner.goto(origin + "/index.html");
+        await meterDesigner.getByRole("button", {name: "Add vu meter", exact: true}).click();
+        assert.equal(await meterDesigner.getByLabel("Meter source").inputValue(), "output-vu");
+        await meterDesigner.getByRole("button", {name: "Add gain reduction meter", exact: true}).click();
+        assert.equal(await meterDesigner.getByLabel("Meter source").inputValue(), "gain-reduction");
+        const meterHtml = await download(meterDesigner, "#export", temp);
+        const meterEditor = await browser.newPage({viewport: {width: 390, height: 500}});
+        await meterEditor.addInitScript(() => {
+            window.cell = {onMessage(callback) { window.receive = callback; }, postMessage() {}};
+        });
+        await meterEditor.route(origin + "/**", route => route.fulfill({body: meterHtml, contentType: "text/html"}));
+        await meterEditor.goto(origin + "/meters.html");
+        const vu = meterEditor.getByRole("meter", {name: "VU meter", exact: true});
+        const attenuation = meterEditor.getByRole("meter", {name: "Gain reduction meter", exact: true});
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "Unavailable");
+        await meterEditor.evaluate(() => window.receive({type: "meters", meters: [
+            {key: "output-vu", minimum: -20, maximum: 3, value: 0, unit: "VU"},
+            {key: "gain-reduction", minimum: 0, maximum: 60, value: 6, unit: "dB"}
+        ]}));
+        assert.equal(await vu.getAttribute("aria-valuetext"), "0.0 VU");
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "6.0 dB GR");
+        assert.equal(await meterEditor.locator(".vu-dial canvas").getAttribute("width"), "600");
+        const gr = meterEditor.locator("[data-meter-mode=reduction]");
+        assert.deepEqual(await gr.locator(".meter-scale span").allTextContents(), ["−60", "−30", "−12", "−6", "−3", "0"]);
+        assert.match(await gr.locator(".meter-fill").evaluate(node => getComputedStyle(node).clipPath), /inset\(0px 0px 0px/);
+        await meterEditor.evaluate(() => window.receive({type: "meters", meters: []}));
+        assert.equal(await attenuation.getAttribute("aria-valuetext"), "Unavailable");
+        assert.equal(await gr.locator(".meter-track").evaluate(node => node.style.getPropertyValue("--meter-level")), "");
         assert.deepEqual(errors, []);
         console.log("Designer passed layout editing, program recall, displays, actions, conditional panels, typography, detent placement, layer-order exports, hardware artwork, indicators, components, live publishing, accessibility, and shortcut routing.");
     } finally {

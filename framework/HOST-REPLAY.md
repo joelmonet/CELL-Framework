@@ -62,7 +62,7 @@ Trace decoding, file I/O, and report generation are outside that interval.
 
 | Field | Meaning |
 | --- | --- |
-| `p99_9_callback_ns`, `worst_callback_ns` | Callback wall time in nanoseconds. |
+| `p50_callback_ns`, `p99_callback_ns`, `p99_9_callback_ns`, `worst_callback_ns` | Callback wall time in nanoseconds. Values are null without sampled callbacks. |
 | `deadline_misses` | Timed callbacks taking longer than their frame budget. |
 | `allocations` | C++ `new` calls on the callback thread in the diagnostic plug-in, including array and aligned allocations. A null value means the plug-in exposes no allocation probe. C allocation APIs and other modules or threads are outside this counter's scope. |
 | `underruns` | Simulated playback periods whose callback finished after the scheduled end or returned a processing error. The scheduler starts a fresh period after a miss. Offline and zero-frame callbacks are unpaced. |

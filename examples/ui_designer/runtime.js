@@ -22,6 +22,49 @@ const CellDesignerRuntime = (() => {
         } : nativeBridge;
         const actionControls = [];
         let actions = new Set();
+        const vuAngle = level => -57 + 114 * (10 ** (level / 20) - .1) / (10 ** .15 - .1);
+        function vuDial() {
+            const panel = document.createElement("div");
+            panel.className = "vu-dial";
+            panel.setAttribute("aria-hidden", "true");
+            const canvas = document.createElement("canvas");
+            canvas.width = 600;
+            canvas.height = 288;
+            const context = canvas.getContext("2d");
+            if (context) {
+                context.scale(2, 2);
+                const point = (angle, radius) => [150 + Math.sin(angle) * radius, 141 - Math.cos(angle) * radius];
+                const radians = value => vuAngle(value) * Math.PI / 180;
+                const arc = (first, last, color) => {
+                    context.beginPath();
+                    context.arc(150, 141, 92, radians(first) - Math.PI / 2, radians(last) - Math.PI / 2);
+                    context.strokeStyle = color;
+                    context.stroke();
+                };
+                context.lineWidth = 2;
+                arc(-20, 0, "#4e392b");
+                arc(0, 3, "#a13327");
+                context.textAlign = "center";
+                context.textBaseline = "middle";
+                context.font = "bold 12px system-ui";
+                for (const level of [-20, -10, -5, -3, 0, 3]) {
+                    const angle = radians(level);
+                    const color = level >= 0 ? "#a13327" : "#4e392b";
+                    context.beginPath();
+                    context.moveTo(...point(angle, 91));
+                    context.lineTo(...point(angle, 104));
+                    context.strokeStyle = context.fillStyle = color;
+                    context.stroke();
+                    context.fillText(level > 0 ? "+3" : String(level), ...point(angle, 117));
+                }
+                context.fillStyle = "#4e392b";
+                context.font = "bold 15px system-ui";
+                context.fillText("VU", 150, 116);
+            }
+            const needle = document.createElement("span");
+            panel.append(canvas, needle);
+            return panel;
+        }
         let momentaryAvailable = false, hostShortcutsAvailable = false;
         const programControls = [];
         const spokenValue = document.createElement("div");
@@ -839,22 +882,36 @@ const CellDesignerRuntime = (() => {
                 continue;
             }
             if (control.kind === "meter") {
+                const mode = key === "input-vu" || key === "output-vu" ? "vu" : key === "gain-reduction" ? "reduction" : "level";
+                item.dataset.meterMode = mode;
                 const face = document.createElement("div");
                 face.className = "meter-face";
                 const scale = document.createElement("div");
                 scale.className = "meter-scale";
                 scale.setAttribute("aria-hidden", "true");
-                const marks = [document.createElement("span"), document.createElement("span"), document.createElement("span")];
-                scale.append(...marks);
+                const track = document.createElement("div");
+                track.className = "meter-track";
+                track.setAttribute("aria-hidden", "true");
+                const fill = document.createElement("span");
+                fill.className = "meter-fill";
+                const hold = document.createElement("span");
+                hold.className = "meter-hold";
+                hold.hidden = true;
+                track.append(fill, hold);
                 const gauge = document.createElement("meter");
-                gauge.min = -60;
-                gauge.max = 0;
-                gauge.value = -60;
+                gauge.min = mode === "vu" ? -20 : mode === "reduction" ? 0 : -60;
+                gauge.max = mode === "vu" ? 3 : mode === "reduction" ? 60 : 0;
+                gauge.value = gauge.min;
+                if (mode !== "level") {
+                    output.textContent = "Unavailable";
+                    gauge.setAttribute("aria-valuetext", "Unavailable");
+                }
                 nameElement(control, gauge);
-                face.append(scale, gauge);
+                face.append(scale, track, gauge);
+                if (mode === "vu") face.append(vuDial());
                 item.append(face);
                 if (!meters.has(key)) meters.set(key, []);
-                meters.get(key).push({output, gauge, face, marks, item});
+                meters.get(key).push({output, gauge, face, scale, track, hold, item, mode});
                 continue;
             }
             const binding = {key, control, output};
@@ -1032,6 +1089,17 @@ const CellDesignerRuntime = (() => {
         window.addEventListener("pagehide", cancel);
         document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
         let pendingSnapshot, receivedSnapshot, receiving = false, requestedDeltas = false;
+        // Exported editors can add custom buttons without taking over the DAW's undo shortcut.
+        window.cellParameterHistory = Object.freeze({
+            get canUndo() { return receivedSnapshot?.controlHistory?.undo === true; },
+            get canRedo() { return receivedSnapshot?.controlHistory?.redo === true; },
+            undo() {
+                if (receivedSnapshot?.controlHistory?.undo === true) bridge.postMessage({type: "undo-parameter"});
+            },
+            redo() {
+                if (receivedSnapshot?.controlHistory?.redo === true) bridge.postMessage({type: "redo-parameter"});
+            }
+        });
         bridge.onMessage(message => {
             if (message?.type === "visual-values" && Array.isArray(message.controls)) {
                 if (!document.hidden) {
@@ -1064,21 +1132,84 @@ const CellDesignerRuntime = (() => {
             }
             if (message.type === "meters" && Array.isArray(message.meters)) {
                 let reduction;
+                const seen = new Set();
                 for (const signal of message.meters) {
                     if (!signal || ![signal.value, signal.minimum, signal.maximum].every(Number.isFinite) ||
                         signal.minimum >= signal.maximum) continue;
                     const value = Math.min(Math.max(signal.value, signal.minimum), signal.maximum);
+                    seen.add(signal.key);
                     if (signal.key === "gain-reduction") reduction = {minimum: signal.minimum, maximum: signal.maximum, value};
                     for (const indicator of indicatorMeters.get(signal.key) ?? []) updateIndicator(indicator, value);
-                    for (const {output, gauge, face, marks, item} of meters.get(signal.key) ?? []) {
-                        gauge.min = signal.minimum;
-                        gauge.max = signal.maximum;
+                    for (const meter of meters.get(signal.key) ?? []) {
+                        const {output, gauge, face, scale, track, hold, item, mode} = meter;
+                        const {minimum, maximum, unit} = signal;
+                        const fraction = level => Math.min(1, Math.max(0, (level - minimum) / (maximum - minimum)));
+                        const reductionFraction = level => Math.sqrt(fraction(level));
+                        if (mode === "vu") {
+                            const deflection = Math.max(-20, Math.min(3, value));
+                            gauge.value = deflection;
+                            const reading = `${deflection > 0 ? "+" : ""}${deflection.toFixed(1)} VU`;
+                            gauge.setAttribute("aria-valuetext", reading);
+                            output.textContent = reading;
+                            face.style.setProperty("--vu-angle", vuAngle(deflection) + "deg");
+                            updateDecorations(item, undefined, undefined, fraction(value));
+                            continue;
+                        }
+                        const range = `${minimum}/${maximum}/${unit}`;
+                        if (meter.range !== range) {
+                            meter.range = range;
+                            gauge.min = minimum;
+                            gauge.max = maximum;
+                            const isDbfs = unit === "dBFS";
+                            track.toggleAttribute("data-dbfs", isDbfs);
+                            if (isDbfs) {
+                                for (const [name, level] of [["warn", -12], ["hot", -3], ["clip", 0]])
+                                    track.style.setProperty("--meter-" + name, 100 * fraction(level) + "%");
+                            }
+                            const analog = item.dataset.skin === "broadcast" && item.dataset.hardwareArtwork !== "display";
+                            const middle = mode === "reduction" ? [3, 6, 12, 30] :
+                                isDbfs && !analog ? [-36, -18, -6, 0] : [(minimum + maximum) / 2];
+                            const ticks = [minimum, ...middle.filter(level => level > minimum && level < maximum), maximum];
+                            if (mode === "reduction") ticks.reverse();
+                            scale.replaceChildren(...ticks.map(level => {
+                                const tick = document.createElement("span");
+                                const position = mode === "reduction" ? 1 - reductionFraction(level) : fraction(level);
+                                tick.style.setProperty("--tick", 100 * position + "%");
+                                tick.textContent = (level > 0 ? mode === "reduction" ? "−" : isDbfs ? "+" : "" : "") + Math.round(level);
+                                if (mode === "reduction" && (level === 3 || level === 30)) tick.dataset.minor = "";
+                                if (isDbfs && !analog && (level === -6 || (level === 0 && maximum > 0)))
+                                    tick.dataset.minor = "";
+                                return tick;
+                            }));
+                        }
+                        const normalized = mode === "reduction" ? reductionFraction(value) : fraction(value);
+                        const held = mode === "level" && Number.isFinite(signal.heldPeak)
+                            ? Math.min(maximum, Math.max(minimum, signal.heldPeak)) : undefined;
+                        const clipped = mode === "level" && signal.clipped === true;
+                        const reading = mode === "reduction" ? `${value.toFixed(1)} dB GR` :
+                            `${value > 0 && unit === "dBFS" ? "+" : ""}${value.toFixed(1)}${unit ? " " + unit : ""}`;
                         gauge.value = value;
-                        updateDecorations(item, undefined, undefined, (value - signal.minimum) / (signal.maximum - signal.minimum));
-                        output.textContent = `${value.toFixed(1)}${signal.unit ? " " + signal.unit : ""}`;
-                        const levels = [signal.minimum, (signal.minimum + signal.maximum) / 2, signal.maximum];
-                        marks.forEach((mark, i) => { mark.textContent = String(Math.round(levels[i])); });
-                        face.style.setProperty("--needle", `${-50 + 100 * (value - signal.minimum) / (signal.maximum - signal.minimum)}deg`);
+                        gauge.setAttribute("aria-valuetext", reading +
+                            (held === undefined ? "" : `, peak hold ${held.toFixed(1)} ${unit ?? ""}`) +
+                            (clipped ? ", clipping detected" : ""));
+                        output.textContent = reading + (clipped ? " · CLIP" : "");
+                        item.toggleAttribute("data-meter-clipped", clipped);
+                        hold.hidden = held === undefined;
+                        if (held !== undefined) track.style.setProperty("--meter-hold", 100 * fraction(held) + "%");
+                        track.style.setProperty("--meter-level", 100 * normalized + "%");
+                        face.style.setProperty("--needle", `${-50 + 100 * normalized}deg`);
+                        updateDecorations(item, undefined, undefined, normalized);
+                    }
+                }
+                for (const key of ["output-vu", "input-vu", "gain-reduction"]) {
+                    if (seen.has(key)) continue;
+                    for (const {output, gauge, face, track, item} of meters.get(key) ?? []) {
+                        gauge.value = gauge.min;
+                        gauge.setAttribute("aria-valuetext", "Unavailable");
+                        output.textContent = "Unavailable";
+                        face.style.removeProperty("--vu-angle");
+                        track.style.removeProperty("--meter-level");
+                        updateDecorations(item, undefined, undefined, 0);
                     }
                 }
                 for (const {ring, reading, item} of reductionMeters) {
@@ -1215,10 +1346,16 @@ const CellDesignerRuntime = (() => {
                     const signal = () => {
                         if (document.hidden) return;
                         const time = performance.now() / 690;
-                        listener({type: "meters", meters: meterKeys.map((key, index) => key === "gain-reduction"
-                            ? {key, minimum: 0, maximum: 60, unit: "dB", value: 9 + 7 * Math.sin(time)}
-                            : {key, minimum: -60, maximum: 0, unit: "dBFS",
-                                value: -24 - (key.endsWith("rms") ? 9 : 0) + 9 * Math.sin(time + index) + 4 * Math.sin(time * 2.3)})});
+                        listener({type: "meters", meters: meterKeys.map((key, index) => {
+                            if (key === "gain-reduction")
+                                return {key, minimum: 0, maximum: 60, unit: "dB", value: 9 + 7 * Math.sin(time)};
+                            if (key === "input-vu" || key === "output-vu")
+                                return {key, minimum: -20, maximum: 3, unit: "VU", value: -5 + 6 * Math.sin(time + index)};
+                            const peak = -19 + 16 * Math.sin(time + index) + 5 * Math.sin(time * 2.3);
+                            return {key, minimum: -60, maximum: 6, unit: "dBFS",
+                                value: peak - (key.endsWith("rms") ? 9 : 0), heldPeak: peak + 3,
+                                clipped: peak >= 0};
+                        })});
                     };
                     signal();
                     setInterval(signal, 100);
@@ -1353,9 +1490,22 @@ clip-path:polygon(50% 0,100% 12%,100% 88%,50% 100%,0 88%,0 12%)}
 .program-banks legend{padding:0 4px;overflow-wrap:anywhere}
 .program-buttons{display:grid;gap:4px;grid-template-columns:repeat(var(--program-columns),minmax(0,1fr))}
 .program-buttons button{padding-inline:0;font-variant-numeric:tabular-nums}
-.meter-face{display:grid;align-content:center;position:relative;flex:1;min-height:44px}
-.meter-face meter{width:100%;height:22px}
-.meter-scale{display:flex;justify-content:space-between;font-size:11px;font-variant-numeric:tabular-nums}
+.meter-face{display:grid;align-content:center;gap:4px;position:relative;flex:1;min-height:44px;container-type:inline-size}
+.meter-face meter{position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden}
+.meter-scale{position:relative;height:1.2em;font-size:11px;font-variant-numeric:tabular-nums}
+.meter-scale span{position:absolute;left:var(--tick);transform:translateX(-50%);white-space:nowrap}
+.meter-scale span:first-child{transform:none}
+.meter-scale span:last-child{transform:translateX(-100%)}
+@container (max-width: 190px){.meter-scale [data-minor]{visibility:hidden}}
+.meter-track{height:14px;height:clamp(10px,3cqi,17px);border-radius:3px;background:#11181b;position:relative;overflow:hidden}
+.meter-fill,.meter-hold{position:absolute;inset:0}
+.meter-fill{background:var(--accent);clip-path:inset(0 calc(100% - var(--meter-level,0%)) 0 0)}
+.meter-track[data-dbfs] .meter-fill{background:linear-gradient(to right,var(--accent) var(--meter-warn),
+#e7bc61 var(--meter-warn) var(--meter-hot),#f69360 var(--meter-hot) var(--meter-clip),#ff6c70 var(--meter-clip))}
+.meter-track::after{content:"";position:absolute;inset:0;pointer-events:none;
+background:repeating-linear-gradient(to right,transparent 0 calc(100% / 33 - 1px),#11181b calc(100% / 33 - 1px) calc(100% / 33))}
+.meter-hold{inset:0 auto 0 clamp(0%,calc(var(--meter-hold,0%) - 1px),calc(100% - 2px));width:2px;background:#f5f3e9;z-index:1}
+.control.meter[data-meter-clipped] output{color:#ff8588;font-weight:700}
 .control[data-skin=field]{--accent:#f0d898;color:#f7eec6;background:#30392c;border:1px dashed #8c9278}
 .control[data-skin=field] .dial{box-shadow:0 0 0 5px #465042,0 0 0 8px #252b22;background:radial-gradient(circle,#596151,#242d23)}
 .control[data-skin=field] .dial::before{content:"";position:absolute;inset:-7px;border-radius:50%;background:repeating-conic-gradient(from -135deg,#e8d9a5 0deg 1.8deg,transparent 1.8deg 15deg);mask:radial-gradient(circle,transparent 65%,#000 66% 72%,transparent 73%)}
@@ -1371,9 +1521,11 @@ clip-path:polygon(50% 0,100% 12%,100% 88%,50% 100%,0 88%,0 12%)}
 .control[data-skin=broadcast]{--accent:#9a311b;color:#372512;background:#e7d3a6;border:3px double #5b432a;color-scheme:light}
 .control[data-skin=broadcast] .meter-face{min-height:62px;background:#f6e5bd;border:1px solid #634c37;border-radius:8px 8px 14px 14px;overflow:hidden}
 .control[data-skin=broadcast] .meter-face meter{position:absolute;width:1px;height:1px;clip-path:inset(50%)}
+.control[data-skin=broadcast]:not([data-hardware-artwork=display]) .meter-track{display:none}
+.control[data-skin=broadcast]:not([data-hardware-artwork=display])[data-meter-clipped] output{color:#922627}
 .control[data-skin=broadcast] .meter-face::before{content:"";position:absolute;top:13%;left:7%;right:7%;height:8px;background:repeating-linear-gradient(to right,#634c37 0 1px,transparent 1px 5%);pointer-events:none}
 .control[data-skin=broadcast] .meter-face::after{content:"";position:absolute;bottom:0;left:calc(50% - 1px);width:2px;height:72%;background:var(--accent);transform-origin:center bottom;transform:rotate(var(--needle,-50deg))}
-.control[data-skin=broadcast] .meter-scale{margin-top:-24px;padding:0 7%;letter-spacing:.02em}
+.control[data-skin=broadcast] .meter-scale{margin:-24px 7% 0;letter-spacing:.02em}
 .control[data-skin=broadcast] button,.control[data-skin=broadcast] select{background:#f7e7c7;color:#372512}
 .control[data-skin=broadcast] .dial{background:radial-gradient(circle,#f7e7c7,#ad8f62)}
 .control[data-hardware-artwork]{color:var(--text);color-scheme:dark;border:1px solid #ffffff29}
@@ -1420,8 +1572,21 @@ mask-image:linear-gradient(to right,#000 0 28%,transparent 28% 72%,#000 72%);poi
 .control.meter[data-hardware-artwork=display] .meter-face{flex:0 1 auto;width:min(100%,218px);min-height:102px;aspect-ratio:5/3;align-self:center;
 margin-block:auto;padding:10px 11%;border:0;border-radius:4px;background:var(--hardware-image) center/100% 100% no-repeat}
 .control.meter[data-hardware-artwork=display] .meter-face::before,.control.meter[data-hardware-artwork=display] .meter-face::after{content:none}
-.control.meter[data-hardware-artwork=display] .meter-scale{margin:0;padding:0}
-.control.meter[data-hardware-artwork=display] meter{position:static;width:100%;height:18px;clip-path:none}
+.control.meter[data-hardware-artwork=display] .meter-scale{margin:0}
+.control[data-meter-mode=vu] .meter-face{display:flex;justify-content:center;align-items:center;background:none;border:0;overflow:visible}
+.control[data-meter-mode=vu] .meter-face::before,.control[data-meter-mode=vu] .meter-face::after,
+.control[data-meter-mode=vu] :is(.meter-scale,.meter-track){display:none}
+.vu-dial{width:min(100%,340px);aspect-ratio:25/12;position:relative;overflow:hidden;border-radius:9px;
+border:1px solid #765843;background:radial-gradient(ellipse at 48% 40%,#ffeecc 39%,#e2c89d 85%);
+box-shadow:inset 0 2px 6px #6340174d,inset 0 -3px 6px #fff6e7b8}
+.vu-dial canvas{height:100%;width:100%;display:block}
+.vu-dial span{position:absolute;bottom:2.08%;left:calc(50% - 1px);height:71%;width:2px;border-radius:2px;
+background:#8f3026;transform-origin:50% 100%;transform:rotate(var(--vu-angle,-57deg))}
+.control[data-meter-mode=reduction] .meter-face{background:none;border:0}
+.control[data-meter-mode=reduction] .meter-face::before,.control[data-meter-mode=reduction] .meter-face::after{content:none}
+.control[data-meter-mode=reduction] .meter-track{display:block}
+.control[data-meter-mode=reduction] .meter-scale{margin:0}
+.control[data-meter-mode=reduction] .meter-fill{background:#edb265;clip-path:inset(0 0 0 calc(100% - var(--meter-level,0%)))}
 .text{justify-content:center;background:transparent}
 main[data-layout=phone]{grid-template-columns:repeat(var(--phone-columns),minmax(0,1fr));grid-template-rows:none;grid-auto-rows:minmax(52px,auto);align-content:start}
 main[data-layout=phone] .fader .face{min-height:125px}

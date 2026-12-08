@@ -68,13 +68,20 @@ let generation = 0;
 let layoutVersion = 0;
 let saved = model.serialize([], theme, catalog, programs);
 
-for (const [kind, spec] of Object.entries(kinds)) {
+const meterStarters = {
+    "output-vu": {label: "VU meter", width: 5, skin: "broadcast"},
+    "gain-reduction": {label: "Gain reduction meter", width: 5, skin: "modern"}
+};
+const paletteItems = Object.entries(kinds).flatMap(([kind, {title}]) => kind === "meter"
+    ? [[kind, title], ...Object.entries(meterStarters).map(([key, {label}]) => [key, label])]
+    : [[kind, title]]);
+for (const [kind, title] of paletteItems) {
     const button = document.createElement("button");
     button.type = "button";
     button.dataset.kind = kind;
     button.draggable = true;
-    button.textContent = spec.title;
-    button.setAttribute("aria-label", "Add " + spec.title.toLowerCase());
+    button.textContent = title;
+    button.setAttribute("aria-label", "Add " + title.toLowerCase());
     button.onclick = () => addControl(kind);
     button.ondragstart = event => event.dataTransfer.setData("text/plain", kind);
     query("#palette").append(button);
@@ -638,7 +645,7 @@ function starter(kind) {
         : kind === "meter" ? "output-peak" : "";
     const label = model.hasParameter(kind) ? ((parameter?.name || ({bypass: "Bypass", gate: "Gate", code: "Code"}[key] ?? "Gain")).slice(0, 80))
         : kind === "meter" ? "Output Peak" : title;
-    const skin = {knob: "field", fader: "studio", meter: "broadcast"}[kind] ?? "modern";
+    const skin = {knob: "field", fader: "studio"}[kind] ?? "modern";
     const defaults = kind === "action" ? {action: "factory-recall", trigger: "tap"} :
         kind === "action-pair" ? {minusAction: "previous-patch", plusAction: "next-patch"} : {};
     const indicator = kind === "indicator" ? model.indicatorSettings({kind, threshold: parameter?.maximum}) : undefined;
@@ -657,7 +664,11 @@ function placeNew(data, point, phoneSize) {
 }
 
 function addControl(kind, point) {
-    placeNew(starter(kind), point, model.phoneSize(kind));
+    if (Object.hasOwn(meterStarters, kind)) {
+        placeNew({...starter("meter"), ...meterStarters[kind], key: kind}, point, model.phoneSize("meter"));
+    } else {
+        placeNew(starter(kind), point, model.phoneSize(kind));
+    }
 }
 
 function duplicate(items) {
@@ -917,7 +928,7 @@ canvas.ondrop = event => {
             if (["asset", "stock", "style"].includes(type)) placeAppearance(type, id,
                 controls.find(control => control.tile === event.target.closest(".tile")), target);
         });
-    } else if (Object.hasOwn(kinds, kind)) addControl(kind, target);
+    } else if (Object.hasOwn(kinds, kind) || Object.hasOwn(meterStarters, kind)) addControl(kind, target);
 };
 canvas.onclick = event => { if (event.target === canvas) select([]); };
 editArt.onclick = () => {

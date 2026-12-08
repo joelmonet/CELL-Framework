@@ -306,6 +306,7 @@ private:
             int32_t numerator=4,denominator=4;
             if(transport->GetCurrentMeter(&numerator,&denominator)==AAX_SUCCESS&&numerator>0&&numerator<=65535&&denominator>0&&denominator<=65535) {
                 result.numerator=std::uint16_t(numerator);result.denominator=std::uint16_t(denominator);
+                result.timeSignatureValid = true;
             }
         }
         return result;

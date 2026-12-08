@@ -84,6 +84,52 @@ void chunkingAndTiming() {
     check(probe->prepared.maxFrames == cell::wrapper::Limits::renderFrames && probe->prepared.channels == 1, "bounded render quantum");
 }
 
+void timedTransport() {
+    auto processor = std::make_unique<Probe>();
+    auto* probe = processor.get();
+    Runtime runtime(descriptor, std::move(processor));
+    ok(runtime.configure({48000, 7, 2}), "prepare timed transport probe");
+    ok(runtime.activate(), "activate timed transport probe");
+    ok(runtime.start(), "start timed transport probe");
+    std::array<float, 22> left{}, right{};
+    const std::array<float*, 2> outputs{left.data(), right.data()};
+    const std::array<cell::ParameterEvent, 2> parameters{{{4, gainId, 2}, {10, gainId, 3}}};
+    const std::array<cell::MidiEvent, 2> midi{{{7, {0x90, 60, 100}}, {10, {0x80, 60, 0}}}};
+    cell::Transport opening;
+    opening.playing = true;
+    opening.samplePosition = 800;
+    opening.beatPosition = 5;
+    opening.tempoIncrement = .25;
+    auto next = opening;
+    next.playing = false;
+    next.samplePosition = 32;
+    next.beatPosition = 2;
+    next.tempoIncrement = 0;
+    next.timeSignatureValid = true;
+    next.numerator = 7;
+    next.denominator = 8;
+    next.key = cell::Transport::Key{0, 1453};
+    std::array<cell::TransportEvent, 1> anchors{{{10, next}}};
+    const Block block{22, {}, outputs, {}, parameters, midi, opening, nullptr, 0, anchors};
+    cell_test::allocations = cell_test::deletions = 0;
+    cell_test::audio = true;
+    const auto rendered = runtime.process(block);
+    cell_test::audio = false;
+    ok(rendered, "render timed transport with automation");
+    check(cell_test::allocations == 0 && cell_test::deletions == 0, "transport changes allocated on the audio thread");
+    const auto& calls = probe->calls;
+    check(probe->callCount == 5 && calls[1].tempo == 121 && calls[2].tempo == 121.75 &&
+          calls[3].samplePosition == 32 && calls[3].numerator == 7 && calls[3].denominator == 8 &&
+          calls[3].timeSignatureValid && calls[3].key && calls[3].key->scale == 1453 &&
+          calls[4].samplePosition == 39 && calls[4].beatPosition == calls[3].beatPosition,
+          "Transport, tempo ramp or stopped beat did not reach the scheduled callback");
+    check(probe->noteCount == 2 && probe->notes[0].position == 807 && probe->notes[1].position == 32,
+          "A MIDI event on the same frame missed the new transport anchor");
+    anchors[0].frame = block.frames;
+    check(runtime.process(block) == Result::invalidEvent && probe->callCount == 5,
+          "Runtime rendered a partially validated transport batch");
+}
+
 void overflowAndState() {
     auto processor = std::make_unique<Probe>(); auto* probe = processor.get();
     Runtime runtime(descriptor, std::move(processor));
@@ -235,7 +281,7 @@ void productStateContracts() {
 }
 
 int main() {
-    try { chunkingAndTiming(); overflowAndState(); lifecycleContention(); stateAndTimedPackets(); productStateContracts();
+    try { chunkingAndTiming(); timedTransport(); overflowAndState(); lifecycleContention(); stateAndTimedPackets(); productStateContracts();
         std::cout << "PASS: wrapper chunking, timing, state, overflow, no audio allocation and lifecycle contention\n";
     } catch (const std::exception& error) { std::cerr << error.what() << '\n'; return 1; }
 }

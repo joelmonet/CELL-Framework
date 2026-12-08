@@ -211,6 +211,9 @@ public:
           automation_(fields().size(), fields().size() + maxScheduled,
                       engine.descriptor().acceptsMidi ? maxScheduled : 0) {
         const auto& descriptor = engine.descriptor();
+#if defined(CELL_AUV3_EDITOR_METERS)
+        meter.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine.processor()));
+#endif
         if (instrument && (!descriptor.channels || !descriptor.acceptsMidi || descriptor.supportsSidechain))
             throw std::invalid_argument("Cell AUv3 instruments require MIDI input and audio output with no sidechain");
         if (descriptor.channels && !auv3::defaultMainLayout(descriptor, instrument))
@@ -246,6 +249,9 @@ public:
             sidechain = cell::AudioBuffer<float>(sidechainChannels, maximum);
         }
         engine.prepare(rate, maximum, processorChannels);
+#if defined(CELL_AUV3_EDITOR_METERS)
+        meter.prepare(rate);
+#endif
         input_ = std::move(pull);
         output_ = std::move(wet);
         sidechainInput_ = std::move(sidechainPull);
@@ -360,7 +366,7 @@ public:
         } else {
             *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
         }
-        writeOutput(*output, dry && hasAudioInput ? input : wet, bytes);
+        writeOutput(*output, dry && hasAudioInput ? input : wet, bytes, !dry);
         return noErr;
     }
 
@@ -583,6 +589,7 @@ private:
                 denominator >= 1 && denominator <= maxMeter) {
                 transport.numerator = static_cast<std::uint16_t>(numerator);
                 transport.denominator = static_cast<std::uint16_t>(denominator);
+                transport.timeSignatureValid = true;
             }
         }
 
@@ -621,9 +628,10 @@ private:
         return offset < UINT32_MAX ? static_cast<UInt32>(offset) : UINT32_MAX;
     }
 
-    void writeOutput(AudioBufferList& output, cell::AudioBlock<float> block, UInt32 bytes) noexcept {
+    void writeOutput(AudioBufferList& output, cell::AudioBlock<float> block, UInt32 bytes,
+                     [[maybe_unused]] bool effectApplied = false) noexcept {
 #if defined(CELL_AUV3_EDITOR_METERS)
-        meter.publish(block);
+        meter.publish(block, effectApplied);
 #endif
         for (UInt32 c = 0; c < block.channelCount; ++c) {
             auto& buffer = output.mBuffers[outputOrder_[c]];

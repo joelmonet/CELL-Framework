@@ -30,3 +30,41 @@ transport callback supplies the project sample position.
 The macOS installed SDK fixture also checks that AUv3 passes those values
 through to the processor, advances positions at an automation split, and
 handles missing or malformed context.
+
+## Using CELL inside a DAW
+
+CLAP transport events can update the transport at any sample inside a block.
+The engine applies an update before rendering that sample, including when
+parameter and MIDI events share the same frame. Repeated snapshots at one
+frame use the final snapshot. CLAP also supplies the tempo ramp, bar anchor
+and beat loop range when available.
+
+`Transport::timeSignatureValid` distinguishes reported meter from the
+numerical 4/4 fallback. `barStartBeat` and `barNumber` identify the most recent
+reported bar when `barPositionValid` is true. A plug-in can use the same
+transport fields across formats. Which fields are available and when they
+update depends on the host API. CLAP plug-ins need a separate source for
+the project key.
+
+## Using CELL to build a DAW
+
+Use an immutable `MusicalTimeline` at the session sample rate to author tempo,
+meter and key. `transportAt(sample, playing)` generates a snapshot with the
+current BPM and slope, beat position, meter, bar anchor and optional key.
+`nextChangeAfter(sample)` finds the earliest subsequent authored change across
+the three lanes. Both queries are safe on the audio thread after preparation.
+
+For each render block, pass the snapshot at its first sample. Prepare a
+`TransportEvent` for each authored change inside the block and keep events
+ordered by their block-relative frame. Pass the span to `Engine::process` or
+`wrapper::Block::transportEvents`. A device runtime accepts up to 4096
+snapshots per block and validates the full batch before rendering. A host
+also supplies a fresh snapshot at a seek or loop wrap and controls how it
+publishes edited timelines. The next-change query covers authored lane
+points. Use `meterPositionAt` to locate accents and bars between those points.
+
+`advanceTransport` rebases a snapshot within its continuous segment and
+integrates linear tempo across the elapsed sample intervals. While stopped,
+the beat position holds. The supplied bar, meter, key and loop range stay
+anchored until a new snapshot. Host-synchronized graph LFOs use the ramp and
+re-anchor when the host changes beat position.

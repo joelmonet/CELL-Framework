@@ -1,0 +1,41 @@
+desc:Cell JSFX Tempo Delay
+author:Cell Framework
+tags:delay tempo
+import delay/division.jsfx-inc
+slider1:division=0<0,2,1{Eighth,Quarter,Half}>Delay division
+slider4:mix=0.25<0,1,0.001>Wet mix
+slider7:calibrate=0<0,1,1{Idle,Calibrate}>Calibrate echoes
+
+@init
+capacity = 384000;
+calibration_memory = 2 * capacity;
+cursor = 0;
+memset(0, 0, calibration_memory);
+!initialized ? (
+    left_calibration = 1;
+    calibration_memory[0] = 1;
+    initialized = 1;
+);
+
+@block
+calibrate ? (
+    left_calibration = 0.5;
+    calibration_memory[0] = 0.75;
+);
+delay = cell_delay_frames(srate, tempo, division, capacity);
+
+@sample
+tap = cursor - delay;
+tap < 0 ? tap += capacity;
+left_in = spl0;
+right_in = spl1;
+spl0 = left_in * (1 - mix) + tap[0] * mix * left_calibration;
+spl1 = right_in * (1 - mix) + tap[capacity] * mix * calibration_memory[0];
+cursor[0] = left_in;
+cursor[capacity] = right_in;
+cursor += 1;
+cursor >= capacity ? cursor = 0;
+
+@serialize
+file_var(0, left_calibration);
+file_mem(0, calibration_memory, 1);

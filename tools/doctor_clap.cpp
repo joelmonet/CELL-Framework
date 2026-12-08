@@ -201,15 +201,26 @@ public:
     void write(std::ostream& out, bool allocationProbe) {
         if (!enabled_) return;
         std::ranges::sort(samples_);
-        const auto p999 = (samples_.size() * 999 + 999) / 1000;
+        const auto percentile = [&](std::size_t numerator, std::size_t denominator) {
+            if (samples_.empty()) {
+                out << "null";
+                return;
+            }
+            const auto rank = (samples_.size() * numerator + denominator - 1) / denominator;
+            out << samples_[rank - 1];
+        };
         out << ",\n  \"realtime\": {\n"
             << "    \"measurement\": \"clap-process-wall-clock\",\n"
             << "    \"callback_count\": " << samples_.size() << ",\n"
             << "    \"paced_callback_count\": " << pacedCallbacks_ << ",\n"
-            << "    \"p99_9_callback_ns\": ";
-        if (samples_.empty()) out << "null"; else out << samples_[p999 - 1];
+            << "    \"p50_callback_ns\": ";
+        percentile(1, 2);
+        out << ",\n    \"p99_callback_ns\": ";
+        percentile(99, 100);
+        out << ",\n    \"p99_9_callback_ns\": ";
+        percentile(999, 1000);
         out << ",\n    \"worst_callback_ns\": ";
-        if (samples_.empty()) out << "null"; else out << samples_.back();
+        percentile(1, 1);
         out << ",\n    \"deadline_misses\": " << misses_
             << ",\n    \"allocation_scope\": "
             << (allocationProbe ? "\"plugin-cpp-new-on-callback-thread\"" : "null")

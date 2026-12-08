@@ -1,6 +1,7 @@
 // Original Cell Framework implementation; see LICENSE.
 #pragma once
 #include <cell/midi_message.hpp>
+#include <cell/musical_timeline.hpp>
 #include <cell/streams.hpp>
 #include <functional>
 #include <optional>
@@ -35,4 +36,8 @@ private:
     std::uint16_t ppq_{};
     long double secondsPerTick_{};
 };
+
+// Import explicit tempo, meter and key metadata from a PPQ MIDI file.
+MusicalTimeline importMusicalTimeline(const SmfFile&, unsigned sampleRate,
+                                     std::optional<std::size_t> sequence = std::nullopt);
 }
