@@ -13,6 +13,7 @@
 #include <X11/cursorfont.h>
 #include <bit>
 #include <chrono>
+#include <cmath>
 #ifndef CELL_HAS_XI2
 #define CELL_HAS_XI2 0
 #endif
@@ -82,6 +83,11 @@ struct Window::Impl {
     Visual*visual{};int depth{};
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
     std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;detail::LayerCompositor layers;
+    detail::FramePacing pacing;std::chrono::steady_clock::time_point refreshRead{};
+    // Re-reads the monitor's refresh rate, at most once a second (moves and
+    // resizes arrive in bursts).
+    void readRefresh(bool force){const auto now=std::chrono::steady_clock::now();if(!force&&now-refreshRead<std::chrono::seconds(1))return;refreshRead=now;
+        if(handle)pacing.refresh=detail::x11RefreshRate(display,handle);pacing.record(stats);}
     // AT-SPI (Orca). Null unless accessibility is on for this session.
     std::unique_ptr<detail::AtspiBridge> accessibility;bool keyboardFocus{};
     detail::SystemAccessibilityWatch systemSettings;
@@ -249,7 +255,7 @@ bool Window::open(std::uintptr_t parent,int width,int height) {
     ::cell::ui::checked::selectInput(p.display,p.handle,ExposureMask|StructureNotifyMask|KeyPressMask|KeyReleaseMask|FocusChangeMask|(p.xi2?0:ButtonPressMask|ButtonReleaseMask|PointerMotionMask));
     Bool repeatSupported{};XkbSetDetectableAutoRepeat(p.display,True,&repeatSupported);
     p.closeAtom=XInternAtom(p.display,"WM_DELETE_WINDOW",False);::cell::ui::checked::wmProtocols(p.display,p.handle,&p.closeAtom,1);
-    native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.region.setBounds(width,height);p.createPresenter();p.dirty=true;
+    native::registerDropTarget(p.display,p.handle,p.editor);p.editor.nativeWindowHandle=p.handle;::cell::ui::checked::storeName(p.display,p.handle,p.editor.title());p.surface.resize(width,height);p.region.setBounds(width,height);p.createPresenter();p.dirty=true;p.readRefresh(true);
     {std::string reason;p.accessibility=detail::AtspiBridge::create(p.display,p.handle,p.editor,reason);}
     p.systemSettings.forget();p.systemSettings.refresh(p.editor);
     return true;
@@ -325,6 +331,7 @@ void Window::poll() {
         else if(event.type==ConfigureNotify) {
             const auto& e=event.xconfigure;
             if(e.window!=p.handle)continue;
+            p.readRefresh(false);  // possibly moved to another monitor
             // A queued reply from an earlier resize must not replace the
             // surface geometry the host has already requested more recently.
             if(p.resizeRequestSerial&&event.xany.serial<p.resizeRequestSerial)continue;
@@ -397,12 +404,16 @@ void Window::poll() {
     }
     // Data synchronization runs even when native exposes/input already marked
     // the surface dirty. Short-circuiting here freezes data during interaction.
-    if(p.visible&&p.alive&&!p.closePending){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()||p.editor.layersPending()))p.paint(changed);
+    if(p.visible&&p.alive&&!p.closePending){
+        // Hosts call poll from timers of any period; frames follow the pacing.
+        if(p.pacing.due(std::chrono::steady_clock::now())){p.updateCursor();const bool changed=p.editor.advanceFrame();if(p.alive&&!p.closePending&&(p.dirty||changed||!p.region.empty()||p.editor.layersPending()))p.paint(changed);}
         if(p.accessibility&&p.alive&&!p.closePending)p.accessibility->poll(p.editor,p.contentScale,p.keyboardFocus);
         if(p.alive&&!p.closePending)for(const auto& message:p.editor.takeAnnouncements())if(p.accessibility)p.accessibility->announce(message);}
 }
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
+void Window::setFrameRateLimit(double rate){auto& p=*impl_;p.pacing.limit=std::isfinite(rate)&&rate>=0?rate:60;p.pacing.record(p.stats);}
+int Window::frameInterval()const{return impl_->pacing.intervalMilliseconds();}
 bool Window::isOpen()const{return impl_->handle!=0;}
 std::uintptr_t Window::nativeHandle()const{return impl_->handle;}
 bool Window::setContentScaleFactor(double factor){

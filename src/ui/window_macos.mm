@@ -19,7 +19,7 @@ struct MacState {
     bool open{},standalone{},dirty=true;double contentScale=1;
     // Presentation: Metal when available, CoreGraphics (drawRect) otherwise.
     cell::ui::WindowPresentation requestedPresentation=cell::ui::WindowPresentation::automatic;
-    std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;detail::LayerCompositor layers;double backing=1;
+    std::unique_ptr<detail::MetalPresenter> metal;detail::DirtyRegion region;cell::ui::WindowPresentationStats stats;detail::LayerCompositor layers;detail::FramePacing pacing;double backing=1;
     // Accessibility stays dormant until an assistive client asks the view.
     detail::AccessibilityModel accessibility;bool accessibilityConnected{};
     detail::SystemAccessibilityWatch systemSettings;unsigned settingsTicks{};
@@ -42,6 +42,8 @@ struct MacState {
 @property(nonatomic,assign) void* state;
 @property(nonatomic,strong) NSTimer* cellTimer;
 - (void)cellAccessibilityUpdate;
+- (void)cellReadRefresh;
+- (void)cellStartTimer;
 - (NSRect)cellPointsForLogical:(cell::ui::Rect)rect;
 @end
 
@@ -163,6 +165,22 @@ struct MacState {
     CGImageRelease(image);CGDataProviderRelease(provider);CGColorSpaceRelease(space);
     if(!rects.empty())detail::recordFrame(s->stats,!(rects.size()==1&&rects[0]==whole),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
 }
+- (void)cellReadRefresh{
+    auto* s=static_cast<MacState*>(self.state);if(!s)return;
+    NSScreen* screen=self.window.screen?:NSScreen.mainScreen;
+    // maximumFramesPerSecond: macOS 12+. ProMotion reports 120.
+    s->pacing.refresh=[screen respondsToSelector:@selector(maximumFramesPerSecond)]?double(screen.maximumFramesPerSecond):0;
+    s->pacing.record(s->stats);
+}
+- (void)cellStartTimer{
+    auto* s=static_cast<MacState*>(self.state);if(!s)return;
+    [self cellReadRefresh];
+    [self.cellTimer invalidate];
+    self.cellTimer=[NSTimer timerWithTimeInterval:1./s->pacing.rate() target:self selector:@selector(cellTick:) userInfo:nil repeats:YES];
+    // Small tolerance lets macOS coalesce wake-ups without visible jitter.
+    self.cellTimer.tolerance=.1/s->pacing.rate();
+    [[NSRunLoop mainRunLoop]addTimer:self.cellTimer forMode:NSRunLoopCommonModes];
+}
 - (void)cellTick:(NSTimer*)timer {
     (void)timer;auto* s=static_cast<MacState*>(self.state);if(!s||self.hidden||!self.window.visible)return;
     // Remember a tick's change: the render's own tick may report none.
@@ -176,8 +194,10 @@ struct MacState {
         NSAccessibilityPostNotificationWithUserInfo(NSApp?(id)NSApp:(id)self,NSAccessibilityAnnouncementRequestedNotification,
             @{NSAccessibilityAnnouncementKey:text,NSAccessibilityPriorityKey:@(message.politeness==cell::ui::Editor::Politeness::assertive?NSAccessibilityPriorityHigh:NSAccessibilityPriorityMedium)});
     }
-    // Accessibility display settings: cheap reads, checked every two seconds.
-    if(++s->settingsTicks>=60){s->settingsTicks=0;s->systemSettings.refresh(s->editor);}
+    // Accessibility settings and the screen's refresh rate (the window may
+    // have moved to another display): cheap reads, every two seconds or so.
+    if(++s->settingsTicks>=unsigned(2*s->pacing.rate())){s->settingsTicks=0;s->systemSettings.refresh(s->editor);
+        const double before=s->pacing.rate();[self cellReadRefresh];if(s->pacing.rate()!=before)[self cellStartTimer];}
 }
 
 // The view is the editor's accessibility container.
@@ -300,8 +320,7 @@ void Window::show(bool visible){auto& p=*impl_;if(!p.open)return;p.view.hidden=!
     p.editor.visibility(visible);
     if(p.window){if(visible){[p.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];}else[p.window orderOut:nil];}
     [p.view.cellTimer invalidate];p.view.cellTimer=nil;
-    if(visible){p.view.cellTimer=[NSTimer timerWithTimeInterval:1./30 target:p.view selector:@selector(cellTick:) userInfo:nil repeats:YES];
-        [[NSRunLoop mainRunLoop]addTimer:p.view.cellTimer forMode:NSRunLoopCommonModes];[p.view setNeedsDisplay:YES];}}
+    if(visible){[p.view cellStartTimer];[p.view setNeedsDisplay:YES];}}
 bool Window::resize(int width,int height){auto& p=*impl_;if(!p.open||width<1||height<1||width>4096||height>4096)return false;
     if(p.window)[p.window setContentSize:NSMakeSize(width,height)];else[p.view setFrameSize:NSMakeSize(width,height)];p.dirty=true;return true;}
 void Window::poll(){auto& p=*impl_;if(!p.open)return;
@@ -327,5 +346,7 @@ SystemAccessibility systemAccessibility(){
     return settings;  // macOS has no system-wide text size for custom views
 }
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
+void Window::setFrameRateLimit(double rate){auto& p=*impl_;p.pacing.limit=std::isfinite(rate)&&rate>=0?rate:60;p.pacing.record(p.stats);if(p.view.cellTimer)[p.view cellStartTimer];}
+int Window::frameInterval()const{return impl_->pacing.intervalMilliseconds();}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }

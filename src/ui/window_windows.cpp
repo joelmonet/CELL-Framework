@@ -45,6 +45,16 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     Editor& editor;Surface surface;HWND handle{};bool dirty=true;
     WindowPresentation requestedPresentation=WindowPresentation::automatic;
     std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;detail::LayerCompositor layers;
+    detail::FramePacing pacing;bool timerRunning{};
+    // The refresh rate of the monitor the window is on (59 for 59.94 Hz modes).
+    void readRefresh(){
+        if(!handle)return;MONITORINFOEXW monitor{};monitor.cbSize=sizeof(monitor);DEVMODEW mode{};mode.dmSize=sizeof(mode);
+        pacing.refresh=GetMonitorInfoW(MonitorFromWindow(handle,MONITOR_DEFAULTTONEAREST),&monitor)&&EnumDisplaySettingsW(monitor.szDevice,ENUM_CURRENT_SETTINGS,&mode)&&mode.dmDisplayFrequency>1?double(mode.dmDisplayFrequency):0;
+        pacing.record(stats);
+    }
+    // SetTimer fires on the system timer tick (15.6 ms unless the host raised
+    // the resolution) at or after the period, so ask for just under one frame.
+    void startTimer(){if(!handle)return;const UINT period=std::max<UINT>(USER_TIMER_MINIMUM,UINT(std::max(1,int(1000./pacing.rate())-1)));SetTimer(handle,1,period,nullptr);timerRunning=true;}
     std::unique_ptr<detail::UiaBridge> accessibility;
     detail::SystemAccessibilityWatch systemSettings;
     explicit Impl(Editor& e):editor(e){
@@ -144,7 +154,8 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_ERASEBKGND:return 1;
         case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){self->updateCursor();return TRUE;}break;
         case WM_SIZE:{self->editor.cancelInput();if(!self->ownerAlive)return 0;const int width=LOWORD(l),height=HIWORD(l);if(width>0&&height>0&&width<=8192&&height<=8192)self->resizeSurface(width,height);return 0;}
-        case WM_TIMER:{if(!IsWindowVisible(window))return 0;const bool changed=self->editor.advanceFrame();if(!self->ownerAlive||!self->handle)return 0;
+        case WM_DISPLAYCHANGE:case WM_EXITSIZEMOVE:{const double before=self->pacing.rate();self->readRefresh();if(self->timerRunning&&self->pacing.rate()!=before)self->startTimer();break;}
+        case WM_TIMER:{if(!IsWindowVisible(window)||!self->pacing.due(std::chrono::steady_clock::now()))return 0;const bool changed=self->editor.advanceFrame();if(!self->ownerAlive||!self->handle)return 0;
             // The paint that follows runs its own tick, which may report no
             // change; remember this one so the frame is not left stale.
             if(changed)self->dirty=true;if(self->dirty||self->editor.layersPending())InvalidateRect(window,nullptr,FALSE);
@@ -162,7 +173,7 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_MOUSEMOVE:if(promotedMouse())return 0;self->pointer({PointerAction::move,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,false});return 0;
         case WM_LBUTTONUP:if(promotedMouse())return 0;self->mouseDown=false;self->pointer({PointerAction::up,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,false});if(GetCapture()==window)ReleaseCapture();return 0;
         case WM_MOUSEWHEEL:{POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(window,&point);self->pointer({PointerAction::wheel,{double(point.x),double(point.y)},double(GET_WHEEL_DELTA_WPARAM(w))/WHEEL_DELTA,(GetKeyState(VK_SHIFT)&0x8000)!=0,false},GET_KEYSTATE_WPARAM(w));return 0;}
-        case WM_DPICHANGED:if(!self->embedded){self->contentScale=double(HIWORD(w))/96.;self->editor.nativeWindowScale=self->contentScale;self->editor.cancelInput();const auto*next=reinterpret_cast<const RECT*>(l);SetWindowPos(window,nullptr,next->left,next->top,next->right-next->left,next->bottom-next->top,SWP_NOZORDER|SWP_NOACTIVATE);self->dirty=true;return 0;}break;
+        case WM_DPICHANGED:{const double before=self->pacing.rate();self->readRefresh();if(self->timerRunning&&self->pacing.rate()!=before)self->startTimer();}if(!self->embedded){self->contentScale=double(HIWORD(w))/96.;self->editor.nativeWindowScale=self->contentScale;self->editor.cancelInput();const auto*next=reinterpret_cast<const RECT*>(l);SetWindowPos(window,nullptr,next->left,next->top,next->right-next->left,next->bottom-next->top,SWP_NOZORDER|SWP_NOACTIVATE);self->dirty=true;return 0;}break;
         case WM_GETMINMAXINFO:{
             auto*info=reinterpret_cast<MINMAXINFO*>(l);RECT frame{0,0,0,0};
             const auto style=DWORD(GetWindowLongPtrW(window,GWL_STYLE));
@@ -251,7 +262,7 @@ void Window::setPosition(int x,int y){auto&p=*impl_;if(p.handle)SetWindowPos(p.h
 void Window::setSizeLimits(int a,int b,int c,int d){auto&p=*impl_;p.minWidth=std::max(1,a);p.minHeight=std::max(1,b);p.maxWidth=std::max(p.minWidth,c);p.maxHeight=std::max(p.minHeight,d);}
 void Window::show(bool visible){auto lifetime=impl_;auto& p=*lifetime;if(!p.handle)return;ShowWindow(p.handle,visible?SW_SHOW:SW_HIDE);if(!p.ownerAlive||!p.handle)return;
     p.editor.visibility(visible);if(!p.ownerAlive||!p.handle)return;
-    if(visible)SetTimer(p.handle,1,33,nullptr);else KillTimer(p.handle,1);}
+    if(visible){p.readRefresh();p.startTimer();}else{KillTimer(p.handle,1);p.timerRunning=false;}}
 bool Window::resize(int width,int height){auto& p=*impl_;if(!p.handle||width<1||height<1||width>8192||height>8192)return false;
     RECT rect{0,0,width,height};AdjustWindowRect(&rect,DWORD(GetWindowLongPtrW(p.handle,GWL_STYLE)),FALSE);
     return SetWindowPos(p.handle,nullptr,0,0,rect.right-rect.left,rect.bottom-rect.top,SWP_NOMOVE|SWP_NOZORDER)!=0;}
@@ -282,6 +293,8 @@ SystemAccessibility systemAccessibility(){
     return settings;
 }
 WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
+void Window::setFrameRateLimit(double rate){auto& p=*impl_;p.pacing.limit=std::isfinite(rate)&&rate>=0?rate:60;p.pacing.record(p.stats);if(p.timerRunning)p.startTimer();}
+int Window::frameInterval()const{return impl_->pacing.intervalMilliseconds();}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }
 

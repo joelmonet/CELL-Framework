@@ -6,6 +6,7 @@
 // CoreGraphics) presenters. Every function here runs on the GUI thread.
 #include <cell/ui.hpp>
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -97,6 +98,38 @@ private:
 
 // The layer's device rectangle: every pixel it can touch at `scale`.
 PixelRect layerPixels(Rect logical, double scale, int width, int height) noexcept;
+
+// Frame rate: the display refresh limited by the window's setting. A rate
+// outside 15-240 Hz (or an unknown one) is treated as 60 Hz.
+struct FramePacing {
+    double limit = 60;
+    double refresh = 0;
+    std::chrono::steady_clock::time_point next{};
+    double rate() const noexcept {
+        double r = refresh >= 15 && refresh <= 480 ? refresh : 60;
+        if (limit > 0) r = std::min(r, limit);
+        return std::clamp(r, 15., 240.);
+    }
+    int intervalMilliseconds() const noexcept { return std::max(1, int(1000. / rate() + .5)); }
+    // True when a frame is due. Frames are scheduled one interval apart, so
+    // a host that polls often gets exactly the target rate. A call up to a
+    // quarter interval early still counts (timers round and hosts jitter),
+    // and a host slower than the target gets a frame on every call.
+    bool due(std::chrono::steady_clock::time_point now) noexcept {
+        const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1. / rate()));
+        if (next.time_since_epoch().count() == 0 || now >= next + interval) { next = now + interval; return true; }
+        if (now + interval / 4 < next) return false;
+        next += interval;
+        return true;
+    }
+    void record(WindowPresentationStats& stats) const noexcept { stats.displayRefreshRate = refresh; stats.targetFrameRate = rate(); }
+};
+
+#if defined(__linux__) && !defined(__ANDROID__)
+// The refresh rate of the monitor that holds most of `window` (XRandR 1.2,
+// loaded at runtime), or 0 when it cannot be found.
+double x11RefreshRate(void* display, unsigned long window);
+#endif
 
 struct FrameView {
     const void* pixels{};

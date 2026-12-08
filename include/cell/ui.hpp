@@ -327,6 +327,9 @@ struct WindowPresentationStats {
     // Frames that redrew only layers, without calling Editor::paint.
     std::uint64_t layerOnlyFrames{};
     std::uint64_t layerPaints{};
+    // Frame pacing: the display's refresh rate (0 when unknown) and the rate
+    // the window aims for after Window::setFrameRateLimit.
+    double displayRefreshRate{}, targetFrameRate{};
     std::uint64_t lastPresentedPixels{};
     double lastPaintMilliseconds{}, lastPresentMilliseconds{};
     double worstPaintMilliseconds{}, worstPresentMilliseconds{};
@@ -341,6 +344,15 @@ public:
     // Takes effect at the next open(). Defaults to WindowPresentation::automatic.
     void setPresentation(WindowPresentation);
     WindowPresentationStats presentationStats() const;
+    // Frames follow the refresh rate of the display the window is on, up to
+    // this limit (default 60; 0 means the display rate, at most 240).
+    // Editors that animate smoothly on 120 Hz displays raise it; editors
+    // that want to save power lower it. Effective immediately.
+    void setFrameRateLimit(double framesPerSecond);
+    // Milliseconds between frames at the current target rate. Plug-in
+    // adapters register host timers with this period; poll() also skips
+    // painting when called sooner than this.
+    int frameInterval() const;
     bool open(std::uintptr_t parent = 0, int width = 1000, int height = 620);
     void close();
     void setPosition(int x,int y);

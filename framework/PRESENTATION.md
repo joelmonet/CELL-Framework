@@ -98,6 +98,51 @@ every case it compares the result with a fresh full render. On Linux it also
 checks layer-only frames in the X11 and OpenGL windows. The Windows and
 macOS windows use the same compositor, but have not yet been run.
 
+## Frame rate
+
+Windows follow the refresh rate of the monitor they are on, up to a limit:
+
+```cpp
+window.setFrameRateLimit(60);   // default
+window.setFrameRateLimit(0);    // the display's rate (120 Hz on ProMotion), at most 240
+window.setFrameRateLimit(30);   // save power
+```
+
+`presentationStats()` reports `displayRefreshRate` (0 when unknown) and
+`targetFrameRate`. An unknown or implausible refresh rate counts as 60 Hz.
+
+| Platform | Refresh rate from | Frames driven by |
+| --- | --- | --- |
+| Windows | `EnumDisplaySettings` for the window's monitor, re-read when the display changes, the DPI changes or a move ends | `SetTimer` at just under one frame |
+| macOS | `NSScreen.maximumFramesPerSecond` (macOS 12+), re-read about every two seconds | `NSTimer` at the frame interval |
+| Linux | XRandR 1.2 mode timing for the monitor holding most of the window, re-read at most once a second after moves | the host's timer, calling `poll()` |
+
+- **Linux hosts:** CLAP and VST3 adapters register their host timers with
+  `window.frameInterval()` instead of a fixed 33 ms. `poll()` keeps frames
+  on schedule, so a host that polls every few milliseconds still gets
+  exactly the target rate. A host slower than the target gets a frame on
+  every call.
+- **Windows:** `SetTimer` fires on the system timer tick, which is 15.6 ms
+  unless the host has raised the timer resolution (many DAWs do). Without
+  that, frames stop at about 64 per second whatever the limit.
+- **Never blocking:** nothing waits for vertical blank on the host's GUI
+  thread. Frames follow the display's *rate*, but they are not locked to
+  its vblank.
+- **Tearing:** Direct3D's flip model and Metal are composited and do not
+  tear. The OpenGL presenter keeps a swap interval of 0, so a Linux desktop
+  without a compositor can tear.
+
+`cell_ui_frame_pacing` covers:
+- Rate selection: limits, bounds, and timer jitter.
+- Exact pacing with 1 ms and 33 ms callers.
+- A native window polled every 2 ms. It runs 20 and 50 fps for limits of
+  20 and 50.
+- Refresh detection: on a virtual X server the test adds a 75 Hz XRandR mode
+  and checks that the window reads it. It refuses to run on real monitors.
+
+The Windows and macOS readers are compiled in CI, but not yet checked on
+real displays.
+
 ## Choosing and observing the backend
 
 ```cpp

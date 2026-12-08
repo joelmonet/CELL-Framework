@@ -1054,9 +1054,12 @@ public:
         try{
 #if SMTG_OS_LINUX
             if(!plugFrame||plugFrame->queryInterface(Linux::IRunLoop::iid,reinterpret_cast<void**>(&runLoop_))!=kResultOk)return kResultFalse;
-            if(runLoop_->registerTimer(this,33)!=kResultOk){runLoop_->release();runLoop_=nullptr;return kResultFalse;}
 #endif
             if(!window_.open(reinterpret_cast<std::uintptr_t>(parent),rect.getWidth(),rect.getHeight())){detach();return kResultFalse;}
+#if SMTG_OS_LINUX
+            // The host's timer drives frames: ask for the window's frame period.
+            if(runLoop_->registerTimer(this,uint64(window_.frameInterval()))!=kResultOk){runLoop_->release();runLoop_=nullptr;detach();return kResultFalse;}
+#endif
             window_.show(true);window_.poll();return CPluginView::attached(parent,type);
         }catch(...){detach();return kResultFalse;}
     }

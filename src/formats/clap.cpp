@@ -1237,7 +1237,7 @@ const clap_plugin_gui_t gui{
     [](const clap_plugin_t* p)->bool{
         auto& i=Instance::get(p);if(!i.window||!i.window->isOpen())return false;
 #if !defined(_WIN32) && !defined(__APPLE__)
-        if(i.timer==CLAP_INVALID_ID&&(!i.timers||!i.timers->register_timer(i.host,33,&i.timer)))return false;
+        if(i.timer==CLAP_INVALID_ID&&(!i.timers||!i.timers->register_timer(i.host,std::uint32_t(i.window->frameInterval()),&i.timer)))return false;
 #endif
         i.window->show(true);i.window->poll();return true;
     },
