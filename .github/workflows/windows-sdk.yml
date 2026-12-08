@@ -52,3 +52,31 @@ jobs:
           cmake -S "$env:RUNNER_TEMP/cell-source/Cell-Framework/tests/sdk_transport_consumer" -B "$env:RUNNER_TEMP/cell-host" "-DCell_DIR=$env:RUNNER_TEMP/cell-sdk/lib/cmake/Cell" "-DCELL_TRANSPORT_CLAP_SDK=$env:GITHUB_WORKSPACE/ci-clap"
           cmake --build "$env:RUNNER_TEMP/cell-host" --config Release --parallel 3
           ctest --test-dir "$env:RUNNER_TEMP/cell-host" -C Release --output-on-failure --no-tests=error -R "^transport_clap$"
+
+  # Native editor presentation (Direct3D 11 with GDI fallback) and the UI
+  # Automation provider, driven through the real UI Automation client API.
+  windows-ui:
+    runs-on: windows-2022
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+      CMAKE_GENERATOR_PLATFORM: x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: blend2d/blend2d
+          ref: 58ca9460b4138af6e793184682e9324e0a8053b2
+          path: ci-blend2d
+          persist-credentials: false
+      - name: Build the Canvas renderer
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S ci-blend2d -B "$env:RUNNER_TEMP/blend2d-build" -DBLEND2D_NO_JIT=ON -DBLEND2D_STATIC=ON
+          cmake --build "$env:RUNNER_TEMP/blend2d-build" --config Release --parallel 3
+          cmake --install "$env:RUNNER_TEMP/blend2d-build" --config Release --prefix "$env:RUNNER_TEMP/blend2d"
+      - name: Build and run the native UI presentation and accessibility tests
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S framework -B "$env:RUNNER_TEMP/cell-ui" "-DCMAKE_PREFIX_PATH=$env:RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_TESTS=ON
+          cmake --build "$env:RUNNER_TEMP/cell-ui" --config Release --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_windows_accessibility_tests cell_windows_surface_presentation_tests
+          ctest --test-dir "$env:RUNNER_TEMP/cell-ui" -C Release --output-on-failure --no-tests=error -R "^cell_(ui_presentation|ui_accessibility|windows_accessibility|windows_surface_presentation)$"

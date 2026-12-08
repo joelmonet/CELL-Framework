@@ -202,6 +202,7 @@ FILES = {
     'src/ui/canvas.cpp', 'src/ui/instrument_controller.cpp', 'src/ui/window_linux.cpp', 'src/ui/window_windows.cpp', 'src/ui/window_macos.mm',
     'src/ui/presentation.hpp', 'src/ui/presentation.cpp', 'src/ui/presenter_glx.hpp', 'src/ui/presenter_glx.cpp',
     'src/ui/accessibility.hpp', 'src/ui/accessibility.cpp', 'tests/ui_presentation_tests.cpp', 'tests/ui_accessibility_tests.cpp',
+    'src/ui/presenter_d3d11.hpp', 'src/ui/presenter_d3d11.cpp', 'src/ui/uia_bridge.hpp', 'src/ui/uia_bridge.cpp', 'tests/windows_accessibility_tests.cpp',
     'tests/instrument_controller_tests.cpp', 'tests/ui_scaling_tests.cpp',
     'tests/ui_theme_tests.cpp', 'tests/ui_skin_scene_tests.cpp', 'src/ui/skin_scene.cpp',
     'examples/native_theme_editor/skin_preview.cpp', 'framework/VISUAL-SKINS.md',

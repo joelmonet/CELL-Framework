@@ -1,17 +1,76 @@
 #include <cell/ui.hpp>
 #include <cell/ui_scaling.hpp>
 #include "platform_transfer.hpp"
+#include "presentation.hpp"
+#include "presenter_d3d11.hpp"
+#include "uia_bridge.hpp"
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0602
 #endif
 #include <windows.h>
 #include <windowsx.h>
 #include <climits>
+#include <array>
+#include <string>
 
 namespace cell::ui {
+namespace {
+// Software presentation through GDI. WM_PAINT has already clipped the DC to
+// the invalidated region, so blitting the whole surface touches only that.
+class GdiPresenter final:public detail::Presenter{
+public:
+    HDC dc{};
+    const char* name()const noexcept override{return "GDI (software)";}
+    bool gpu()const noexcept override{return false;}
+    bool resize(int,int)override{return true;}
+    bool present(const detail::FrameView& frame,std::span<const detail::PixelRect>)override{
+        if(!dc)return false;
+        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+        // Blend2D aligns scanlines independently of the visible width. GDI
+        // derives row pitch from biWidth: describing only visible pixels
+        // makes every subsequent row start inside the preceding row's padding.
+        // Describe the actual storage width, then blit only the visible area.
+        if(frame.stride<=0||frame.stride%4||frame.stride/4>LONG_MAX)return false;
+        info.bmiHeader.biWidth=LONG(frame.stride/4);info.bmiHeader.biHeight=-frame.height;
+        info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
+        SetDIBitsToDevice(dc,0,0,DWORD(frame.width),DWORD(frame.height),0,0,0,UINT(frame.height),frame.pixels,&info,DIB_RGB_COLORS);
+        return true;
+    }
+};
+// Private message: UI Automation queued an action for the GUI thread.
+constexpr UINT accessibilityWake=WM_APP+0x2c3;
+}
 struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     Editor& editor;Surface surface;HWND handle{};bool dirty=true;
-    explicit Impl(Editor& e):editor(e){editor.invalidate=[this]{dirty=true;if(handle)InvalidateRect(handle,nullptr,FALSE);};}
+    WindowPresentation requestedPresentation=WindowPresentation::automatic;
+    std::unique_ptr<detail::Presenter> presenter;detail::DirtyRegion region;WindowPresentationStats stats;
+    std::unique_ptr<detail::UiaBridge> accessibility;
+    explicit Impl(Editor& e):editor(e){
+        editor.invalidate=[this]{dirty=true;if(handle)InvalidateRect(handle,nullptr,FALSE);};
+        editor.invalidateArea=[this](Rect area){
+            const auto rect=detail::devicePixels(area,contentScale,surface.width(),surface.height());if(rect.empty())return;
+            region.add(rect);if(handle){const RECT native{rect.x,rect.y,rect.right(),rect.bottom()};InvalidateRect(handle,&native,FALSE);}
+        };
+    }
+    void useSoftware(std::string reason){
+        presenter=std::make_unique<GdiPresenter>();stats.backend=presenter->name();stats.gpu=false;
+        if(!reason.empty())stats.fallbackReason=std::move(reason);dirty=true;
+    }
+    void createPresenter(){
+        presenter.reset();stats=WindowPresentationStats{};
+        const auto mode=detail::resolvePresentation(requestedPresentation);
+        if(mode!=WindowPresentation::software){
+            std::string failure;presenter=detail::createD3D11Presenter(handle,surface.width(),surface.height(),failure);
+            if(presenter){stats.backend=presenter->name();stats.gpu=true;dirty=true;return;}
+            useSoftware((mode==WindowPresentation::gpu?"GPU presentation was requested but ":"GPU presentation unavailable: ")+failure);return;
+        }
+        useSoftware({});
+    }
+    void resizeSurface(int width,int height){
+        surface.resize(width,height);region.setBounds(width,height);dirty=true;
+        if(presenter&&!presenter->resize(width,height))useSoftware(std::string(presenter->name())+" could not resize to "+std::to_string(width)+"x"+std::to_string(height));
+    }
+    void releaseNative(){if(accessibility)accessibility->detach();presenter.reset();}
     void*dropTarget{};char16_t highSurrogate{};bool embedded{},ownerAlive=true,mouseDown{};
     double contentScale=1;int minWidth=1,minHeight=1,maxWidth=INT_MAX,maxHeight=INT_MAX;
     static double monitorScale(HWND window){using Query=UINT(WINAPI*)(HWND);auto query=reinterpret_cast<Query>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForWindow"));const auto dpi=query?query(window):0;return dpi?double(dpi)/96.:1.;}
@@ -31,24 +90,34 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         editor.pointer(event);
         if(ownerAlive&&handle&&event.identity.kind==PointerKind::mouse)updateCursor();
     }
-    ~Impl(){native::unregisterDropTarget(dropTarget);dropTarget=nullptr;if(ownerAlive){editor.invalidate={};editor.visibility(false);}if(handle){SetWindowLongPtrW(handle,GWLP_USERDATA,0);DestroyWindow(handle);}}
+    ~Impl(){native::unregisterDropTarget(dropTarget);dropTarget=nullptr;if(ownerAlive){editor.invalidate={};editor.invalidateArea={};editor.visibility(false);}releaseNative();if(handle){SetWindowLongPtrW(handle,GWLP_USERDATA,0);DestroyWindow(handle);}}
     void paint(HDC dc) {
         const bool changed=editor.advanceFrame();
         if(!ownerAlive||!handle)return;
-        if(dirty||changed) {
-            surface.render([&](Canvas& c){c.scale(contentScale,contentScale);editor.paint(c,{0,0,surface.width()/contentScale,surface.height()/contentScale});});dirty=false;
-        }
+        if(!presenter)createPresenter();
+        const detail::PixelRect whole{0,0,surface.width(),surface.height()};
+        std::array<detail::PixelRect,detail::DirtyRegion::capacity> plan{};std::span<const detail::PixelRect> rects;
+        const bool full=dirty||changed;
+        if(full){plan[0]=whole;rects={plan.data(),1};}
+        else if(!region.empty()){std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};const auto planned=region.paintPlan(storage);std::copy(planned.begin(),planned.end(),plan.begin());rects={plan.data(),planned.size()};}
+        region.clear();dirty=false;
+        const detail::FrameClock paintClock;
+        if(!rects.empty())detail::paintRegions(surface,editor,contentScale,rects);
+        const double paintMilliseconds=paintClock.elapsedMilliseconds();
         if(!ownerAlive||!handle)return;
-        BITMAPINFO info{};info.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
-        // Blend2D aligns scanlines independently of the visible width. GDI
-        // derives row pitch from biWidth: describing only visible pixels
-        // makes every subsequent row start inside the preceding row's padding.
-        // Describe the actual storage width, then blit only the visible area.
-        const auto stride=surface.stride();
-        if(stride<=0||stride%4||stride/4>LONG_MAX)return;
-        info.bmiHeader.biWidth=LONG(stride/4);info.bmiHeader.biHeight=-surface.height();
-        info.bmiHeader.biPlanes=1;info.bmiHeader.biBitCount=32;info.bmiHeader.biCompression=BI_RGB;
-        SetDIBitsToDevice(dc,0,0,DWORD(surface.width()),DWORD(surface.height()),0,0,0,UINT(surface.height()),surface.pixels(),&info,DIB_RGB_COLORS);
+        const detail::FrameView frame{surface.pixels(),surface.stride(),surface.width(),surface.height()};
+        if(auto* gdi=dynamic_cast<GdiPresenter*>(presenter.get()))gdi->dc=dc;
+        // An expose with nothing repainted re-presents the existing frame.
+        const detail::FrameClock presentClock;
+        bool presented=presenter->present(frame,rects);
+        if(!presented&&presenter->gpu()){
+            // A lost device or a failed swap chain must never leave the editor
+            // blank: continue with GDI for the rest of this window's life.
+            useSoftware(std::string(presenter->name())+" failed while presenting");
+            static_cast<GdiPresenter*>(presenter.get())->dc=dc;rects={&whole,1};presented=presenter->present(frame,rects);dirty=false;
+        }
+        if(auto* gdi=dynamic_cast<GdiPresenter*>(presenter.get()))gdi->dc=nullptr;
+        if(presented&&!rects.empty())detail::recordFrame(stats,!(rects.size()==1&&rects[0]==whole),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
     }
     static bool promotedMouse()noexcept{
 #if _WIN32_WINNT >= 0x0602
@@ -70,8 +139,14 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_PAINT:{PAINTSTRUCT paint{};HDC dc=BeginPaint(window,&paint);self->paint(dc);EndPaint(window,&paint);return 0;}
         case WM_ERASEBKGND:return 1;
         case WM_SETCURSOR:if(LOWORD(l)==HTCLIENT){self->updateCursor();return TRUE;}break;
-        case WM_SIZE:{self->editor.cancelInput();if(!self->ownerAlive)return 0;const int width=LOWORD(l),height=HIWORD(l);if(width>0&&height>0&&width<=8192&&height<=8192){self->surface.resize(width,height);self->dirty=true;}return 0;}
-        case WM_TIMER:{if(!IsWindowVisible(window))return 0;const bool changed=self->editor.advanceFrame();if(self->ownerAlive&&self->handle&&(changed||self->dirty))InvalidateRect(window,nullptr,FALSE);return 0;}
+        case WM_SIZE:{self->editor.cancelInput();if(!self->ownerAlive)return 0;const int width=LOWORD(l),height=HIWORD(l);if(width>0&&height>0&&width<=8192&&height<=8192)self->resizeSurface(width,height);return 0;}
+        case WM_TIMER:{if(!IsWindowVisible(window))return 0;const bool changed=self->editor.advanceFrame();if(!self->ownerAlive||!self->handle)return 0;
+            // The paint that follows runs its own tick, which may report no
+            // change; remember this one so the frame is not left stale.
+            if(changed)self->dirty=true;if(self->dirty)InvalidateRect(window,nullptr,FALSE);
+            if(self->accessibility)self->accessibility->update(self->editor,self->contentScale);return 0;}
+        case WM_GETOBJECT:if(self->accessibility){bool handled=false;const auto result=self->accessibility->getObject(w,l,handled,self->editor,self->contentScale);if(handled)return result;}break;
+        case accessibilityWake:if(self->accessibility){if(w==1)SetFocus(window);self->accessibility->perform(self->editor,self->contentScale);}return 0;
         case WM_LBUTTONDOWN:case WM_LBUTTONDBLCLK:
             if(promotedMouse())return 0;self->mouseDown=true;SetFocus(window);SetCapture(window);
             self->pointer({PointerAction::down,{double(GET_X_LPARAM(l)),double(GET_Y_LPARAM(l))},0,(GetKeyState(VK_SHIFT)&0x8000)!=0,message==WM_LBUTTONDBLCLK});return 0;
@@ -128,7 +203,7 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
         case WM_POINTERCAPTURECHANGED:{const auto id=GET_POINTERID_WPARAM(w);for(auto kind:{PointerKind::touch,PointerKind::pen})self->pointer({PointerAction::cancel,{},0,false,false,{id,kind}});return 0;}
 #endif
         case WM_CLOSE:DestroyWindow(window);return 0;
-        case WM_DESTROY:SetWindowLongPtrW(window,GWLP_USERDATA,0);self->editor.nativeWindowHandle=0;native::unregisterDropTarget(self->dropTarget);self->dropTarget=nullptr;self->editor.visibility(false);KillTimer(window,1);self->handle=nullptr;return 0;
+        case WM_DESTROY:self->releaseNative();SetWindowLongPtrW(window,GWLP_USERDATA,0);self->editor.nativeWindowHandle=0;native::unregisterDropTarget(self->dropTarget);self->dropTarget=nullptr;self->editor.visibility(false);KillTimer(window,1);self->handle=nullptr;return 0;
         }
         return DefWindowProcW(window,message,w,l);
     }
@@ -145,10 +220,10 @@ struct Window::Impl:std::enable_shared_from_this<Window::Impl> {
     static Registration& registration(){static Registration value;return value;}
 };
 Window::Window(Editor& e):impl_(std::make_shared<Impl>(e)){}
-Window::~Window(){auto lifetime=std::move(impl_);if(!lifetime)return;lifetime->ownerAlive=false;lifetime->editor.invalidate={};lifetime->editor.nativeWindowHandle=0;native::unregisterDropTarget(lifetime->dropTarget);lifetime->dropTarget=nullptr;if(lifetime->handle){const auto window=lifetime->handle;lifetime->handle=nullptr;SetWindowLongPtrW(window,GWLP_USERDATA,0);KillTimer(window,1);DestroyWindow(window);}}
+Window::~Window(){auto lifetime=std::move(impl_);if(!lifetime)return;lifetime->ownerAlive=false;lifetime->editor.invalidate={};lifetime->editor.invalidateArea={};lifetime->releaseNative();lifetime->editor.nativeWindowHandle=0;native::unregisterDropTarget(lifetime->dropTarget);lifetime->dropTarget=nullptr;if(lifetime->handle){const auto window=lifetime->handle;lifetime->handle=nullptr;SetWindowLongPtrW(window,GWLP_USERDATA,0);KillTimer(window,1);DestroyWindow(window);}}
 bool Window::open(std::uintptr_t parent,int width,int height){
     auto lifetime=impl_;auto& p=*lifetime;if(p.handle||width<1||height<1||width>8192||height>8192)return false;
-    p.embedded=parent!=0;p.surface.resize(width,height);const DWORD style=parent?WS_CHILD:WS_OVERLAPPEDWINDOW;
+    p.embedded=parent!=0;p.surface.resize(width,height);p.region.setBounds(width,height);p.presenter.reset();const DWORD style=parent?WS_CHILD:WS_OVERLAPPEDWINDOW;
     RECT r{0,0,width,height};if(!parent)AdjustWindowRect(&r,style,FALSE);
     const auto* utf8=p.editor.title();const auto length=MultiByteToWideChar(CP_UTF8,0,utf8,-1,nullptr,0);
     std::wstring title(std::size_t(std::max(1,length)),L'\0');MultiByteToWideChar(CP_UTF8,0,utf8,-1,title.data(),length);
@@ -159,6 +234,7 @@ bool Window::open(std::uintptr_t parent,int width,int height){
     if(p.handle&&!parent){const auto scale=Impl::monitorScale(p.handle);if(scale!=p.contentScale){p.contentScale=scale;p.editor.nativeWindowScale=scale;resize(int(std::lround(width*scale)),int(std::lround(height*scale)));}}
     if(!p.ownerAlive)return false;
     if(p.handle)p.dropTarget=native::registerDropTarget(reinterpret_cast<std::uintptr_t>(p.handle),p.editor);
+    if(p.handle)p.accessibility=std::make_unique<detail::UiaBridge>(p.handle,accessibilityWake);
     return p.handle!=nullptr;
 }
 void Window::close(){auto lifetime=impl_;lifetime->editor.nativeWindowHandle=0;lifetime->editor.visibility(false);if(lifetime->handle)DestroyWindow(lifetime->handle);}
@@ -178,10 +254,8 @@ bool Window::setContentScaleFactor(double factor){
     p.editor.cancelInput();if(!p.ownerAlive)return false;p.contentScale=factor;p.editor.nativeWindowScale=factor;p.dirty=true;if(p.handle)InvalidateRect(p.handle,nullptr,FALSE);return true;
 }
 double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
-// GPU presentation for this platform is not wired yet; it always uses the
-// software path and reports it.
-void Window::setPresentation(WindowPresentation){}
-WindowPresentationStats Window::presentationStats()const{WindowPresentationStats stats;stats.backend="GDI (software)";return stats;}
+void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
+WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
 Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
 }
 

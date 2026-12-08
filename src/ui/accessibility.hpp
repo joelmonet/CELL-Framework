@@ -38,7 +38,6 @@ struct AccessibleNode {
     bool checkable{};           // button/choice that reports a state
     bool checked{};
     bool focused{};
-    bool operator==(const AccessibleNode&) const = default;
 };
 
 struct AccessibleSnapshot {

@@ -18,7 +18,10 @@ struct Pattern final:cell::ui::Editor {
 int main(){try{
     const auto parent=CreateWindowExW(0,L"STATIC",L"Cell pixel presentation test",WS_POPUP|WS_VISIBLE,0,0,900,500,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     check(parent,"Could not create pixel-test host");
-    Pattern editor;cell::ui::Window window(editor);check(window.open(std::uintptr_t(parent),320,271),"Could not open native pixel surface");window.show(true);
+    Pattern editor;cell::ui::Window window(editor);
+    // GetPixel reads the GDI surface; a flip-model Direct3D swap chain is not
+    // visible to it. Direct3D output is verified in ui_presentation_tests.
+    window.setPresentation(cell::ui::WindowPresentation::software);check(window.open(std::uintptr_t(parent),320,271),"Could not open native pixel surface");window.show(true);
     for(double scale:{1.,1.25,1.5,1.75,2.})for(int width:{320,321,1001,1320,1475,1481,1499,1600,333,1320}){
         check(window.setContentScaleFactor(scale)&&window.resize(width,271),"Pixel-test resize/scale rejected");window.poll();
         const auto handle=reinterpret_cast<HWND>(window.nativeHandle());editor.invalidate();UpdateWindow(handle);

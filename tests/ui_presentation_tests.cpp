@@ -7,6 +7,8 @@
 #include "presenter_glx.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#elif defined(_WIN32)
+#include "presenter_d3d11.hpp"
 #endif
 #include <chrono>
 #include <cstdlib>
@@ -248,6 +250,84 @@ void windowPresents(Display* display, ui::WindowPresentation mode, bool expectGp
     if (parent) { XDestroyWindow(display, parent); XFreeColormap(display, colormap); }
 }
 #endif
+
+#if defined(_WIN32)
+HWND hostWindow(int width, int height) {
+    return CreateWindowExW(0, L"STATIC", L"Cell presentation test", WS_POPUP | WS_VISIBLE, 0, 0, width, height,
+                           nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+}
+
+// Direct3D presenter on a test-owned window: partial uploads must land at
+// the right texels (row pitch and box offsets).
+bool d3d11PresenterUploads() {
+    const int width = 333, height = 211;
+    const auto window = hostWindow(width, height);
+    need(window != nullptr, "could not create the Direct3D test window");
+    std::string failure;
+    auto presenter = detail::createD3D11Presenter(window, width, height, failure);
+    if (!presenter) {
+        std::cout << "SKIP Direct3D 11 presenter: " << failure << '\n';
+        DestroyWindow(window);
+        return false;
+    }
+    Scene scene;
+    ui::Surface surface;
+    surface.resize(width, height);
+    const detail::PixelRect whole{0, 0, width, height};
+    detail::paintRegions(surface, scene, 1, {&whole, 1});
+    detail::FrameView frame{surface.pixels(), surface.stride(), width, height};
+    need(presenter->present(frame, {&whole, 1}), "Direct3D full present failed");
+    std::vector<std::uint32_t> pixels;
+    int w{}, h{};
+    need(presenter->readBack(pixels, w, h) && w == width && h == height, "Direct3D read back failed");
+    need(pixels == copyPixels(surface), "the Direct3D frame texture must match the surface exactly");
+    for (double level : {0.8, 0.05}) {
+        scene.level = level;
+        const auto dirty = detail::devicePixels(scene.meter, 1, width, height);
+        detail::paintRegions(surface, scene, 1, {&dirty, 1});
+        frame = {surface.pixels(), surface.stride(), width, height};
+        need(presenter->present(frame, {&dirty, 1}), "Direct3D partial present failed");
+        need(presenter->readBack(pixels, w, h), "Direct3D read back failed");
+        need(pixels == copyPixels(surface), "a partial Direct3D upload must leave the texture equal to the surface");
+    }
+    need(presenter->resize(200, 120), "Direct3D resize failed");
+    std::cout << "PASS " << presenter->name() << ": full and partial uploads are pixel exact\n";
+    presenter.reset();
+    DestroyWindow(window);
+    return true;
+}
+
+void pump(ui::Window& window) {
+    window.poll();
+    UpdateWindow(reinterpret_cast<HWND>(window.nativeHandle()));
+    window.poll();
+}
+
+void windowPresents(ui::WindowPresentation mode, bool expectGpu) {
+    const auto parent = hostWindow(500, 400);
+    need(parent != nullptr, "could not create the host window");
+    Scene scene;
+    ui::Window window(scene);
+    window.setPresentation(mode);
+    need(window.open(std::uintptr_t(parent), 360, 320), "window open failed");
+    window.show(true);
+    for (int i = 0; i < 50 && window.presentationStats().frames == 0; ++i) { pump(window); Sleep(10); }
+    const auto first = window.presentationStats();
+    need(first.frames > 0, "the window never presented a frame");
+    need(first.gpu == expectGpu, "unexpected presenter: " + first.backend + (first.fallbackReason.empty() ? "" : " (" + first.fallbackReason + ")"));
+    scene.level = 0.95;
+    scene.invalidateRegion(scene.meter);
+    for (int i = 0; i < 50 && window.presentationStats().frames == first.frames; ++i) { pump(window); Sleep(10); }
+    const auto after = window.presentationStats();
+    need(after.partialFrames >= 1, "a region invalidation must present a partial frame");
+    need(after.lastPresentedPixels < 360u * 320u / 4, "a partial frame must present only the dirty area");
+    std::cout << "PASS window presenter " << after.backend << ": frames " << after.frames << ", partial " << after.partialFrames
+              << ", last " << after.lastPresentedPixels << " px, paint " << after.lastPaintMilliseconds
+              << " ms, present " << after.lastPresentMilliseconds << " ms\n";
+    window.close();
+    DestroyWindow(parent);
+}
+#endif
 } // namespace
 
 int main() {
@@ -273,6 +353,11 @@ int main() {
             windowPresents(display, ui::WindowPresentation::automatic, gl, argb.visual, argb.depth);
         }
         XCloseDisplay(display);
+#elif defined(_WIN32)
+        const bool d3d = d3d11PresenterUploads();
+        windowPresents(ui::WindowPresentation::software, false);
+        windowPresents(ui::WindowPresentation::automatic, d3d);
+        ui::shutdownNativePlatformServices();
 #endif
         return 0;
     } catch (const std::exception& error) {
