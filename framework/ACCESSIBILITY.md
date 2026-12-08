@@ -86,6 +86,47 @@ everything except focus.
   inside real DAW hosts, and focus hand-off between a host and an embedded
   editor.
 
+## Audit an editor
+
+`cell/ui_accessibility_audit.hpp` checks an editor the way a screen-reader
+or keyboard user would meet it. It runs offscreen, with no window or
+display, so it fits unit tests and CI:
+
+```cpp
+MyEditor editor(engine);
+const auto audit = cell::ui::auditAccessibility(editor);
+std::cout << audit.text();          // or audit.json(); audit.passed() == no errors
+```
+
+For a built plug-in with a native editor, Doctor audits a fresh instance:
+`cell doctor MyPlugin --plugin build/MyPlugin.clap --replay TRACE --accessibility`.
+Errors fail the run.
+
+| Rule | Severity | Finds |
+| --- | --- | --- |
+| `name` | error | an interactive control with no accessible name |
+| `range` | error | a value without a valid range, or outside it |
+| `bounds` | error | a control with no area or outside the editor |
+| `identity` | error / warning | duplicate identities (actions reach the wrong control) / missing ones |
+| `focus` | error | `focusedControl()` naming a control that isn't listed |
+| `keyboard` | error / warning | Tab never focuses a control / some controls are never reached |
+| `accessible-focus` | warning | a control refusing focus requested by a screen reader |
+| `value-text` | warning | a slider or field whose value is read as a bare number |
+| `target-size` | warning | a target smaller than 24 x 24 (WCAG 2.5.8) |
+| `duplicate-name` | warning | several controls of one role sharing a name |
+
+`auditThemeContrast(theme)` checks a theme's colours against WCAG contrast:
+`ink` and `muted` text on `background`, `panel` and `surface` need 4.5:1, and
+`accent` and `edge` need 3:1 against what they mark. `contrastRatio(a, b)`
+gives the ratio for any pair.
+
+Current results for the SDK's own UI:
+
+- The theme editor passes with no errors. Its 21-pixel-tall rows are
+  reported under `target-size`.
+- The default theme passes for `ink` text. `muted` on `surface` is 3.44:1
+  and `edge` on `background` is 2.88:1. Both are design decisions left open.
+
 ## Widget editors
 
 Editors built with `cell/widgets` need no accessibility code: `WidgetHost`

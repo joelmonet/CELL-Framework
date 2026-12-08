@@ -146,9 +146,14 @@ public:
         y += 25;
         constexpr std::array materialLabels{"CLASSIC", "SCULPTED", "MODERN"};
         constexpr std::array iconLabels{"CLASSIC ICONS", "HDR ICONS", "MODERN ICONS"};
-        for (unsigned i = 0; i < materialNames.size(); ++i)
+        for (unsigned i = 0; i < materialNames.size(); ++i) {
+            const auto prior = controls_.size();
             button(c, theme, {x + i * (w + 8) / 3, y, (w - 16) / 3, 26}, 310 + i, materialLabels[i],
                    ControlInfo::Role::choice, theme.material == Material(i));
+            // Distinct from stock themes that share these words ("CLASSIC").
+            if (controls_.size() > prior)
+                controls_.back().label = controls_.back().accessibleName = std::string("THEME / MATERIAL ") + materialLabels[i];
+        }
         y += 32;
         for (unsigned i = 0; i < iconSetNames.size(); ++i)
             button(c, theme, {x + i * (w + 8) / 3, y, (w - 16) / 3, 26}, 300 + i, iconLabels[i],
@@ -174,8 +179,12 @@ public:
             c.rounded({track.x, track.y, track.width * n, track.height}, 2,
                       theme.color(Role::accent));
             c.circle({track.x + track.width * n, track.y + 2.5}, 6, text);
+            const auto prior = controls_.size();
             control({r.x, r.y + 17, r.width, 21}, 200 + i, slider.label, ControlInfo::Role::slider,
                     value, minimum, maximum);
+            // Screen readers announce the same text the slider shows.
+            if (controls_.size() > prior)
+                controls_.back().valueText = numeric;
             if (focusField_ == 200 + i)
                 c.strokeRounded({r.x, r.y + 17, r.width, 21}, 3, theme.color(Role::accent));
         }

@@ -26,6 +26,14 @@ struct AllocationProbe {
     std::uint64_t(CLAP_ABI *count)(const clap_plugin_t*);
 };
 
+// Present only in plug-ins with a native Cell editor. Creates the editor
+// offscreen, audits it (cell/ui_accessibility_audit.hpp) and writes the JSON
+// result, NUL-terminated and truncated to capacity; returns its full length.
+inline constexpr char accessibilityExtension[] = "cell.doctor.accessibility/1";
+struct AccessibilityProbe {
+    std::uint32_t(CLAP_ABI *audit)(const clap_plugin_t*, char* buffer, std::uint32_t capacity);
+};
+
 // Present only in plug-ins built with the real-time guard. `report` writes
 // the guard's JSON (NUL-terminated, truncated to capacity) and returns its
 // full length.

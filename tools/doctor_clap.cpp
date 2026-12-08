@@ -705,14 +705,15 @@ StressResult stressVariant(std::span<const std::string> args, std::span<const st
 }
 
 int run(std::span<const std::string> args) try {
-    bool realtime = false, stressing = false;
+    bool realtime = false, stressing = false, accessibility = false;
     for (std::size_t index = 5; index < args.size(); ++index) {
         if (args[index] == "--realtime") realtime = true;
         else if (args[index] == "--stress") stressing = true;
+        else if (args[index] == "--accessibility") accessibility = true;
         else throw std::runtime_error("Unknown option " + args[index]);
     }
-    require(args.size() >= 5 && args.size() <= 7,
-            "Usage: cell-doctor-clap MODULE BUNDLE TRACE REPORT [--realtime] [--stress]");
+    require(args.size() >= 5 && args.size() <= 8,
+            "Usage: cell-doctor-clap MODULE BUNDLE TRACE REPORT [--realtime] [--stress] [--accessibility]");
     const auto bytes = cell::files::readBounded(std::filesystem::path(reinterpret_cast<const char8_t*>(args[3].c_str())), maxBytes);
     Reader in(bytes);
     verifySignature(in);
@@ -724,6 +725,21 @@ int run(std::span<const std::string> args) try {
     Replay replay(realtime, bytes.size());
     replay.capture = stressing;
     replay.open(args[1], args[2].c_str(), id);
+    // Audit a fresh offscreen editor before the replay changes any state.
+    std::string accessibilityJson;
+    bool accessibilityFailed = false;
+    if (accessibility) {
+        if (const auto* probe = replay.extension<AccessibilityProbe>(accessibilityExtension)) {
+            std::vector<char> buffer(probe->audit(replay.plugin, nullptr, 0) + 1u);
+            probe->audit(replay.plugin, buffer.data(), std::uint32_t(buffer.size()));
+            accessibilityJson = buffer.data();
+            accessibilityFailed = accessibilityJson.find("\"errors\": 0,") == std::string::npos;
+            std::cout << "Accessibility: " << accessibilityJson << '\n';
+        } else {
+            accessibilityJson = "null";
+            std::cout << "Accessibility: the plug-in has no native Cell editor to audit\n";
+        }
+    }
     std::string failure;
     try { replay.replay(in); }
     catch (const std::exception& error) { failure = error.what(); }
@@ -758,6 +774,7 @@ int run(std::span<const std::string> args) try {
         guardAllocations = replay.guard->count(replay.plugin, 0 /* allocation */);
     }
     replay.profile.write(report, replay.probe != nullptr, guardJson, guardAllocations);
+    if (accessibility) report << ",\n  \"accessibility\": " << accessibilityJson;
     if (!guardJson.empty()) std::cout << "Real-time guard: " << guardJson << '\n';
     bool stressFailed = false;
     if (stressing && failure.empty()) {
@@ -811,6 +828,7 @@ int run(std::span<const std::string> args) try {
     require(bool(report), "Could not write the CLAP replay report");
     if (!failure.empty()) throw std::runtime_error(failure);
     if (stressFailed) throw std::runtime_error("A stress replay failed (see \"stress\" in the report)");
+    if (accessibilityFailed) throw std::runtime_error("The accessibility audit found errors (see \"accessibility\" in the report)");
     std::cout << "Completed " << replay.callbacks << " CLAP process callbacks\n";
     return 0;
 } catch (const std::exception& error) {

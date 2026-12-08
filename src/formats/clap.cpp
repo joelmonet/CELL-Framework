@@ -20,6 +20,7 @@
 #endif
 #if CELL_HAS_UI
 #include <cell/ui.hpp>
+#include <cell/ui_accessibility_audit.hpp>
 #endif
 #if defined(CELL_CLAP_WEB_EDITOR)
 #include <cell/webview.hpp>
@@ -1592,6 +1593,28 @@ const void* CLAP_ABI extension(const clap_plugin_t*,const char* id) {
         [](const clap_plugin_t*, std::uint32_t checks) { cell::realtime::enable(checks); }
     };
     if (!std::strcmp(id, clap_trace::realtimeGuardExtension) && cell::realtime::hooksInstalled()) return &guardProbe;
+#if CELL_HAS_UI && !defined(CELL_CLAP_WEB_EDITOR)
+    // Doctor audits a fresh, offscreen instance of the native editor.
+    static const clap_trace::AccessibilityProbe accessibilityProbe{
+        [](const clap_plugin_t* p, char* buffer, std::uint32_t capacity) -> std::uint32_t {
+            std::string json;
+            try {
+                auto editor = cell::plugin::createEditor(Instance::get(p).engine);
+                json = editor ? cell::ui::auditAccessibility(*editor).json() : std::string("null");
+            } catch (const std::exception& error) {
+                json = std::string("{\"error\": \"") + error.what() + "\"}";
+                for (auto& c : json) if (c == '\n') c = ' ';
+            }
+            if (buffer && capacity) {
+                const auto count = std::min<std::size_t>(json.size(), capacity - 1);
+                std::memcpy(buffer, json.data(), count);
+                buffer[count] = 0;
+            }
+            return std::uint32_t(json.size());
+        }
+    };
+    if (!std::strcmp(id, clap_trace::accessibilityExtension)) return &accessibilityProbe;
+#endif
 #if defined(CELL_CLAP_DOCTOR_ALLOCATIONS)
     static const clap_trace::AllocationProbe allocationProbe{
         [](const clap_plugin_t* p, bool enabled) {

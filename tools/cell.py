@@ -597,6 +597,8 @@ def replay_clap(args, bundle, module, report_dir):
         command.append("--realtime")
     if args.stress:
         command.append("--stress")
+    if args.accessibility:
+        command.append("--accessibility")
     stage = run_stage("replay-clap", command, report_dir, timeout=args.replay_timeout, env=trace_environment())
     stage.update(artifact=str(bundle), trace=str(trace))
     if summary.is_file():
@@ -634,7 +636,7 @@ def doctor(args):
         raise ValueError("Recording options require --record")
     if args.host_arg and not args.record_host:
         raise ValueError("--host-arg requires --record-host")
-    if (args.realtime or args.stress or args.replay_host) and not args.replay:
+    if (args.realtime or args.stress or args.accessibility or args.replay_host) and not args.replay:
         raise ValueError("Replay options require --replay")
     if args.replay_timeout < 1:
         raise ValueError("Replay timeout must be positive")
@@ -830,6 +832,8 @@ def main():
     check.add_argument("--plugin-id", help="Record only this CLAP ID (defaults to the generated project ID)")
     check.add_argument("--record-audio", action="store_true", help="Include float audio inputs in the trace")
     check.add_argument("--realtime", action="store_true", help="Pace CLAP replay and report real-time measurements")
+    check.add_argument("--accessibility", action="store_true",
+                       help="Audit the native editor for screen-reader and keyboard access (needs --replay)")
     check.add_argument("--stress", action="store_true",
                        help="Also replay with split blocks, other sample rates and random automation, and compare")
     check.add_argument("--replay-host", help="Path to the Cell SDK's cell-doctor-clap executable")

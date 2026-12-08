@@ -77,6 +77,14 @@ comes from it. The older allocation-only probe remains available with
 `-DCELL_PROJECT_DOCTOR_ALLOCATIONS=ON` or `CLAP_DOCTOR_ALLOCATIONS`, but not
 together with the guard.
 
+## Audit accessibility
+
+`--accessibility` creates a fresh instance of the plug-in's native Cell
+editor offscreen, before the replay, and adds the
+[accessibility audit](ACCESSIBILITY.md#audit-an-editor) to the report.
+Errors fail the run. It needs no display, and plug-ins with a WebView
+editor report `null`.
+
 ## Stress the recording
 
 `--stress` replays the same recording again in fresh plug-in instances under
