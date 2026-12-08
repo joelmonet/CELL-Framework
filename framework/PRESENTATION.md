@@ -1,0 +1,103 @@
+# Native window presentation
+
+Cell's Canvas draws every editor with Blend2D into a `Surface`. Presentation
+is the step after that: getting changed pixels from the Surface onto the
+screen. Native windows (`cell::ui::Window`) use the platform's GPU for it
+and fall back to the system's software path automatically.
+
+| Platform | GPU presenter | Software fallback |
+| --- | --- | --- |
+| Windows 8+ | Direct3D 11, flip-model DXGI swap chain | GDI |
+| macOS | Metal (`CAMetalLayer`) | CoreGraphics (`drawRect`) |
+| Linux / X11 | OpenGL through GLX | X11 images |
+
+Rasterization stays on the CPU. Drawing is the same in every mode, and
+GPU and software output are pixel-identical. The GPU part is moving and
+compositing the frame. A GPU vector backend for Canvas would be a separate
+project.
+
+## Partial repaint
+
+Windows track dirty regions in device pixels. An editor can repaint and
+present part of itself:
+
+```cpp
+// From tick(): animate a meter without repainting the editor.
+bool tick() override {
+    if (meterChanged()) invalidateRegion(meterBounds);  // logical coordinates
+    return false;  // true still means "repaint everything"
+}
+```
+
+`invalidateRegion` falls back to a full `invalidate()` where a window cannot
+track regions. Each partial frame calls `Editor::paint` with the editor's full
+logical bounds and a canvas clipped to the dirty rectangles, so layout code
+needs no changes. Dirty rectangles are expanded by a pixel to cover
+antialiasing. At most eight are kept, and nearby ones are merged; dense
+updates are painted as a single bounding rectangle. Partial and full
+repaints produce identical pixels (`cell_ui_presentation` checks this at
+scales 1, 1.5 and 2).
+
+Partial repaint only helps editors that paint opaquely. An editor that
+draws translucent layers over the previous frame without first painting
+its background behaves the same as with a full repaint today.
+
+## Choosing and observing the backend
+
+```cpp
+cell::ui::Window window(editor);
+window.setPresentation(cell::ui::WindowPresentation::automatic);  // default
+window.open(parent, width, height);
+const auto stats = window.presentationStats();
+// stats.backend: e.g. "Direct3D 11 (NVIDIA ...)", "Metal (Apple M2)",
+//                "OpenGL (GLX, Mesa ...)" or a software name
+// stats.gpu, stats.fallbackReason, frames, partialFrames,
+// lastPresentedPixels, last/worst paint and present milliseconds
+```
+
+- `automatic` uses the GPU presenter when it can be created and the
+  software path otherwise.
+- `gpu` behaves the same, but records the fallback as a requested-GPU failure.
+- `software` never touches the GPU.
+- Setting the environment variable `CELL_UI_PRESENTER=software` (or `gpu`)
+  overrides the product's choice, so a user can get past a GPU driver
+  problem without a rebuild.
+
+If a GPU presenter fails after it starts (a removed device, a vanished
+drawable, a driver error), that window switches to the software path for
+the rest of its life and records why. The editor is never left blank.
+
+## Host safety
+
+- **No new link dependencies.** d3d11.dll, libGL.so.1 and Metal are loaded
+  or linked only by Cell's UI target; libGL and d3d11 are opened at runtime
+  and never unloaded.
+- **The host's GUI thread never waits on the display.** Vsync is off
+  (`Present(0)`, `glXSwapInterval 0`, `displaySyncEnabled = NO`), and
+  Direct3D's frame latency is one. Cell already paces frames with its own
+  timer.
+- **Host GL state is preserved.** The GLX presenter restores whatever GL
+  context, drawables and display the host had current.
+- **X11 errors stay local.** A temporary error handler is installed only
+  around GLX calls. Errors for other connections pass to the host's
+  handler, and the previous handler is restored before returning.
+- **Embedded visuals.** The GLX configuration always matches the visual
+  the host gave the editor window, including 32-bit ARGB hosts.
+- Alt+Enter is never taken by DXGI. Layer animations are disabled on
+  macOS host resizes.
+
+## Validation status
+
+- Linux: tested under Xvfb with Mesa llvmpipe. Both presenters are read
+  back from the screen and match the surface exactly, in RGB and ARGB32
+  host windows, for full and partial frames. llvmpipe is software OpenGL,
+  so its timings say nothing about real GPU performance.
+- Windows: type-checked against the Windows SDK headers. The `windows-ui`
+  CI job builds it with MSVC and checks the Direct3D frame texture
+  pixel for pixel on windows-2022.
+- macOS: the `macos-ui` CI job (Apple silicon and Intel) is the first
+  build. It checks the Metal frame texture pixel for pixel, and the
+  window's backend and partial frames.
+- Not yet: real DAW hosts, hybrid-GPU laptops, remote desktop sessions,
+  Wayland (XWayland uses the X11 path), and measured CPU savings in
+  products.

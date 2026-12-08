@@ -205,6 +205,7 @@ FILES = {
     'src/ui/presenter_d3d11.hpp', 'src/ui/presenter_d3d11.cpp', 'src/ui/uia_bridge.hpp', 'src/ui/uia_bridge.cpp', 'tests/windows_accessibility_tests.cpp',
     'src/ui/presenter_metal.hpp', 'src/ui/presenter_metal.mm', 'tests/macos_native_ui_tests.mm',
     'src/ui/atspi_bridge.hpp', 'src/ui/atspi_bridge.cpp', 'src/ui/dbus_runtime.hpp', 'src/ui/dbus_runtime.cpp', 'tests/atspi_tests.cpp',
+    'framework/PRESENTATION.md', 'framework/ACCESSIBILITY.md',
     'tests/instrument_controller_tests.cpp', 'tests/ui_scaling_tests.cpp',
     'tests/ui_theme_tests.cpp', 'tests/ui_skin_scene_tests.cpp', 'src/ui/skin_scene.cpp',
     'examples/native_theme_editor/skin_preview.cpp', 'framework/VISUAL-SKINS.md',

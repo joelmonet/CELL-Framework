@@ -126,7 +126,9 @@ int WidgetHost::pointerCursor()const noexcept{auto&c=impl_->context;auto*target=
 void WidgetHost::visibility(bool visible){::cell::ControlScope control;auto lifetime=impl_;auto&c=lifetime->context;c.visible=visible;if(!visible)cancelInput();if(c.root)c.root->setVisible(visible);if(c.host)Editor::visibility(visible);}
 Point<double>WidgetHost::mousePosition()const noexcept{return {impl_->context.mouse.x,impl_->context.mouse.y};}
 void WidgetHost::setScreenOrigin(Point<int>p){impl_->context.screen=p;}
-void WidgetHost::invalidateArea(Rectangle<int>){impl_->context.invalidate();}
+// A native window that tracks dirty regions repaints and presents only this
+// area; anywhere else it is a full repaint, as before.
+void WidgetHost::invalidateArea(Rectangle<int>area){if(Editor::invalidateArea&&!area.isEmpty())Editor::invalidateArea({double(area.getX()),double(area.getY()),double(area.getWidth()),double(area.getHeight())});else impl_->context.invalidate();}
 void WidgetHost::showOverlay(std::unique_ptr<Component>panel){auto lifetime=impl_;auto&c=lifetime->context;dismissOverlay();if(!panel||!c.root)return;c.beforeOverlay=c.focused;c.overlay=std::move(panel);c.root->addAndMakeVisible(*c.overlay);c.overlay->toFront(true);c.invalidate();}
 void WidgetHost::dismissOverlay(){auto lifetime=impl_;auto&c=lifetime->context;if(!c.overlay)return;auto closing=std::shared_ptr<Component>(std::move(c.overlay));if(auto*p=closing->getParentComponent())p->removeChildComponent(closing.get());if(c.beforeOverlay)c.beforeOverlay->grabKeyboardFocus();c.beforeOverlay=nullptr;Timer::callAfterDelay(0,[closing]{});c.invalidate();}
 }

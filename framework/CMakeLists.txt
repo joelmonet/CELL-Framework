@@ -800,6 +800,14 @@ if(CELL_SDK_TESTS)
     if(CELL_SDK_ARA_SOURCE)
         target_link_libraries(cell_public_header_checks PRIVATE Cell::ARASource)
     endif()
+    # Tests that map native windows on one shared display read pixels back
+    # from the screen; running two at once lets one window cover another.
+    foreach(display_test cell_native_x11_window cell_x11_visual cell_widget_window cell_ui_scaling_native
+            cell_ui_presentation cell_atspi cell_windows_surface_presentation cell_windows_accessibility cell_macos_native_ui)
+        if(TEST ${display_test})
+            set_tests_properties(${display_test} PROPERTIES RESOURCE_LOCK cell_native_display)
+        endif()
+    endforeach()
 endif()
 
 set(CELL_SDK_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/Cell")

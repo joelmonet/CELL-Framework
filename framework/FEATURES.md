@@ -258,7 +258,7 @@ Contract: [UI-STANDARDS.md](UI-STANDARDS.md).
 
 **Targets:** optional UI; several header-only contracts.
 
-Semantic palette/layout/control geometry, button/knob drawing, unit parsing/numeric entry, owned gestures, dominant-axis rotary motion, fractional value drags, focus/accessibility metadata and viewport-follow resizing. Native screen-reader providers remain work.
+Semantic palette/layout/control geometry, button/knob drawing, unit parsing/numeric entry, owned gestures, dominant-axis rotary motion, fractional value drags, focus/accessibility metadata and viewport-follow resizing. Native windows expose that metadata to screen readers through UI Automation, NSAccessibility and AT-SPI ([ACCESSIBILITY.md](ACCESSIBILITY.md)).
 
 **Public APIs:** [`ui_components.hpp`](../include/cell/ui_components.hpp), [`ui_interaction.hpp`](../include/cell/ui_interaction.hpp), [`ui_values.hpp`](../include/cell/ui_values.hpp), [`scroll_viewport.hpp`](../include/cell/scroll_viewport.hpp).
 
@@ -358,7 +358,11 @@ features. Third-party library importers in a product are not universal SDK
 format support. Modern Kontakt library playback and complete KSP behavior are
 not supplied.
 
-GUI GPU rendering, native accessibility providers, broad host/platform
-qualification and complete ARA document integration remain development work.
+Native windows present through Direct3D 11, Metal or OpenGL with partial
+repaint ([PRESENTATION.md](PRESENTATION.md)); Canvas rasterization itself stays on
+the CPU. Native accessibility providers exist for all three desktop platforms
+([ACCESSIBILITY.md](ACCESSIBILITY.md)) but are not yet qualified with screen
+readers in DAW hosts. Broad host/platform qualification and complete ARA
+document integration remain development work.
 The WebView module is an optional system browser, not an original browser engine
 or a substitute for a native GPU Canvas backend.

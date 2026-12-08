@@ -27,6 +27,8 @@ commercial licenses.
 | Optional visual analysis that expires when polling stops | [ANALYSIS-LEASE.md](ANALYSIS-LEASE.md) |
 | Native controls, graph gestures, menus and layout standards | [UI-STANDARDS.md](UI-STANDARDS.md), [INTERACTIONS.md](INTERACTIONS.md) |
 | Shadows, glows, blur and cached layers | [GRAPHICS-EFFECTS.md](GRAPHICS-EFFECTS.md) |
+| GPU presentation, partial repaint and frame statistics | [PRESENTATION.md](PRESENTATION.md) |
+| Screen readers: UI Automation, NSAccessibility, AT-SPI | [ACCESSIBILITY.md](ACCESSIBILITY.md) |
 | Format adapters and remaining qualification gates | [wrappers.json](wrappers.json) |
 | Build the AAX Native reference effect | [AAX.md](AAX.md) |
 | Cross-compile and embed Cell on Android | [ANDROID.md](ANDROID.md) |
