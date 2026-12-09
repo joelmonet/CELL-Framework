@@ -99,9 +99,21 @@ add_library(cell::hosting ALIAS cell_hosting)
 set_target_properties(cell_hosting PROPERTIES EXPORT_NAME Hosting POSITION_INDEPENDENT_CODE ON)
 target_include_directories(cell_hosting PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/third_party/clap/include")
 target_link_libraries(cell_hosting PUBLIC cell_core PRIVATE ${CMAKE_DL_LIBS})
+# Licensing and activation: Ed25519-signed license tokens, no dependencies.
+add_library(cell_licensing STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/licensing/licensing.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/licensing/ed25519.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/licensing/sha512.cpp")
+add_library(Cell::Licensing ALIAS cell_licensing)
+set_target_properties(cell_licensing PROPERTIES EXPORT_NAME Licensing POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(cell_licensing PUBLIC cell_core)
+if(WIN32)
+    target_link_libraries(cell_licensing PRIVATE advapi32)
+endif()
+add_executable(cell-license "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/license_tool.cpp")
+target_link_libraries(cell-license PRIVATE cell_licensing)
+install(TARGETS cell-license RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 include("${CMAKE_CURRENT_LIST_DIR}/cmake/CellGraphics.cmake")
 cell_add_graphics("${CELL_FRAMEWORK_SOURCE_ROOT}")
-set(CELL_SDK_EXPORTS cell_core cell_audio_files cell_dsp cell_wrappers cell_graphics cell_hosting)
+set(CELL_SDK_EXPORTS cell_core cell_audio_files cell_dsp cell_wrappers cell_graphics cell_hosting cell_licensing)
 # Real-time guard hooks: an object library, so linking it always installs
 # the hooks (a static archive member could be dropped). Products add it to
 # checking builds only, with cell_enable_realtime_guard(<target>).
@@ -827,6 +839,10 @@ if(CELL_SDK_TESTS)
     add_dependencies(cell_hot_reload_tests cell_hot_module_half cell_hot_module_quarter cell_hot_module_bad)
     add_test(NAME cell_hot_reload COMMAND cell_hot_reload_tests "$<TARGET_FILE:cell_hot_module_half>" "$<TARGET_FILE:cell_hot_module_quarter>"
         "$<TARGET_FILE:cell_hot_module_bad>" "${CELL_FRAMEWORK_SOURCE_ROOT}/README.md")
+    add_executable(cell_licensing_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/licensing_tests.cpp")
+    target_include_directories(cell_licensing_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/licensing")
+    target_link_libraries(cell_licensing_tests PRIVATE Cell::Licensing)
+    add_test(NAME cell_licensing COMMAND cell_licensing_tests)
     add_executable(cell_loudness_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/loudness_tests.cpp")
     target_link_libraries(cell_loudness_tests PRIVATE Cell::DSP)
     add_test(NAME cell_loudness COMMAND cell_loudness_tests)
