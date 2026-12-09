@@ -375,10 +375,10 @@ const frame = {
             name: "Base",
             colors: {accent: "#445566"},
             materials: {
-                face: {fill: "accent", asset: "metal", slices: {insets:[4, 6, 4, 6], edges:"tile", transparentCenter:true}},
+                face: {fill: "accent", asset: "metal", slices: {insets:[4, 6, 4, 6], source:[8, 12, 8, 12], edges:"tile", transparentCenter:true}},
                 rim: {gradient:{kind:"conic", stops:[{at:0,color:"accent"},{at:.25,color:"#ffffff",opacity:.4},{at:1,color:"shadow"}]},
                     corners:[1, 3, 5, 7], borders:[{color:"accent",width:1},{color:"shadow",width:2}]},
-                mild: {fill: "surface", texture:{asset:"metal",fit:"tile",opacity:.5,blend:"multiply"}}
+                mild: {fill: "surface", gradient: null, texture:{asset:"metal",fit:"tile",opacity:.5,blend:"multiply"}}
             },
             components: {dial: {kind:"knob",layers:{background:"mild",face:"face",track:"rim"}}},
             defaults:{knob:"dial"}
@@ -406,6 +406,7 @@ assert.equal(sources.sources.background, "Theme default in Base");
 assert.equal(sources.sources.face, "Local override");
 const baseLook = model.resolveAppearance({...customized, visualOverrides:undefined}, inherited);
 assert.equal(baseLook.layers.face.slices.edges, "tile");
+assert.deepEqual(baseLook.layers.face.slices.source, [8, 12, 8, 12]);
 assert.equal(baseLook.layers.face.borders[0].width, 2);
 const savedOverrides = model.readProject(model.serialize([customized], panelTheme, null, undefined, inherited));
 assert.equal(savedOverrides.controls[0].visualOverrides.layers.track, null);

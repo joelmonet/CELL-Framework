@@ -632,7 +632,7 @@ const CellDesignerModel = (() => {
         if (value.finish !== undefined) result.finish = choices(value.finish, ["matte", "satin", "polished"]);
         if (value.slices !== undefined) {
             const slices = value.slices;
-            objectEntries(slices, 5);
+            objectEntries(slices, 6);
             if (!value.asset || slices.insets === undefined) appearanceError("slices require artwork and four insets");
             if (slices.transparentCenter !== undefined && typeof slices.transparentCenter !== "boolean")
                 appearanceError("invalid transparent center flag");
@@ -641,6 +641,8 @@ const CellDesignerModel = (() => {
                 edges: choices(slices.edges, ["stretch", "tile"], "stretch"),
                 center: choices(slices.center, ["stretch", "tile"], "stretch"),
                 transparentCenter: Boolean(slices.transparentCenter)};
+            // Artwork-pixel insets for high-density assets (2x art: twice the logical insets).
+            if (slices.source !== undefined) result.slices.source = numbers(slices.source, 4, 0, 512);
         }
         return result;
     }
@@ -855,6 +857,9 @@ const CellDesignerModel = (() => {
             else if (typeof value === "object" && !Array.isArray(value) &&
                 merged.get(key) && typeof merged.get(key) === "object" && !Array.isArray(merged.get(key)))
                 merged.set(key, mergeAppearance(merged.get(key), value));
+            // A null removes an inherited value; with nothing inherited it simply
+            // means "not set", as the theme-pack schema allows at any depth.
+            else if (typeof value === "object" && !Array.isArray(value)) merged.set(key, mergeAppearance(undefined, value));
             else merged.set(key, value);
         }
         return Object.fromEntries(merged);
@@ -1337,7 +1342,7 @@ const CellDesignerModel = (() => {
         for (const material of materials) {
             if (!material.slices) continue;
             const [x, y] = sourceScales[material.asset];
-            material.slices.source = material.slices.insets.map((inset, i) => inset * (i % 2 ? x : y));
+            material.slices.source = (material.slices.source ?? material.slices.insets).map((inset, i) => inset * (i % 2 ? x : y));
         }
         return JSON.stringify({schema: "cell.ui-skin-scene.v1", width, height, colors, ...Object.fromEntries(assetIds),
             materials, assets, controls: instances.sort((a, b) => a.rank - b.rank)}, null, 2) + "\n";

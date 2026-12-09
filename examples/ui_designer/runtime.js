@@ -1714,7 +1714,7 @@ main[data-layout=phone] .meter-face{min-height:62px}
             backgrounds.push([base, "normal"]);
             const corners = m.corners ?? [m.radius, m.radius, m.radius, m.radius];
             const borderImage = m.slices && m.asset ?
-                `border-image:${image(m.asset)} ${m.slices.insets.join(" ")}${m.slices.transparentCenter ? "" : " fill"} / ${m.slices.insets.map(x => x + "px").join(" ")} ${m.slices.edges === "tile" ? "repeat" : "stretch"};` : "border-image:none;";
+                `border-image:${image(m.asset)} ${(m.slices.source ?? m.slices.insets).join(" ")}${m.slices.transparentCenter ? "" : " fill"} / ${m.slices.insets.map(x => x + "px").join(" ")} ${m.slices.edges === "tile" ? "repeat" : "stretch"};` : "border-image:none;";
             return `background:${backgrounds.map(entry => entry[0]).join(",")};background-blend-mode:${backgrounds.map(entry => entry[1]).join(",")};` +
                 `border-radius:${m.shape === "ellipse" ? "50%" : corners.map(radius => radius + "px").join(" ")};box-shadow:${shadows.join(",") || "none"};` +
                 borderImage + (m.mask ? `mask:${image(m.mask)} center/100% 100% no-repeat;` : "mask:none;") +

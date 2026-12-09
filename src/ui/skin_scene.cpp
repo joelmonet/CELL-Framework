@@ -583,7 +583,7 @@ struct Scene::Impl {
             const auto minimum = numbers<2>(slices["minimum"], 0, 4096);
             const auto logical = numbers<4>(slices["insets"], 0, 128);
             const auto source =
-                slices["source"].isNull() ? logical : numbers<4>(slices["source"], 0, 128);
+                slices["source"].isNull() ? logical : numbers<4>(slices["source"], 0, 512);
             const auto* transparent = slices["transparentCenter"].boolean();
             m.slices = ArtworkSlices{source,
                                      logical,

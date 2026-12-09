@@ -229,6 +229,13 @@
                   "maxItems": 4,
                   "items": {"type": "number", "minimum": 0, "maximum": 128}
                 },
+                "source": {
+                  "description": "Artwork-pixel insets for high-density assets (2x artwork uses twice the logical insets). Defaults to insets.",
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {"type": "number", "minimum": 0, "maximum": 512}
+                },
                 "minimum": {
                   "type": "array",
                   "minItems": 2,
