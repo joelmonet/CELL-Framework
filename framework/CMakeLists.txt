@@ -812,6 +812,9 @@ if(CELL_SDK_TESTS)
     if(TARGET cell_sdk_gain_smoke)
         add_test(NAME cell_sdk_gain_smoke COMMAND cell_sdk_gain_smoke)
     endif()
+    add_executable(cell_loudness_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/loudness_tests.cpp")
+    target_link_libraries(cell_loudness_tests PRIVATE Cell::DSP)
+    add_test(NAME cell_loudness COMMAND cell_loudness_tests)
     # Plug-in hosting: a CLAP plug-in built from the gain example (with its
     # native editor when the UI is built), loaded by Cell::Hosting.
     add_library(cell_host_test_gain STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_gain/processor.cpp")
