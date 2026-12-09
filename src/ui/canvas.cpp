@@ -329,6 +329,9 @@ void Surface::resize(int width,int height) {
     if(width==impl_->image.width()&&height==impl_->image.height())return;
     if(impl_->painting)throw std::logic_error("Cannot resize a surface during painting");
     if(impl_->image.create(width,height,BL_FORMAT_PRGB32)!=BL_SUCCESS) throw std::runtime_error("surface allocation failed");
+    // New pixel memory is uninitialised: start transparent so partial paints,
+    // baked artwork and cached layers never show stale heap contents.
+    {BLContext clear(impl_->image);clear.clear_all();clear.end();}
     impl_->image.get_data(&impl_->data);
 }
 void Surface::setPixels(std::span<const std::uint32_t> pixels,int width,int height){

@@ -317,12 +317,32 @@ void nativeWindow() {
     XCloseDisplay(display);
 }
 #endif
+
+// A freshly sized surface is transparent, including after its memory was
+// previously painted and released (baked artwork relies on this).
+void freshSurfacesAreTransparent() {
+    for (int round = 0; round < 3; ++round) {
+        {
+            cell::ui::Surface dirty;
+            dirty.resize(96, 64);
+            dirty.render([](cell::ui::Canvas& c) { c.fill({0, 0, 96, 64}, cell::ui::Color(0xffff00ff)); });
+        }
+        cell::ui::Surface fresh;
+        fresh.resize(96, 64);
+        for (int y = 0; y < 64; ++y) {
+            const auto* row = reinterpret_cast<const std::uint32_t*>(static_cast<const std::uint8_t*>(fresh.pixels()) + y * fresh.stride());
+            for (int x = 0; x < 96; ++x)
+                if (row[x] != 0) throw std::runtime_error("resized surface exposed stale pixels");
+        }
+    }
+}
 } // namespace
 
 int main() {
     try {
         for (double scale : {1., 1.5, 2.}) compositing(scale);
         widgetLayers();
+        freshSurfacesAreTransparent();
         std::cout << "PASS compositing: layer-only refreshes, repaints under layers, overlap, moves and removal match a full render at 1x, 1.5x and 2x\n";
 #if defined(__linux__)
         nativeWindow();
