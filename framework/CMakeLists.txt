@@ -31,6 +31,7 @@ add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/midi_devices.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/pitch_detection.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/memory.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/midi_tools.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/plugin.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/realtime_guard.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/hot_reload.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
@@ -812,6 +813,20 @@ if(CELL_SDK_TESTS)
     if(TARGET cell_sdk_gain_smoke)
         add_test(NAME cell_sdk_gain_smoke COMMAND cell_sdk_gain_smoke)
     endif()
+    # DSP hot reload: the same module source built as three libraries.
+    foreach(variant IN ITEMS half quarter bad)
+        add_library(cell_hot_module_${variant} MODULE "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/hot_reload_module.cpp")
+        target_link_libraries(cell_hot_module_${variant} PRIVATE Cell::Core)
+        set_target_properties(cell_hot_module_${variant} PROPERTIES PREFIX "" OUTPUT_NAME "hot_dsp_${variant}" CXX_VISIBILITY_PRESET hidden)
+    endforeach()
+    target_compile_definitions(cell_hot_module_half PRIVATE HOT_GAIN=0.5)
+    target_compile_definitions(cell_hot_module_quarter PRIVATE HOT_GAIN=0.25)
+    target_compile_definitions(cell_hot_module_bad PRIVATE HOT_GAIN=1 HOT_BAD_ABI=1)
+    add_executable(cell_hot_reload_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/hot_reload_tests.cpp")
+    target_link_libraries(cell_hot_reload_tests PRIVATE Cell::Core Threads::Threads)
+    add_dependencies(cell_hot_reload_tests cell_hot_module_half cell_hot_module_quarter cell_hot_module_bad)
+    add_test(NAME cell_hot_reload COMMAND cell_hot_reload_tests "$<TARGET_FILE:cell_hot_module_half>" "$<TARGET_FILE:cell_hot_module_quarter>"
+        "$<TARGET_FILE:cell_hot_module_bad>" "${CELL_FRAMEWORK_SOURCE_ROOT}/README.md")
     add_executable(cell_loudness_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/loudness_tests.cpp")
     target_link_libraries(cell_loudness_tests PRIVATE Cell::DSP)
     add_test(NAME cell_loudness COMMAND cell_loudness_tests)

@@ -944,6 +944,25 @@ endfunction()
 # example: if(MYPLUGIN_CHECK_REALTIME) cell_enable_realtime_guard(MyPlugin_CLAP) endif()
 # The guard reports allocation, locks, waits and sleeps on the audio thread
 # (see REALTIME-GUARD.md). Leave it out of release builds.
+# DSP hot reload for development builds (see HOT-RELOAD.md).
+#   cell_add_hot_reload(<processor target> SOURCES <dsp sources...> [LINK <libraries...>])
+# Builds the sources as a loadable module next to the product and defines
+# CELL_HOT_RELOAD=1 and CELL_HOT_RELOAD_LIBRARY (the module's path) for
+# <processor target>, whose createProcessor() can then return a
+# cell::HotReloadProcessor. Rebuild the module target while the host runs.
+function(cell_add_hot_reload target)
+    cmake_parse_arguments(ARG "" "" "SOURCES;LINK" ${ARGN})
+    if(NOT ARG_SOURCES)
+        message(FATAL_ERROR "cell_add_hot_reload(${target}) needs SOURCES")
+    endif()
+    set(module "${target}_hot_dsp")
+    add_library(${module} MODULE ${ARG_SOURCES})
+    target_link_libraries(${module} PRIVATE Cell::Core ${ARG_LINK})
+    set_target_properties(${module} PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    target_compile_definitions(${target} PRIVATE CELL_HOT_RELOAD=1 "CELL_HOT_RELOAD_LIBRARY=\"$<TARGET_FILE:${module}>\"")
+    add_dependencies(${target} ${module})
+endfunction()
+
 function(cell_enable_realtime_guard target)
     if(NOT TARGET Cell::RealtimeGuard)
         message(FATAL_ERROR "cell_enable_realtime_guard: Cell::RealtimeGuard is not available in this SDK build")
