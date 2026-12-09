@@ -287,7 +287,9 @@ int main() {
         std::string error;
         auto context = uid::GlxContext::offscreen(nullptr, error);
         if (!context) { std::cout << "SKIP GPU canvas: " << error << '\n'; return 0; }
-        uid::GpuRenderer renderer(context->functions());
+        // Destroyed before its context: it frees GL objects in that context.
+        auto ownedRenderer = std::make_unique<uid::GpuRenderer>(context->functions());
+        auto& renderer = *ownedRenderer;
         need(renderer.ready(), "renderer: " + renderer.error());
         std::cout << "INFO OpenGL renderer: " << renderer.renderer() << '\n';
         const char* out = std::getenv("CELL_GPU_CANVAS_OUT");
@@ -319,6 +321,7 @@ int main() {
         }
         galleryEditor(renderer, out, failed);
         blendModes(renderer);
+        ownedRenderer.reset();
         context.reset();
         gpuCanvasWindow();
         return failed ? 1 : 0;

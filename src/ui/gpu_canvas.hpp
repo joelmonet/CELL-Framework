@@ -66,7 +66,7 @@ public:
 private:
     bool build();
     gl::Uint program(const char* vertex, const char* fragment);
-    const gl::Functions& gl_;
+    const gl::Functions gl_;  // a copy: the renderer may outlive its creator's table
     bool ready_{};
     std::string error_, rendererName_;
     int width_{}, height_{};

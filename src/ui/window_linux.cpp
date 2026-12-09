@@ -105,7 +105,9 @@ struct Window::Impl {
     // canvas straight into an OpenGL framebuffer, then blitted to the window.
     // Top-level windows in a Wayland session (see window_wayland.hpp).
     std::unique_ptr<detail::WaylandWindow> wayland;
-    struct GpuCanvas{std::unique_ptr<detail::GlxContext> context;std::unique_ptr<detail::GpuRenderer> renderer;};
+    struct GpuCanvas{std::unique_ptr<detail::GlxContext> context;std::unique_ptr<detail::GpuRenderer> renderer;
+        // The renderer frees its GL objects in its own context.
+        ~GpuCanvas(){if(context&&renderer)context->makeCurrent();renderer.reset();}};
     std::unique_ptr<GpuCanvas> gpuCanvas;
     bool startGpuCanvas(){
         const char* requested=std::getenv("CELL_UI_CANVAS");if(!requested||std::strcmp(requested,"gpu")!=0)return false;
