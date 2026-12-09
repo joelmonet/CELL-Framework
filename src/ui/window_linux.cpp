@@ -6,6 +6,7 @@
 #include "atspi_bridge.hpp"
 #include "accessibility.hpp"
 #include "gl_context_linux.hpp"
+#include "window_wayland.hpp"
 #include "gpu_canvas.hpp"
 #include "draw_target.hpp"
 #include "x11_checked.hpp"
@@ -102,6 +103,8 @@ struct Window::Impl {
     }
     // Experimental (CELL_UI_CANVAS=gpu): the editor is drawn by the GPU
     // canvas straight into an OpenGL framebuffer, then blitted to the window.
+    // Top-level windows in a Wayland session (see window_wayland.hpp).
+    std::unique_ptr<detail::WaylandWindow> wayland;
     struct GpuCanvas{std::unique_ptr<detail::GlxContext> context;std::unique_ptr<detail::GpuRenderer> renderer;};
     std::unique_ptr<GpuCanvas> gpuCanvas;
     bool startGpuCanvas(){
@@ -289,7 +292,15 @@ struct Window::Impl {
 Window::Window(Editor& e):impl_(std::make_shared<Impl>(e)){}
 Window::~Window(){impl_->editor.nativeWindowHandle=0;impl_->alive=false;impl_->editor.invalidate={};impl_->editor.invalidateArea={};impl_->close();}
 bool Window::open(std::uintptr_t parent,int width,int height) {
-    auto lifetime=impl_;auto& p=*lifetime;if(p.handle||width<1||height<1||width>8192||height>8192)return false;
+    auto lifetime=impl_;auto& p=*lifetime;if(p.handle||(p.wayland&&p.wayland->isOpen())||width<1||height<1||width>8192||height>8192)return false;
+    // Hosts embed into X11 windows; only parentless windows may use Wayland.
+    if(!parent&&detail::WaylandWindow::preferred()){
+        p.wayland=std::make_unique<detail::WaylandWindow>(p.editor);std::string reason;
+        if(p.wayland->open(width,height,reason))return true;
+        p.wayland.reset();p.stats.fallbackReason="Wayland: "+reason;
+        p.editor.invalidate=[raw=&p]{raw->dirty=true;};
+        p.editor.invalidateArea=[raw=&p](Rect area){raw->region.add(detail::devicePixels(area,raw->contentScale,raw->surface.width(),raw->surface.height()));};
+    }
     p.display=XOpenDisplay(nullptr);if(!p.display)return false;
     p.embedParent=::Window(parent);p.forwardedKeys.fill(false);p.resizeRequestSerial=0;p.resizePending=false;p.handle=checked::createWindow(p.display,parent?::Window(parent):DefaultRootWindow(p.display),unsigned(width),unsigned(height));
     if(!p.handle){p.close();return false;}
@@ -308,10 +319,12 @@ bool Window::open(std::uintptr_t parent,int width,int height) {
     p.systemSettings.forget();p.systemSettings.refresh(p.editor);
     return true;
 }
-void Window::close(){auto lifetime=impl_;if(lifetime->alive)lifetime->editor.visibility(false);lifetime->close();}
-void Window::setPosition(int x,int y){auto lifetime=impl_;auto&p=*lifetime;if(p.display&&p.handle)::cell::ui::checked::moveWindow(p.display,p.handle,x,y);}
-void Window::setSizeLimits(int minW,int minH,int maxW,int maxH){auto lifetime=impl_;auto&p=*lifetime;if(!p.display||!p.handle)return;XSizeHints hints{};hints.flags=PMinSize|PMaxSize;hints.min_width=std::max(1,minW);hints.min_height=std::max(1,minH);hints.max_width=std::max(hints.min_width,maxW);hints.max_height=std::max(hints.min_height,maxH);::cell::ui::checked::sizeHints(p.display,p.handle,&hints);}
+void Window::close(){if(impl_->wayland){impl_->wayland->close();impl_->wayland.reset();return;}auto lifetime=impl_;if(lifetime->alive)lifetime->editor.visibility(false);lifetime->close();}
+void Window::setPosition(int x,int y){if(impl_->wayland)return;  // Wayland windows do not choose their position
+auto lifetime=impl_;auto&p=*lifetime;if(p.display&&p.handle)::cell::ui::checked::moveWindow(p.display,p.handle,x,y);}
+void Window::setSizeLimits(int minW,int minH,int maxW,int maxH){if(impl_->wayland){impl_->wayland->setSizeLimits(minW,minH,maxW,maxH);return;}auto lifetime=impl_;auto&p=*lifetime;if(!p.display||!p.handle)return;XSizeHints hints{};hints.flags=PMinSize|PMaxSize;hints.min_width=std::max(1,minW);hints.min_height=std::max(1,minH);hints.max_width=std::max(hints.min_width,maxW);hints.max_height=std::max(hints.min_height,maxH);::cell::ui::checked::sizeHints(p.display,p.handle,&hints);}
 void Window::show(bool visible) {
+    if(impl_->wayland){impl_->wayland->show(visible);return;}
     auto lifetime=impl_;auto& p=*lifetime;if(!p.handle)return;
     p.requestedVisible=visible;
     if(visible)::cell::ui::checked::mapWindow(p.display,p.handle);
@@ -324,6 +337,7 @@ void Window::show(bool visible) {
     p.editor.visibility(visible);
 }
 bool Window::resize(int width,int height) {
+    if(impl_->wayland)return impl_->wayland->resize(width,height);
     auto lifetime=impl_;auto& p=*lifetime;if(!p.handle||width<1||height<1||width>8192||height>8192)return false;
     // Layout can reflect a native resize back through DocumentWindow. An
     // unchanged size needs neither another server request nor a raster change.
@@ -333,6 +347,7 @@ bool Window::resize(int width,int height) {
     p.resizeSurface(width,height);return true;
 }
 void Window::poll() {
+    if(impl_->wayland){auto lifetime=impl_;lifetime->wayland->poll();return;}
     auto lifetime=impl_;auto& p=*lifetime;if(!p.handle||!p.alive)return;
     native::pollTransfers();
     ++p.dispatchDepth;struct Dispatch{Impl&p;~Dispatch(){if(--p.dispatchDepth==0&&p.closePending)p.close();}}dispatch{p};
@@ -459,17 +474,18 @@ void Window::poll() {
         if(p.alive&&!p.closePending)for(const auto& message:p.editor.takeAnnouncements())if(p.accessibility)p.accessibility->announce(message);}
 }
 void Window::setPresentation(WindowPresentation mode){impl_->requestedPresentation=mode;}
-WindowPresentationStats Window::presentationStats()const{return impl_->stats;}
-void Window::setFrameRateLimit(double rate){auto& p=*impl_;p.pacing.limit=std::isfinite(rate)&&rate>=0?rate:60;p.pacing.record(p.stats);}
-int Window::frameInterval()const{return impl_->pacing.intervalMilliseconds();}
-bool Window::isOpen()const{return impl_->handle!=0;}
-std::uintptr_t Window::nativeHandle()const{return impl_->handle;}
+WindowPresentationStats Window::presentationStats()const{if(impl_->wayland)return impl_->wayland->presentationStats();return impl_->stats;}
+void Window::setFrameRateLimit(double rate){if(impl_->wayland)impl_->wayland->setFrameRateLimit(rate);auto& p=*impl_;p.pacing.limit=std::isfinite(rate)&&rate>=0?rate:60;p.pacing.record(p.stats);}
+int Window::frameInterval()const{if(impl_->wayland)return impl_->wayland->frameInterval();return impl_->pacing.intervalMilliseconds();}
+bool Window::isOpen()const{if(impl_->wayland)return impl_->wayland->isOpen();return impl_->handle!=0;}
+std::uintptr_t Window::nativeHandle()const{if(impl_->wayland)return impl_->wayland->nativeHandle();return impl_->handle;}
 bool Window::setContentScaleFactor(double factor){
+    if(impl_->wayland)return false;  // the compositor sets the scale
     auto lifetime=impl_;auto& p=*lifetime;if(!validContentScale(factor))return false;if(factor==p.contentScale)return true;
     p.editor.cancelInput();p.contentScale=factor;p.editor.nativeWindowScale=factor;p.dirty=true;return true;
 }
-double Window::contentScaleFactor()const noexcept{return impl_->contentScale;}
-Point Window::toNativePoint(Point point)const{return nativePoint(point,impl_->contentScale);}
+double Window::contentScaleFactor()const noexcept{if(impl_->wayland)return impl_->wayland->contentScale();return impl_->contentScale;}
+Point Window::toNativePoint(Point point)const{if(impl_->wayland)return point;return nativePoint(point,impl_->contentScale);}
 }
 
 namespace cell::ui {bool Window::beginFileDrag(std::span<const std::string>files,bool move){auto lifetime=impl_;auto&p=*lifetime;if(!p.handle||!p.alive)return false;p.releasePointer();if(native::beginFileDrag(p.handle,files,move)){p.editor.cancelInput();return true;}return false;}}

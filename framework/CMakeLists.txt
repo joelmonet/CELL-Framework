@@ -215,7 +215,9 @@ if(CELL_SDK_UI)
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/dbus_runtime.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/system_accessibility_linux.cpp"
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/display_rate_linux.cpp"
             # Experimental GPU canvas (OpenGL 3.3 core); opt in with CELL_UI_CANVAS=gpu.
-            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/gpu_canvas.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/gl_context_linux.cpp")
+            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/gpu_canvas.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/gl_context_linux.cpp"
+            # Wayland top-level windows; libwayland-client is opened at run time.
+            "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/wayland_runtime.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_wayland.cpp")
         # libGL (GLX presenter) and libdbus (AT-SPI) are opened at runtime;
         # only libdl is linked.
         target_link_libraries(cell_ui PRIVATE X11::X11 X11::X11_xcb X11::xcb ${CMAKE_DL_LIBS})
@@ -453,6 +455,10 @@ if(CELL_SDK_TESTS)
     if(CELL_SDK_UI)
         # Dirty regions and partial-repaint equivalence run everywhere. On
         # Linux the test also checks both X11 presenters against the screen.
+        add_executable(cell_wayland_window_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/wayland_window_tests.cpp")
+        target_include_directories(cell_wayland_window_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
+        target_link_libraries(cell_wayland_window_tests PRIVATE Cell::UI ${CMAKE_DL_LIBS})
+        add_test(NAME cell_wayland_window COMMAND cell_wayland_window_tests)
         add_executable(cell_gpu_canvas_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/gpu_canvas_tests.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/gpu_canvas_window_tests.cpp")
         target_include_directories(cell_gpu_canvas_tests PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui")
         target_include_directories(cell_gpu_canvas_tests PRIVATE $<TARGET_PROPERTY:blend2d::blend2d,INTERFACE_INCLUDE_DIRECTORIES>)
