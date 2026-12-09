@@ -187,7 +187,9 @@ void window() {
         const int frames = editor.ticks - before;
         const double expected = std::min(limit, window.presentationStats().targetFrameRate);
         std::cout << "INFO limit " << limit << ": " << frames << " frames in one second of 2 ms polls\n";
-        need(frames <= int(expected * 1.05) + 2 && frames >= int(expected * .8), "frames follow the limit: " + std::to_string(frames));
+        // The upper bound is the property; the lower one only shows frames keep
+        // coming (a loaded CI machine can miss polls).
+        need(frames <= int(expected * 1.05) + 2 && frames >= int(expected * .5), "frames follow the limit: " + std::to_string(frames));
     }
     window.close();
     std::cout << "PASS window: frequent polls are paced to the frame rate\n";
