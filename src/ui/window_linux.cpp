@@ -5,6 +5,9 @@
 #include "presenter_glx.hpp"
 #include "atspi_bridge.hpp"
 #include "accessibility.hpp"
+#include "gl_context_linux.hpp"
+#include "gpu_canvas.hpp"
+#include "draw_target.hpp"
 #include "x11_checked.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
@@ -97,6 +100,48 @@ struct Window::Impl {
         editor.invalidate=[this]{dirty=true;};
         editor.invalidateArea=[this](Rect area){region.add(detail::devicePixels(area,contentScale,surface.width(),surface.height()));};
     }
+    // Experimental (CELL_UI_CANVAS=gpu): the editor is drawn by the GPU
+    // canvas straight into an OpenGL framebuffer, then blitted to the window.
+    struct GpuCanvas{std::unique_ptr<detail::GlxContext> context;std::unique_ptr<detail::GpuRenderer> renderer;};
+    std::unique_ptr<GpuCanvas> gpuCanvas;
+    bool startGpuCanvas(){
+        const char* requested=std::getenv("CELL_UI_CANVAS");if(!requested||std::strcmp(requested,"gpu")!=0)return false;
+        std::string failure;auto canvas=std::make_unique<GpuCanvas>();
+        canvas->context=detail::GlxContext::forWindow(display,handle,failure);
+        if(canvas->context){canvas->context->setSwapInterval(0);canvas->renderer=std::make_unique<detail::GpuRenderer>(canvas->context->functions());
+            if(!canvas->renderer->ready())failure=canvas->renderer->error();else if(!canvas->renderer->resize(surface.width(),surface.height()))failure=canvas->renderer->error();}
+        if(!canvas->renderer||!failure.empty()){stats.fallbackReason="GPU canvas unavailable: "+failure;return false;}
+        gpuCanvas=std::move(canvas);stats.backend=std::string("OpenGL canvas (")+gpuCanvas->renderer->renderer()+")";stats.gpu=true;dirty=true;return true;
+    }
+    void paintGpu(bool frameChanged){
+        auto& g=*gpuCanvas;if(!g.context->makeCurrent()){gpuCanvas.reset();useSoftware("the GPU canvas context was lost");return;}
+        const int w=surface.width(),h=surface.height();
+        if(g.renderer->width()!=w||g.renderer->height()!=h){if(!g.renderer->resize(w,h)){gpuCanvas.reset();useSoftware("the GPU canvas could not resize");return;}dirty=true;}
+        detail::DirtyRegion changed;changed.setBounds(w,h);
+        if(dirty||frameChanged)changed.addAll();else for(const auto& r:region.rects())changed.add(r);
+        // Layers repaint their rectangle (background included) on the GPU.
+        const auto refreshed=editor.takeLayerRefreshes();
+        for(const auto id:refreshed)for(const auto& layer:editor.layers())if(layer.id==id)changed.add(detail::layerPixels(layer.bounds,contentScale,w,h));
+        region.clear();dirty=false;
+        if(changed.empty())return;
+        const detail::FrameClock paintClock;
+        std::array<detail::PixelRect,detail::DirtyRegion::capacity> storage{};const auto rects=changed.paintPlan(storage);
+        const Rect bounds{0,0,w/contentScale,h/contentScale};
+        for(const auto& r:rects){
+            detail::GpuTarget target(*g.renderer);target.setDeviceClip({double(r.x),double(r.y),double(r.right()),double(r.bottom())});
+            detail::paintTarget(target,[&](Canvas& c){c.scale(contentScale,contentScale);paintWithLayers(c,editor,bounds);});
+        }
+        g.renderer->endFrame();
+        const double paintMilliseconds=paintClock.elapsedMilliseconds();
+        if(!alive||closePending)return;
+        const detail::FrameClock presentClock;
+        const auto& gl=g.context->functions();
+        gl.BindFramebuffer(detail::gl::READ_FRAMEBUFFER,g.renderer->framebuffer());gl.BindFramebuffer(detail::gl::DRAW_FRAMEBUFFER,0);
+        gl.BlitFramebuffer(0,0,w,h,0,0,w,h,detail::gl::COLOR_BUFFER_BIT,detail::gl::NEAREST);
+        g.context->swapBuffers();
+        if(!refreshed.empty()&&!(rects.size()==1&&rects[0]==detail::PixelRect{0,0,w,h}))++stats.layerOnlyFrames;
+        detail::recordFrame(stats,!(rects.size()==1&&rects[0]==detail::PixelRect{0,0,w,h}),paintMilliseconds,presentClock.elapsedMilliseconds(),rects);
+    }
     void useSoftware(std::string reason){
         presenter=std::make_unique<X11ImagePresenter>(display,handle,gc,visual,depth);
         stats.backend=presenter->name();stats.gpu=false;
@@ -104,8 +149,9 @@ struct Window::Impl {
         dirty=true;
     }
     void createPresenter(){
-        presenter.reset();stats=WindowPresentationStats{};
+        presenter.reset();gpuCanvas.reset();stats=WindowPresentationStats{};
         const auto mode=detail::resolvePresentation(requestedPresentation);
+        if(mode!=WindowPresentation::software&&startGpuCanvas())return;
         if(mode!=WindowPresentation::software){
             std::string failure;
             presenter=detail::createGlxPresenter(display,handle,surface.width(),surface.height(),failure);
@@ -117,6 +163,7 @@ struct Window::Impl {
     }
     void resizeSurface(int width,int height){
         surface.resize(width,height);region.setBounds(width,height);dirty=true;
+        if(gpuCanvas)return;  // the GPU target follows the surface size in paintGpu
         if(presenter&&!presenter->resize(width,height))useSoftware(std::string(presenter->name())+" could not resize to "+std::to_string(width)+"x"+std::to_string(height));
     }
     double contentScale=1;
@@ -178,7 +225,7 @@ struct Window::Impl {
         if(display) {
             releasePointer();if(cursor){::cell::ui::checked::freeCursor(display,cursor);cursor=0;cursorType=-1;}
             // GPU resources reference the window; release them first.
-            presenter.reset();accessibility.reset();keyboardFocus=false;
+            gpuCanvas.reset();presenter.reset();accessibility.reset();keyboardFocus=false;
             if(gc)checked::freeGC(display,gc);
             if(handle){native::unregisterDropTarget(handle);checked::destroyWindow(display,handle);}
             XCloseDisplay(display);
@@ -203,6 +250,7 @@ struct Window::Impl {
     }
 #endif
     void paint(bool frameChanged) {
+        if(gpuCanvas){paintGpu(frameChanged);return;}
         const detail::PixelRect whole{0,0,surface.width(),surface.height()};
         std::array<detail::PixelRect,detail::DirtyRegion::capacity> plan{};
         std::span<const detail::PixelRect> rects;

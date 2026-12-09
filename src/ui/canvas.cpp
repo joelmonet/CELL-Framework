@@ -3,6 +3,7 @@
 #include <cell/ui_sliced_artwork.hpp>
 #include <cell/ui.hpp>
 #include <blend2d/blend2d.h>
+#include "draw_target.hpp"
 #include "cell_font.hpp"
 #include "cell_font_bold.hpp"
 #include "cell_font_mono.hpp"
@@ -17,7 +18,8 @@
 
 namespace cell::ui {
 namespace {
-BLContext& ctx(void* p) { return *static_cast<BLContext*>(p); }
+// Canvas draws through a DrawTarget: Blend2D, or the GPU (gpu_canvas.cpp).
+detail::DrawTarget& ctx(void* p) { return *static_cast<detail::DrawTarget*>(p); }
 BLRgba32 rgba(Color c) { return BLRgba32(PaletteScope::map(c).argb); }
 BLRect rect(Rect r) { return {r.x,r.y,r.width,r.height}; }
 }
@@ -443,13 +445,14 @@ void drawSlicedArtwork(Canvas& canvas, const Surface& image, Rect dest,
 struct Surface::PaintSession::Impl {
     Surface& owner;
     BLContext context;
+    detail::BlendTarget target{context};
     Canvas canvas{nullptr,nullptr};
     explicit Impl(Surface& surface):owner(surface){
         if(owner.impl_->painting)throw std::logic_error("A surface already has an active painter");
         if(owner.width()<1||owner.height()<1)throw std::logic_error("Prepare the surface before painting");
         if(!owner.impl_->fonts)owner.impl_->fonts=sharedFonts();
         if(context.begin(owner.impl_->image)!=BL_SUCCESS)throw std::runtime_error("Could not begin surface painting");
-        canvas=Canvas(&context,&owner.impl_->fonts->font,&owner.impl_->fonts->bold,&owner.impl_->fonts->mono,&owner.impl_->fonts->brandGrotesk,&owner.impl_->fonts->brandCondensed);
+        canvas=Canvas(&target,&owner.impl_->fonts->font,&owner.impl_->fonts->bold,&owner.impl_->fonts->mono,&owner.impl_->fonts->brandGrotesk,&owner.impl_->fonts->brandCondensed);
         owner.impl_->painting=true;
     }
     ~Impl(){context.end();owner.impl_->image.get_data(&owner.impl_->data);owner.impl_->painting=false;}
@@ -464,7 +467,13 @@ void Surface::render(const std::function<void(Canvas&)>& paint) {
     BLContext context;if(context.begin(impl_->image)!=BL_SUCCESS)throw std::runtime_error("Could not begin surface painting");
     struct Complete {Impl& surface;BLContext& context;~Complete(){context.end();surface.image.get_data(&surface.data);surface.painting=false;}} complete{*impl_,context};
     impl_->painting=true;
-    Canvas canvas(&context,&impl_->fonts->font,&impl_->fonts->bold,&impl_->fonts->mono,&impl_->fonts->brandGrotesk,&impl_->fonts->brandCondensed);
+    detail::BlendTarget target(context);
+    Canvas canvas(&target,&impl_->fonts->font,&impl_->fonts->bold,&impl_->fonts->mono,&impl_->fonts->brandGrotesk,&impl_->fonts->brandCondensed);
+    paint(canvas);
+}
+void detail::paintTarget(DrawTarget& target, const std::function<void(Canvas&)>& paint) {
+    const auto fonts = sharedFonts();
+    Canvas canvas(&target,&fonts->font,&fonts->bold,&fonts->mono,&fonts->brandGrotesk,&fonts->brandCondensed);
     paint(canvas);
 }
 bool Surface::writePng(const std::string& path) const { return impl_->image.write_to_file(path.c_str())==BL_SUCCESS; }

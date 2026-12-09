@@ -50,6 +50,7 @@ DecodedImage decodeImage(std::span<const std::byte>,std::size_t maximumPixels=16
 
 class Canvas {
 public:
+    // Internal: `nativeContext` is a cell::ui::detail::DrawTarget (Blend2D or GPU).
     explicit Canvas(void* nativeContext, void* fontFace,void* boldFace=nullptr,void* monoFace=nullptr,void* brandGrotesk=nullptr,void* brandCondensed=nullptr);
     void save();
     void restore();
