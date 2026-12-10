@@ -675,8 +675,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76539,
-      "sha256": "379029640f4ed03f5a1cfc767377948c14329f3b5ada0e381433e4ff6484b8dd"
+      "bytes": 76630,
+      "sha256": "de7848bcad425f09ff523b554c004b7ac417f21beb87e4481ce49baae202bac5"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -785,8 +785,8 @@
     },
     {
       "path": "framework/LICENSING.md",
-      "bytes": 4218,
-      "sha256": "b3c76bbdc7c39978f617ceca00656432e1d3a971a7f0262472a45bd616da5956"
+      "bytes": 4431,
+      "sha256": "443ead6cd65ba3799a8111669def24670be6d13466c4b8dce5aa97d54afc7a95"
     },
     {
       "path": "framework/LOUDNESS.md",
@@ -1320,8 +1320,8 @@
     },
     {
       "path": "include/cell/licensing.hpp",
-      "bytes": 4857,
-      "sha256": "e6389171446f0129fa32e1ad0be03807d0e0f207b9da0297f33bf0f5077c984c"
+      "bytes": 4990,
+      "sha256": "a7020f08d1139a21c4feca4f82389d6e46e8cb0e6d81cb11e5c5dc9b44b9b677"
     },
     {
       "path": "include/cell/localization.hpp",
@@ -2095,8 +2095,8 @@
     },
     {
       "path": "src/licensing/licensing.cpp",
-      "bytes": 13980,
-      "sha256": "a8e67c40167bef9ab26c852cc7fd63b83f77ab47c7a5ae5287cc1b95edd0f12c"
+      "bytes": 14491,
+      "sha256": "98cf4112d296d0a063cf629777741e8367c2ef0151db926852225daafbae41c6"
     },
     {
       "path": "src/licensing/sha512.cpp",
@@ -2740,8 +2740,8 @@
     },
     {
       "path": "tests/licensing_tests.cpp",
-      "bytes": 12628,
-      "sha256": "a3af451fbfe8d048eebd0542e78bdd5fc737fdc9d3fe030357c9ab0d3aa54e65"
+      "bytes": 13216,
+      "sha256": "e11e00bc5b3a76b5f50f3659bcfeed6b2c8b85e7f736864cf136b9649e8ab830"
     },
     {
       "path": "tests/localization_tests.cpp",

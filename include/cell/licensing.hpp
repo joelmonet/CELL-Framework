@@ -84,6 +84,7 @@ Result verify(std::string_view token, const PublicKey&, std::string_view product
 // This machine's identifier for `product`: stable across runs, different
 // per product, and derived by hashing, so it does not expose the
 // underlying hardware or OS identifier. "XXXX-XXXX-XXXX-XXXX".
+// Returns an empty string when the platform lacks a usable identifier.
 std::string machineId(std::string_view product);
 
 // The license file for one product of one vendor, in the user's settings
@@ -111,6 +112,7 @@ struct ActivationRequest {
 };
 // Vendor side, after the server has checked `request.key` against its own
 // records (seat counts, refunds): a token for `base` bound to the machine.
+// An empty machine identifier throws std::invalid_argument.
 std::string activate(const ActivationRequest& request, License base, const SecretKey&);
 
 } // namespace cell::licensing

@@ -3,8 +3,8 @@
 `Cell::Licensing` (`#include <cell/licensing.hpp>`) checks signed license
 files offline, binds licenses to machines through online activation, and
 remembers the latest time it has seen so that winding the clock back is
-noticed. The `cell-license` tool is the vendor's side. Nothing outside
-Cell is needed. Ed25519 and SHA-512 are implemented in portable C++
+noticed. Vendors issue licenses with the desktop `cell-license` tool.
+Ed25519 and SHA-512 are implemented in portable C++
 (`src/licensing`), written from RFC 8032 and FIPS 180-4.
 
 ## How it works
@@ -43,7 +43,10 @@ Cell is needed. Ed25519 and SHA-512 are implemented in portable C++
 - `machineId` is derived by hashing the OS machine identifier with the
   product's id: `/etc/machine-id`, the macOS host UUID, or Windows'
   MachineGuid. It is stable, differs per product, and does not expose the
-  raw identifier.
+  raw identifier. If no platform identity is available, including on iOS
+  and Android, `machineId` returns an empty string. Mobile applications
+  can verify unbound tokens or supply an application-managed identifier
+  in `VerifyOptions::machine`.
 
 **Statuses:** `valid`, `missing`, `malformed`, `badSignature`,
 `wrongProduct`, `notYetValid`, `expired`, `wrongMachine` and

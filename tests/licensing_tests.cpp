@@ -139,6 +139,17 @@ int main() {
         L::VerifyOptions onOther = onThis;
         onOther.machine = "AAAA-BBBB-CCCC-DDDD";
         expect(bound, L::Status::wrongMachine, "a machine-bound license elsewhere", onOther);
+        expect(bound, L::Status::wrongMachine, "a machine-bound license without a machine identifier", L::VerifyOptions{});
+        auto missingMachine = request;
+        missingMachine.machine.clear();
+        need(!L::ActivationRequest::parse(missingMachine.json()), "an activation request requires a machine identifier");
+        bool refused = false;
+        try {
+            (void)L::activate(missingMachine, base, secret);
+        } catch (const std::invalid_argument&) {
+            refused = true;
+        }
+        need(refused, "activation refuses to issue an unbound token");
         std::cout << "PASS activation: machine id " << here << ", request JSON, bound token valid here and refused elsewhere\n";
 
         // The store.
