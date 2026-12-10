@@ -1,5 +1,5 @@
-#if defined(CELL_VST3_WEB_EDITOR) && defined(_WIN32)
 #include <cell/realtime_guard.hpp>
+#if defined(CELL_VST3_WEB_EDITOR) && defined(_WIN32)
 #include "webview2_plugin.hpp"
 #elif defined(CELL_VST3_WEB_EDITOR) && defined(__APPLE__)
 #include "cocoa_web_editor.hpp"

@@ -2021,7 +2021,7 @@
     {
       "path": "src/formats/vst3.cpp",
       "bytes": 91637,
-      "sha256": "e3baf0218a18fa553a686d2cebd3608c71adfa5991a55db0054a544d5c69267c"
+      "sha256": "7bef5c4624856076b12f93830a2e458e4862ecb0f8fd3fa5df80db907345f376"
     },
     {
       "path": "src/formats/webview2_plugin.hpp",
