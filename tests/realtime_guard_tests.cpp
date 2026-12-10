@@ -18,6 +18,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+#if defined(__APPLE__)
+#include <pthread.h>
+#include <time.h>
+#endif
 
 namespace rt = cell::realtime;
 namespace {
@@ -38,6 +42,8 @@ struct Misbehaving final : cell::Processor {
     float poison{};
     std::mutex mutex;
     std::vector<float> keep;
+    std::vector<float> scratch;
+    std::unique_ptr<std::string> filterText;
     std::unique_ptr<int> held;
     void prepare(const cell::ProcessSpec&) override { keep.reserve(1024); }
     void reset() noexcept override {}
@@ -47,16 +53,40 @@ struct Misbehaving final : cell::Processor {
     }
     void process(cell::AudioBlock<float> block, const cell::ParameterBank&, const cell::Transport&, std::span<const cell::MidiEvent>) noexcept override {
         if (allocate) {
-            std::vector<float> scratch(block.frames);  // a classic: heap scratch per callback
-            scratch[0] = 1;
+            // Keep the allocation observable across callbacks under optimization.
+            std::vector<float> next(block.frames);
+            next[0] = 1;
+            scratch.swap(next);
         }
-        if (lock) { std::lock_guard guard(mutex); keep.push_back(0); keep.pop_back(); }
+        if (lock) {
+#if defined(__APPLE__)
+            // libc++ can make the pthread call inside its own binary.
+            pthread_mutex_lock(mutex.native_handle());
+#else
+            const std::lock_guard guard(mutex);
+#endif
+            keep.push_back(0);
+            keep.pop_back();
+#if defined(__APPLE__)
+            pthread_mutex_unlock(mutex.native_handle());
+#endif
+        }
         if (cAllocate) { std::free(cBuffer); cBuffer = std::malloc(256); }  // C code in the plug-in
-        if (sleep) std::this_thread::sleep_for(std::chrono::microseconds(1));
+        if (sleep) {
+#if defined(__APPLE__)
+            const timespec interval{0, 1000};
+            nanosleep(&interval, nullptr);
+#else
+            std::this_thread::sleep_for(std::chrono::microseconds(1));
+#endif
+        }
         ++callbacks;
         {
             const rt::Section section("Misbehaving::filter");
-            if (allocate) { auto text = std::make_unique<std::string>("coefficients recalculated with a heap string"); (void)text; }
+            if (allocate) {
+                auto next = std::make_unique<std::string>("coefficients recalculated with a heap string");
+                filterText.swap(next);
+            }
             const int spin = spikeEvery && callbacks % spikeEvery == 0 ? spinMicroseconds * 10 : spinMicroseconds;
             if (spin) {
                 const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(spin);
