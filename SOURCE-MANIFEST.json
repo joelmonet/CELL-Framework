@@ -15,8 +15,8 @@
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
-      "bytes": 5713,
-      "sha256": "5685e3f1885e8256bf57fff23844015b85ceb76cec4f68191139c0315f656d11"
+      "bytes": 6559,
+      "sha256": "8fa80fb0bfd16263e618972756a69ebe4d8013630a0c4c6497b1c1a210e5bedd"
     },
     {
       "path": ".github/workflows/raspberry-pi-sdk.yml",
@@ -675,8 +675,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76447,
-      "sha256": "af01aea745591b6e86342f5a2b74489be0f87593ae676f6f2f23289ddcebdf28"
+      "bytes": 76372,
+      "sha256": "7e661ca9bd814b709eadba0e8edd002386e8b7bfa56e16a19222ff428c25bfe4"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -3310,8 +3310,8 @@
     },
     {
       "path": "tests/widget_window_tests.cpp",
-      "bytes": 7617,
-      "sha256": "46b19a236e9361aff99b49e1254f2a17b2787f2bca8020bdb108a9faaeff4dc6"
+      "bytes": 8181,
+      "sha256": "ff81102d89688a0161850f8c694fbb588d6a287878fa079e6ecf0abdab293b20"
     },
     {
       "path": "tests/windows_accessibility_tests.cpp",

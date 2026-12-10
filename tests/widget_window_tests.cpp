@@ -8,7 +8,28 @@
 #include <thread>
 using namespace cell::ui;namespace w=cell::ui::widgets;
 namespace {void need(bool v,const char*m){if(!v)throw std::runtime_error(m);}
-struct Host:w::WidgetHost {using WidgetHost::WidgetHost;int functionKey{};bool keyboard(const KeyEvent&e)override{if(e.key==1111)++functionKey;return WidgetHost::keyboard(e);}};
+struct Host : w::WidgetHost {
+ using WidgetHost::WidgetHost;
+ int functionKey{};
+ unsigned paints{};
+ bool keyboard(const KeyEvent& event) override {
+  if (event.key == 1111) ++functionKey;
+  return WidgetHost::keyboard(event);
+ }
+ void paint(Canvas& canvas, Rect bounds) override {
+  WidgetHost::paint(canvas, bounds);
+  ++paints;
+ }
+};
+
+void awaitPaint(cell::ui::Window& window, const Host& host, unsigned before) {
+ const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+ while (host.paints == before && std::chrono::steady_clock::now() < deadline) {
+  window.poll();
+  if (host.paints == before) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ }
+ need(host.paints != before, "The resized window did not paint a frame");
+}
 void key(Display*d,std::uintptr_t target,int type,KeySym symbol,unsigned state){XEvent event{};event.xkey.type=type;event.xkey.display=d;event.xkey.window=target;event.xkey.root=DefaultRootWindow(d);event.xkey.keycode=XKeysymToKeycode(d,symbol);event.xkey.state=state;event.xkey.same_screen=True;XSendEvent(d,target,False,0,&event);XSync(d,False);}
 void click(Display*d,std::uintptr_t target,int type,int x,int y){XEvent event{};event.xbutton.type=type;event.xbutton.display=d;event.xbutton.window=target;event.xbutton.root=DefaultRootWindow(d);event.xbutton.button=Button1;event.xbutton.x=x;event.xbutton.y=y;event.xbutton.same_screen=True;XSendEvent(d,target,False,0,&event);XSync(d,False);}
 void awaitActive(Display*d,cell::ui::Window&window){
@@ -41,15 +62,24 @@ int main(){Display*display=nullptr;try{display=XOpenDisplay(nullptr);need(displa
  // Reopen before the manager necessarily processes the first MapRequest.
  window->show(false);window->show(true);awaitActive(display,*window);
  key(display,handle,2,XK_F11,0);window->poll();need(host->functionKey==1,"F11 did not map to the editor focus shortcut");key(display,handle,3,XK_F11,0);window->poll();key(display,handle,2,XK_Control_L,0);window->poll();key(display,handle,3,XK_Control_L,ControlMask);window->poll();need(!w::ModifierKeys::getCurrentModifiers().isCtrlDown(),"OS key release left Control down");
- for(const auto size:{std::pair{640,400},std::pair{800,500},std::pair{900,600}}){need(window->resize(size.first,size.second),"Native resize rejected");window->poll();awaitActive(display,*window);if(root->getWidth()!=size.first||root->getHeight()!=size.second){XWindowAttributes a{};XGetWindowAttributes(display,handle,&a);std::cerr<<"Resize diagnostic: requested="<<size.first<<"x"<<size.second<<" content="<<root->getWidth()<<"x"<<root->getHeight()<<" server="<<a.width<<"x"<<a.height<<" mapped="<<a.map_state<<"\n";}need(root->getWidth()==size.first&&root->getHeight()==size.second,"A stale native configure replaced the requested size");}
+ for (const auto size : {std::pair{640, 400}, std::pair{800, 500}, std::pair{900, 600}}) {
+  const auto before = host->paints;
+  const bool changesSize = root->getWidth() != size.first || root->getHeight() != size.second;
+  need(window->resize(size.first, size.second), "Native resize rejected");
+  // The first frame after a resize can be deferred by display pacing.
+  if (changesSize) awaitPaint(*window, *host, before);
+  need(root->getWidth() == size.first && root->getHeight() == size.second,
+       "A stale native configure replaced the requested size");
+ }
  // Synthetic replies from a different client have a current serial even
  // when they describe an old configure request. They must not undo the latest
  // local resize before the manager has acknowledged it.
+ const auto beforeStaleConfigure = host->paints;
  need(window->resize(1000,650),"Latest native resize rejected");
  XEvent stale{};stale.xconfigure.type=ConfigureNotify;stale.xconfigure.display=display;
  stale.xconfigure.event=handle;stale.xconfigure.window=handle;stale.xconfigure.width=640;stale.xconfigure.height=400;
  XSendEvent(display,handle,False,StructureNotifyMask,&stale);XSync(display,False);
- window->poll();awaitActive(display,*window);
+ awaitPaint(*window, *host, beforeStaleConfigure);
  need(root->getWidth()==1000&&root->getHeight()==650,"A current-serial stale manager reply changed the latest requested size");
  // A manager can legitimately constrain a request. Retaining the latest size
  // must not leave its logical surface permanently larger than the real peer.

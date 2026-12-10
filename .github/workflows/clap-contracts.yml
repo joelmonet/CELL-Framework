@@ -43,12 +43,27 @@ jobs:
             "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_EXAMPLES=ON -DCELL_SDK_TESTS=ON
           cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target cell_skin_preview cell_ui_skin_scene_tests
           ctest --test-dir "$RUNNER_TEMP/cell-renderer" -R '^cell_ui_skin_scene$' --output-on-failure --no-tests=error
-      - name: Run native presentation and accessibility tests (GLX, X11 images, AT-SPI)
+      - name: Run native presentation and accessibility tests
         run: |
-          sudo apt-get install -y libgl1-mesa-dri libglx-mesa0 dbus dbus-bin libglib2.0-bin
-          cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_atspi_tests
+          sudo apt-get install -y libgl1-mesa-dri libglx-mesa0 dbus dbus-bin libglib2.0-bin openbox x11-utils
+          cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target \
+            cell_ui_presentation_tests cell_ui_accessibility_tests cell_atspi_tests cell_ui_frame_pacing_tests \
+            cell_widget_window_tests cell_gpu_canvas_tests cell_ui_layers_tests cell_native_x11_tests
           xvfb-run -a -s "-screen 0 1280x1024x24" ctest --test-dir "$RUNNER_TEMP/cell-renderer" --output-on-failure --no-tests=error \
-            -R '^cell_(ui_presentation|ui_accessibility|atspi)$'
+            -R '^cell_(ui_presentation|ui_accessibility|atspi|ui_frame_pacing)$'
+          export CELL_NATIVE_TEST_BUILD="$RUNNER_TEMP/cell-renderer"
+          xvfb-run -a -s "-screen 0 1280x1024x24" bash -e -c '
+            openbox --sm-disable &
+            manager=$!
+            trap "kill $manager 2>/dev/null || true" EXIT
+            for attempt in $(seq 1 30); do
+              if xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q "window id"; then break; fi
+              sleep .1
+            done
+            xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"
+            ctest --test-dir "$CELL_NATIVE_TEST_BUILD" --output-on-failure --no-tests=error \
+              -R "^cell_(widget_window|gpu_canvas|ui_layers|native_x11_window)$"
+          '
       - name: Build the installed SDK and CLAP fixtures
         run: |
           cmake -S framework -B "$RUNNER_TEMP/cell-build" -DCMAKE_BUILD_TYPE=Release -DCELL_SDK_WEBVIEW=ON
