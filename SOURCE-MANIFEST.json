@@ -2685,8 +2685,8 @@
     },
     {
       "path": "tests/hot_reload_tests.cpp",
-      "bytes": 7765,
-      "sha256": "293c0aaa0987a839b855e358e9d89746db766c758063ec454246b74232fdc9f7"
+      "bytes": 8372,
+      "sha256": "ca615f70bfda7ca4ee3bd40a992ddba96d8c48505da12277a2d470a04732c415"
     },
     {
       "path": "tests/instrument_controller_tests.cpp",

@@ -16,6 +16,7 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -37,6 +38,15 @@ namespace {
 void need(bool value, const std::string& message) {
     if (!value) throw std::runtime_error(message);
 }
+bool waitForReloadError(const cell::HotReloadProcessor& processor, std::string_view expected) {
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    do {
+        if (processor.lastError().find(expected) != std::string::npos) return true;
+        std::this_thread::sleep_for(5ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
+}
+
 const cell::PluginDescriptor& descriptor() {
     static const std::array<cell::Parameter, 1> parameters{{{1, "trim", "Trim", "dB", -24, 24, 0, .01, 1}}};
     static const cell::PluginDescriptor d{"org.cell.tests.hot", "Hot Reload Test", "Cell", "0.1.0", 2, parameters, true};
@@ -127,15 +137,18 @@ int main(int argc, char** argv) {
             std::cout << "PASS parameters: the host's bank carries over a reload\n";
 
             const auto generation = hot.generation();
+            const auto loads = hot.loads();
             install(junk, live);
-            std::this_thread::sleep_for(200ms);
-            need(hot.generation() == generation && !hot.lastError().empty(), "a broken library is refused");
-            need(std::abs(audio.last.load() - 1.f) < 1e-4f, "the running DSP is untouched");
+            const bool junkRefused = waitForReloadError(hot, "cannot load ");
             const auto junkError = hot.lastError();
+            need(junkRefused, "a broken library is refused, observed error: '" + junkError + "'");
             install(badAbi, live);
-            std::this_thread::sleep_for(200ms);
-            need(hot.generation() == generation && hot.lastError().find("different Cell headers") != std::string::npos, "an ABI mismatch is refused");
-            std::cout << "PASS refusal: '" << junkError << "'; '" << hot.lastError() << "'\n";
+            const bool abiRefused = waitForReloadError(hot, "different Cell headers");
+            const auto abiError = hot.lastError();
+            need(abiRefused, "an ABI mismatch is refused, observed error: '" + abiError + "'");
+            need(hot.generation() == generation && hot.loads() == loads, "a rejected build is never published");
+            need(std::abs(audio.last.load() - 1.f) < 1e-4f, "the running DSP is untouched");
+            std::cout << "PASS refusal: '" << junkError << "' and '" << abiError << "'\n";
 
             install(quarter, live);
             need(audio.waitFor(.5f) && hot.lastError().empty(), "a good build after broken ones loads");
