@@ -48,6 +48,7 @@ FILES = {
     "examples/sdk_instrument/processor.cpp", "examples/sdk_instrument/main.cpp",
     "examples/sdk_instrument/parameter-ids.tsv",
     "examples/sdk_banked/check.cpp", "examples/sdk_banked/clap_check.cpp", "examples/sdk_banked/export.cjs",
+    "examples/sdk_banked/native_editor.cpp", "examples/sdk_banked/native_check.cpp",
     "examples/sdk_banked/layout.json", "examples/sdk_banked/cell-plugin-editor.html", "examples/sdk_banked/cell-ui-bindings.hpp",
     "tools/qualify_reaper.py", "tools/qualify_reaper.lua",
     "tools/qualify_ardour_lv2.py", "tools/qualify_ardour_lv2.lua",

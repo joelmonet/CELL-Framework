@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import zipfile
 
 
@@ -37,7 +38,26 @@ def build(source, work, args):
     paths = [install / part for part in (install / "paths.txt").read_text().splitlines()]
     if len(paths) != 2 or not all(path.is_file() for path in paths):
         raise RuntimeError(f"Expected the installed host and CLAP binary under {install}")
-    return install, paths
+    return sdk, install, paths
+
+
+def qualify_banked(previous_sdk, candidate_sdk, work, jobs):
+    project_id = "org.cell.reference.bankedtrim"
+    baseline = work / "baseline"
+    report = work / "report.json"
+    phases = (
+        ("previous", previous_sdk, ("--capture", baseline)),
+        ("candidate", candidate_sdk, ("--previous", baseline, "--report", report)),
+    )
+    for name, sdk, release_args in phases:
+        folder = work / name
+        folder.mkdir(parents=True)
+        project = folder / "BankedTrim"
+        cell = (sys.executable, sdk / "bin" / "cell")
+        run(*cell, "new", "BankedTrim", "--template", "banked", "--id", project_id, "--output", project)
+        run(*cell, "release", project, "--build-dir", folder / "build", "--jobs", str(jobs),
+            "--cmake-arg=-DCELL_PROJECT_DESIGNER=OFF", *release_args)
+    return json.loads(report.read_text(encoding="utf-8"))
 
 
 def check_rejection(candidate, project, expected):
@@ -67,14 +87,15 @@ def qualify(args):
 
     project = args.output / "capture" / "project"
     project.mkdir(parents=True)
-    previous_install, previous = build(args.previous, args.output / "previous", args)
+    previous_sdk, previous_install, previous = build(args.previous, args.output / "previous", args)
     examples = args.previous / "examples/portable_graph"
     run(previous[0], "capture", previous[1], project, examples)
     moved = args.output / "relocated" / "material" / "project"
     moved.parent.mkdir(parents=True)
     project.rename(moved)
 
-    candidate_install, candidate = build(args.candidate, args.output / "candidate", args)
+    candidate_sdk, candidate_install, candidate = build(args.candidate, args.output / "candidate", args)
+    banked = qualify_banked(previous_sdk, candidate_sdk, args.output / "banked", args.jobs)
 
     negatives = args.output / "rejections"
     missing = negatives / "missing-asset"
@@ -106,6 +127,7 @@ def qualify(args):
         "audio": {"sample_rate": 48000, "channels": 2, "peak_absolute_limit": 1e-6, "rms_limit": 1e-7},
         "verified": result.stdout.splitlines(),
         "negative_controls": rejected,
+        "banked_effect": banked,
     }
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     destination = args.output / f"cell-session-reference-{args.platform}.zip"
@@ -113,6 +135,7 @@ def qualify(args):
         add_directory(archive, previous_install, "previous")
         add_directory(archive, candidate_install, "candidate")
         add_directory(archive, moved, "session")
+        add_directory(archive, args.output / "banked" / "baseline", "banked/baseline")
         archive.write(args.output / "report.json", "report.json")
         archive.write(args.candidate / "framework/SESSION-COMPATIBILITY.md", "SESSION-COMPATIBILITY.md")
         archive.write(args.candidate / "LICENSE", "LICENSE")

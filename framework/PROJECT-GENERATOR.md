@@ -4,12 +4,11 @@
 
 Put the installed Cell SDK's `bin` directory on PATH. The desktop starters
 need CMake 3.24 or newer, a C++20 toolchain, and REAPER 7 with CLAP support.
-The SDK carries the pinned CLAP headers. Build the Cell SDK with
-`CELL_SDK_WEBVIEW=ON` to use the banked editor and install the matching system
-WebView runtime.
+The SDK carries the pinned CLAP headers. Install Cell with
+`CELL_SDK_UI=ON` and an installed Blend2D for the native banked editor.
 
 ```sh
-cell new BankedTrim --template banked
+cell new BankedTrim --template banked --ui
 cell run BankedTrim
 
 cell new PolySine --template instrument
@@ -24,11 +23,13 @@ profile starts with the dummy audio backend. Select an audio device in that
 profile to listen. The run stages the plug-in under the project's `.cell-run`
 directory and writes a JSON timing report there.
 
-- **Banked** ships an editable Designer layout, six banks of six trim presets,
-  a hold-to-recall button, and a CLAP preset catalog. Its tests cover panel
-  messages, state restore, timestamped host automation, and a real SysEx bank
-  query and reply. The example uses the non-commercial MIDI manufacturer ID
-  `0x7D`; the local demo messages are documented below.
+- **Banked** opens a native panel with 36 trim presets and a fader. Select
+  **HDR** or **MODERN** in the open editor to change its appearance. The
+  bank, automation, parameter identities, and saved plug-in state belong
+  to the shared processor. Generate with `--template banked` alone to use the
+  editable Designer layout and its hold-to-recall button with a
+  `CELL_SDK_WEBVIEW=ON` install. Both builds expose the same CLAP presets
+  and accept the SysEx messages below.
 - **Instrument** ships an eight-voice sine synth with velocity, short attack
   and release, and channel-scoped MIDI note off and panic. Its smoke test
   compares overlapping notes with their isolated renders.

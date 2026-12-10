@@ -15,8 +15,8 @@
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
-      "bytes": 6738,
-      "sha256": "fb9bd4ecf991bf2d5ddca112f84b0a432ff43aca5e02e2a0227b788970afde22"
+      "bytes": 6963,
+      "sha256": "af8e668acf0db4679a48bcc4984708e8fe942af5f26457c2291da370878c17b6"
     },
     {
       "path": ".github/workflows/raspberry-pi-sdk.yml",
@@ -524,6 +524,16 @@
       "sha256": "359bb6e1de8b52579034c5da345e68f446c7219e7869861b9413962489021520"
     },
     {
+      "path": "examples/sdk_banked/native_check.cpp",
+      "bytes": 4253,
+      "sha256": "a429880597c31bfd428999d47c296b27c9a7c69c7ca585cde8b700af55ee4492"
+    },
+    {
+      "path": "examples/sdk_banked/native_editor.cpp",
+      "bytes": 10530,
+      "sha256": "c9d635c3bb28d4bca424c5c810fb1db3159f653da2d2e58dbfef4ebe5251a740"
+    },
+    {
       "path": "examples/sdk_gain/CMakeLists.txt",
       "bytes": 11910,
       "sha256": "7b70090e9fb41c01d4cb1caaf5caeac0a6df7d4885062146f8e69f534047c5b3"
@@ -675,8 +685,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76846,
-      "sha256": "53794ed19756522133cd2f3332ede03a7be0db13e19a64479645e97c37339546"
+      "bytes": 76993,
+      "sha256": "e3dbe6888171d2ae02e793d0618d6525351c41ca794cbcea1e23883a4fbd5b9a"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -845,8 +855,8 @@
     },
     {
       "path": "framework/PROJECT-GENERATOR.md",
-      "bytes": 18059,
-      "sha256": "4b3f1b54250672bc4a0519a7c17627647b961445de65e6a91007a6de19131fab"
+      "bytes": 18145,
+      "sha256": "5db5d437720e70f80b507c39b9483f5cbd4bb56f9bb56d69965075fb3755591e"
     },
     {
       "path": "framework/PROJECT-STATE.md",
@@ -885,8 +895,8 @@
     },
     {
       "path": "framework/SESSION-COMPATIBILITY.md",
-      "bytes": 9090,
-      "sha256": "c0e1fabd5cdc12d527d07daad979876e85ea5b786170ff021bfbc874a49c4665"
+      "bytes": 9250,
+      "sha256": "fd5beec86609191c82cbc266a5fe3846815b3ac3f52e565d8f9caa69fbfd13e3"
     },
     {
       "path": "framework/SESSION-LINKS.md",
@@ -3060,8 +3070,8 @@
     },
     {
       "path": "tests/session_compatibility/qualify.py",
-      "bytes": 6497,
-      "sha256": "40c5671ef3dac6df2bdac94988c792fc2ab8bea7587b18caca6cd0bd2decf1b1"
+      "bytes": 7626,
+      "sha256": "d0da2f7523d7be35e14d371b1c654b8c16971610d32919af2d8d9333c2ec1c63"
     },
     {
       "path": "tests/session_compatibility/session.cpp",
@@ -3150,8 +3160,8 @@
     },
     {
       "path": "tests/test_project_generator.py",
-      "bytes": 11738,
-      "sha256": "c260ad67badb4b08c6e2dff2f55281ebff24b058c0ebcc031735ee57e6a5f887"
+      "bytes": 12445,
+      "sha256": "134b5157f851220cf03661fb994fd949b8e6f25581d3d43f47ae89c52fb82799"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -3730,8 +3740,8 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 46447,
-      "sha256": "626b7294933a5533a1358e9b56b8645b9654ce08550f6962b05390cc16bf2431"
+      "bytes": 46825,
+      "sha256": "368be9a1f1defe0a0851a57a17806a5c5b5f4cb5a9688a60fa4582320a723ce6"
     },
     {
       "path": "tools/cell_release.py",
@@ -3775,13 +3785,13 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 23583,
-      "sha256": "915a72071df400a7f264e62804d8cfd52ced050a7325a959ebe0adea4bf7c4ff"
+      "bytes": 23668,
+      "sha256": "f718d2f0809e47a1090efffa873752b077f85db249d55d0e5e714981ce8873e7"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 19838,
-      "sha256": "0e282bc58b54763fedf1536d8b26326adf6fef76e877c1d5c028cab0ac1e305d"
+      "bytes": 20257,
+      "sha256": "458e5561dcaada712d34fb48a6c8e69db9d54bf83947c7269eabab107fd67325"
     },
     {
       "path": "tools/project/README.md",

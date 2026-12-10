@@ -39,8 +39,9 @@ jobs:
             -DBLEND2D_NO_JIT=ON -DBLEND2D_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
           cmake --build "$RUNNER_TEMP/blend2d-build" --parallel 3
           cmake --install "$RUNNER_TEMP/blend2d-build" --prefix "$RUNNER_TEMP/blend2d"
+          printf 'CMAKE_PREFIX_PATH=%s\n' "$RUNNER_TEMP/blend2d" >> "$GITHUB_ENV"
           cmake -S framework -B "$RUNNER_TEMP/cell-renderer" -DCMAKE_BUILD_TYPE=Release \
-            "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_EXAMPLES=ON -DCELL_SDK_TESTS=ON
+            "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" -DCELL_SDK_UI=ON -DCELL_SDK_WEBVIEW=ON -DCELL_SDK_EXAMPLES=ON -DCELL_SDK_TESTS=ON
           cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3 --target cell_skin_preview cell_ui_skin_scene_tests
           ctest --test-dir "$RUNNER_TEMP/cell-renderer" -R '^cell_ui_skin_scene$' --output-on-failure --no-tests=error
       - name: Run native presentation and accessibility tests
@@ -67,9 +68,8 @@ jobs:
           '
       - name: Build the installed SDK and CLAP fixtures
         run: |
-          cmake -S framework -B "$RUNNER_TEMP/cell-build" -DCMAKE_BUILD_TYPE=Release -DCELL_SDK_WEBVIEW=ON
-          cmake --build "$RUNNER_TEMP/cell-build" --parallel 3
-          cmake --install "$RUNNER_TEMP/cell-build" --prefix "$RUNNER_TEMP/cell-sdk"
+          cmake --build "$RUNNER_TEMP/cell-renderer" --parallel 3
+          cmake --install "$RUNNER_TEMP/cell-renderer" --prefix "$RUNNER_TEMP/cell-sdk"
           cmake -S tests/sdk_transport_consumer -B "$RUNNER_TEMP/cell-host" -DCMAKE_BUILD_TYPE=Release \
             "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell" \
             "-DCELL_TRANSPORT_CLAP_SDK=$GITHUB_WORKSPACE/ci-clap" -DCELL_TRANSPORT_CLAP_EDITOR_TEST=ON
@@ -79,6 +79,8 @@ jobs:
         run: |
           cell="$RUNNER_TEMP/cell-sdk/bin/cell"
           "$cell" new BankedTrim --template banked --output "$RUNNER_TEMP/BankedTrim"
+          "$cell" new NativeBankedTrim --template banked --ui --output "$RUNNER_TEMP/NativeBankedTrim"
+          "$cell" run "$RUNNER_TEMP/NativeBankedTrim" --build-only --build-dir "$RUNNER_TEMP/cell-native-banked-build"
           "$cell" new PolySine --template instrument --output "$RUNNER_TEMP/PolySine"
           "$cell" run "$RUNNER_TEMP/BankedTrim" --build-only --build-dir "$RUNNER_TEMP/cell-banked-build" \
             --cmake-arg=-DCELL_PROJECT_REALTIME_GUARD=ON

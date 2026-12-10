@@ -6,13 +6,15 @@ Both SDKs are installed in independent prefixes. The previous build saves
 the sessions and offline renders before the candidate is installed. The
 candidate opens the unchanged project from a different directory. The
 qualification uses the shipped Cell Gain processor and an independent CLAP
-host, together with the SDK's portable graph reader and renderer.
+host, together with the SDK's portable graph reader and renderer. The workflow
+also generates BankedTrim from both installations with the same plug-in ID
+and compares its r39 session, automation, and factory preset renders.
 
-There is no published release tag yet. The first forward check uses the
-public commit recorded in [baseline.json](../tests/session_compatibility/baseline.json)
-as its bootstrap reference. For each later release, pin the previous published
-stable release tag and the immutable commit it resolves to. The workflow
-checks the pin against GitHub's releases and Git history before building.
+The previous release is r39, pinned by tag and commit in
+[baseline.json](../tests/session_compatibility/baseline.json). For each later
+release, pin the previous published stable release tag and its immutable
+commit. The workflow checks the pin against GitHub's releases and Git history
+before building.
 The guarantee runs from that previous release to the candidate within the same
 platform and architecture.
 
@@ -48,7 +50,8 @@ filenames belong to the test fixture and are private to the harness.
 
 Every `cell new` project includes `release-fixture.json` and a native
 compatibility target. Use the installed SDK's release command to capture
-the outgoing stable build before rolling the project forward. Keep the
+the outgoing stable build before rolling the project forward. The native
+BankedTrim editor can be selected with `cell new --template banked --ui`. Keep the
 baseline outside a disposable build directory.
 
 ```sh

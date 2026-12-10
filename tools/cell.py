@@ -75,7 +75,7 @@ def new_project(args):
     formats = args.format or [defaults.get(args.template, "standalone")]
     banked = args.template == "banked"
     instrument = args.template == "instrument"
-    if (banked or instrument) and (set(formats) != {"clap"} or args.ui or args.designer_dir is not None
+    if (banked or instrument) and (set(formats) != {"clap"} or (instrument and args.ui) or args.designer_dir is not None
                                   or args.au_subtype or args.au_manufacturer or args.lv2_uri):
         raise ValueError("Use CLAP for the banked and instrument templates, with their supplied controls")
     if args.template == "mobile" and "android" not in formats:
@@ -95,7 +95,9 @@ def new_project(args):
     templates, gain, notices = template_files()
     editor = args.designer_dir
     if banked:
-        editor = templates / "banked" if templates == notices else notices / "examples/sdk_banked"
+        banked_source = templates / "banked" if templates == notices else notices / "examples/sdk_banked"
+        if not args.ui:
+            editor = banked_source
     if instrument:
         instrument_source = templates / "instrument" if templates == notices else notices / "examples/sdk_instrument"
     replacements = {
@@ -137,9 +139,12 @@ def new_project(args):
     if editor is not None:
         files.update(designer_files(editor))
     if banked:
-        files["editor/layout.json"] = (editor / "layout.json").read_bytes()
-        files["banked_check.cpp"] = (editor / "check.cpp").read_bytes()
-        files["banked_clap_check.cpp"] = (editor / "clap_check.cpp").read_bytes()
+        files["banked_editor.cpp"] = (banked_source / "native_editor.cpp").read_bytes()
+        files["banked_native_check.cpp"] = (banked_source / "native_check.cpp").read_bytes()
+        if not args.ui:
+            files["editor/layout.json"] = (banked_source / "layout.json").read_bytes()
+        files["banked_check.cpp"] = (banked_source / "check.cpp").read_bytes()
+        files["banked_clap_check.cpp"] = (banked_source / "clap_check.cpp").read_bytes()
     if android_app:
         android_templates = templates / "android"
         android_example = notices / "examples" / "android_designer"
@@ -175,6 +180,8 @@ def new_project(args):
                 source = notices / source_path
             files[name] = source.read_bytes()
     for name in ("gain.hpp", "processor.cpp", "main.cpp", "editor.cpp"):
+        if banked and name == "editor.cpp":
+            continue
         if instrument and name in ("processor.cpp", "main.cpp"):
             files[name] = ((instrument_source / name).read_bytes()
                 .replace(b"com.example.cell.sine", plugin_id.encode("ascii"))

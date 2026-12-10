@@ -181,6 +181,15 @@ def test(script):
             if template == "banked":
                 assert (project / fixture["input"]).read_bytes().startswith(b"RIFF")
                 assert fixture["factory_presets"] == ["2:4", "5:3"]
+        native = run(script, root, "NativeBanked", "--template", "banked", "--ui")
+        assert native.returncode == 0, native.stderr
+        native_project = root / "NativeBanked"
+        native_config = (native_project / "CMakeLists.txt").read_text(encoding="utf-8")
+        assert 'option(CELL_PROJECT_UI "Build the Cell native editor for CLAP and VST3" ON)' in native_config
+        assert 'option(CELL_PROJECT_DESIGNER "Build the Cell UI Designer plug-in editor" OFF)' in native_config
+        assert (native_project / "banked_editor.cpp").is_file()
+        assert (native_project / "banked_native_check.cpp").is_file()
+        assert not (native_project / "editor/cell-plugin-editor.html").exists()
         invalid = run(script, root, "NotBanked", "--template", "banked", "--format", "lv2")
         assert invalid.returncode != 0 and not (root / "NotBanked").exists()
 

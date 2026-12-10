@@ -1091,6 +1091,8 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_instrument/processor.c
     DESTINATION "${CELL_CLI_TEMPLATE_DIR}/instrument")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/clap_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_editor.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/layout.json"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/cell-plugin-editor.html"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/cell-ui-bindings.hpp"
