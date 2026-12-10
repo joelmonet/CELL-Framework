@@ -10,8 +10,8 @@
     },
     {
       "path": ".github/workflows/apple-sdk.yml",
-      "bytes": 17248,
-      "sha256": "191593ff78a25ea6e03f401e4de9d0b6c10e74bb01366d196aeb5197801b3815"
+      "bytes": 17548,
+      "sha256": "9c11a3a8dfd818485fc028a9290ca5e4d2968e8c4553392e004d2883a39db48f"
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
