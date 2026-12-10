@@ -3765,8 +3765,8 @@
     },
     {
       "path": "tools/license_tool.cpp",
-      "bytes": 5455,
-      "sha256": "772885c4a6656766ec5a3fb8d029af19f30832f9523efba272e9b9f70b1c4f11"
+      "bytes": 6693,
+      "sha256": "543cda3afeb3dec13eaad40e763653fef5432a4a27f002dc3e87fb55161ddbd2"
     },
     {
       "path": "tools/package_framework.py",

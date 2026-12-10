@@ -7,14 +7,19 @@
 //   cell-license verify <public-key-hex> --product P [--machine ID] <token>
 //   cell-license machine --product P
 #include <cell/licensing.hpp>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
-#if !defined(_WIN32)
-#include <sys/stat.h>
+#if defined(_WIN32)
+#include <windows.h>
+#include <sddl.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
 #endif
 
 namespace L = cell::licensing;
@@ -29,6 +34,36 @@ int usage() {
                  "  cell-license machine --product P\n";
     return 2;
 }
+bool writeNewSecret(const std::filesystem::path& path, std::string_view text) {
+#if defined(_WIN32)
+    // Protect the key when it is created, including in a shared directory.
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            L"D:P(A;;GA;;;OW)(A;;GA;;;SY)", SDDL_REVISION_1, &descriptor, nullptr))
+        return false;
+    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+    const auto file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &attributes,
+                                  CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    LocalFree(descriptor);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    const bool saved = WriteFile(file, text.data(), static_cast<DWORD>(text.size()), &written, nullptr) &&
+                       written == text.size();
+    const bool closed = CloseHandle(file) != 0;
+#else
+    const auto descriptor = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (descriptor < 0) return false;
+    auto* file = ::fdopen(descriptor, "wb");
+    if (!file) {
+        ::close(descriptor);
+        return false;
+    }
+    const bool saved = std::fwrite(text.data(), 1, text.size(), file) == text.size();
+    const bool closed = std::fclose(file) == 0;
+#endif
+    return saved && closed;
+}
+
 bool readSecret(const std::string& file, L::SecretKey& key) {
     std::ifstream in(file);
     std::string hex;
@@ -56,16 +91,11 @@ int main(int argc, char** argv) {
     };
     const auto& command = args[0];
     if (command == "keygen" && args.size() == 2) {
-        if (std::filesystem::exists(args[1])) { std::cerr << args[1] << " exists; refusing to overwrite a secret key\n"; return 1; }
         const auto secret = L::generateSecretKey();
-        {
-            std::ofstream out(args[1]);
-            out << L::toHex(secret) << '\n';
-            if (!out) { std::cerr << "cannot write " << args[1] << '\n'; return 1; }
+        if (!writeNewSecret(args[1], L::toHex(secret) + '\n')) {
+            std::cerr << "cannot create a new private key at " << args[1] << '\n';
+            return 1;
         }
-#if !defined(_WIN32)
-        ::chmod(args[1].c_str(), 0600);
-#endif
         const auto pub = L::publicKeyOf(secret);
         std::cout << "secret key written to " << args[1] << " (keep it off the product, out of source control)\n"
                   << "public key: " << L::toHex(pub) << "\n\nIn the product:\n    constexpr cell::licensing::PublicKey vendorKey{";
