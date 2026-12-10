@@ -211,7 +211,7 @@ FILES = {
     'src/ui/wayland_runtime.hpp', 'src/ui/wayland_runtime.cpp', 'src/ui/window_wayland.hpp', 'src/ui/window_wayland.cpp', 'tests/wayland_window_tests.cpp', 'framework/WAYLAND.md',
     'include/cell/plugin_host.hpp', 'src/hosting/clap_host.cpp', 'tests/plugin_host_tests.cpp', 'framework/HOSTING.md',
     'include/cell/loudness.hpp', 'tests/loudness_tests.cpp', 'framework/LOUDNESS.md',
-    'include/cell/hot_reload.hpp', 'src/hot_reload.cpp', 'tests/hot_reload_module.cpp', 'tests/hot_reload_tests.cpp', 'framework/HOT-RELOAD.md',
+    'include/cell/hot_reload.hpp', 'src/hot_reload.cpp', 'tests/hot_reload_module.cpp', 'tests/hot_reload_tests.cpp', 'framework/HOT-RELOAD.md', 'framework/FADERS.md',
     'include/cell/licensing.hpp', 'src/licensing/crypto.hpp', 'src/licensing/sha512.cpp', 'src/licensing/ed25519.cpp', 'src/licensing/licensing.cpp',
     'tools/license_tool.cpp', 'tests/licensing_tests.cpp', 'framework/LICENSING.md', 'framework/GPU-CANVAS.md',
     'framework/PRESENTATION.md', 'framework/ACCESSIBILITY.md', 'tests/widget_accessibility_tests.cpp',

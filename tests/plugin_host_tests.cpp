@@ -77,9 +77,13 @@ int main(int argc, char** argv) {
         std::vector<std::string> problems;
         const auto scanned = host::scan(folders, &problems);
         need(std::any_of(scanned.begin(), scanned.end(), [&](const auto& p) { return p.id == d.id; }), "scan finds the plug-in");
-        ::setenv("CLAP_PATH", "/opt/a:/opt/b", 1);
+#if defined(_WIN32)
+        need(_putenv_s("CLAP_PATH", "cell-test-clap-a;cell-test-clap-b") == 0, "set CLAP_PATH");
+#else
+        need(::setenv("CLAP_PATH", "cell-test-clap-a:cell-test-clap-b", 1) == 0, "set CLAP_PATH");
+#endif
         const auto paths = host::defaultSearchPaths();
-        need(paths.size() >= 2 && paths[0] == "/opt/a" && paths[1] == "/opt/b", "CLAP_PATH comes first");
+        need(paths.size() >= 2 && paths[0] == "cell-test-clap-a" && paths[1] == "cell-test-clap-b", "CLAP_PATH comes first");
         need(!host::HostedPlugin::load(file, "org.example.missing", error) && !error.empty(), "an unknown id is refused");
         std::cout << "PASS scanning: describe, scan and CLAP_PATH\n";
 

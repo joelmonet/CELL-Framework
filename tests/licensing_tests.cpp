@@ -4,13 +4,13 @@
 // then license issue/verify with every failure status, the license store
 // with clock-rollback detection, machine binding and activation.
 #include <cell/licensing.hpp>
+#include <cell/uuid.hpp>
 #include "crypto.hpp"
 #include <chrono>
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
 #include <string>
-#include <unistd.h>
 #include <vector>
 
 namespace L = cell::licensing;
@@ -133,16 +133,16 @@ int main() {
         // issued 0: activate() stamps the real time, so the store test below
         // (which uses the real clock) sees a license that is already valid.
         const auto bound = L::activate(*parsed, base, secret);
-        L::VerifyOptions onThis = at;
+        L::VerifyOptions onThis;
         onThis.machine = here;
         expect(bound, L::Status::valid, "a machine-bound license on its machine", onThis);
-        L::VerifyOptions onOther = at;
+        L::VerifyOptions onOther = onThis;
         onOther.machine = "AAAA-BBBB-CCCC-DDDD";
         expect(bound, L::Status::wrongMachine, "a machine-bound license elsewhere", onOther);
         std::cout << "PASS activation: machine id " << here << ", request JSON, bound token valid here and refused elsewhere\n";
 
         // The store.
-        const auto folder = std::filesystem::temp_directory_path() / ("cell-license-" + std::to_string(getpid()));
+        const auto folder = std::filesystem::temp_directory_path() / ("cell-license-" + cell::Uuid{}.toString().toStdString());
         L::Store store("Example Audio", "com.example.synth", folder);
         need(store.check(key).status == L::Status::missing, "no file yet");
         need(store.save(bound), "save");

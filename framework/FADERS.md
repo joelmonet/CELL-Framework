@@ -28,17 +28,6 @@ hover/focus treatment and accessibility metadata. Empty/nonfinite bounds and
 empty surfaces produce no drawing; enabled=false applies a dimming opacity.
 Neither preparation nor drawing is an audio-callback operation.
 
-This addition contains no bundled skins, product module identities, style
-policy, preset schema, networking or DSP. Existing Designer artwork can be
-exported by its owner and prepared through this API. The example accepts an
-image filename to make that ownership boundary explicit.
-
-```sh
-cmake -S examples/native_fader -B build-fader -DCMAKE_PREFIX_PATH=/path/to/cell
-cmake --build build-fader
-./build-fader/cell_native_fader cap.png preview.png
-```
-
-This is a source addition. The separate product integration exercises real
-native module painting; it does not certify every host/platform or promise
-that native Canvas rendering never allocates internally.
+Use artwork exported from the Designer or supply a raster asset from your
+project. Pass the encoded bytes to `PreparedCap` before the editor's first
+paint and reuse the prepared image between frames.

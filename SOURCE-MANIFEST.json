@@ -15,8 +15,8 @@
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
-      "bytes": 6559,
-      "sha256": "8fa80fb0bfd16263e618972756a69ebe4d8013630a0c4c6497b1c1a210e5bedd"
+      "bytes": 6738,
+      "sha256": "fb9bd4ecf991bf2d5ddca112f84b0a432ff43aca5e02e2a0227b788970afde22"
     },
     {
       "path": ".github/workflows/raspberry-pi-sdk.yml",
@@ -682,6 +682,11 @@
       "path": "framework/CPP-STANDARDS.md",
       "bytes": 3994,
       "sha256": "cf12f26ab9435ff57836a8891ad344a05d5d3a35b23ce7f0ad013f0736165231"
+    },
+    {
+      "path": "framework/FADERS.md",
+      "bytes": 1693,
+      "sha256": "f016cd5958b649a5bfb1c067acc320caf0957557ab2f7dcd7c60a67d8512813b"
     },
     {
       "path": "framework/FEATURES.md",
@@ -2735,8 +2740,8 @@
     },
     {
       "path": "tests/licensing_tests.cpp",
-      "bytes": 12611,
-      "sha256": "38123ed025290205901551617b87ced221636acd2bb46469c2a64e21efe0007b"
+      "bytes": 12628,
+      "sha256": "a3af451fbfe8d048eebd0542e78bdd5fc737fdc9d3fe030357c9ab0d3aa54e65"
     },
     {
       "path": "tests/localization_tests.cpp",
@@ -2860,8 +2865,8 @@
     },
     {
       "path": "tests/plugin_host_tests.cpp",
-      "bytes": 8580,
-      "sha256": "5ac5d31203718ec0d1ef00516014b3b6e09a1ce1f95a3cf095f2dbd5dc63add6"
+      "bytes": 8778,
+      "sha256": "e89aeee8681720ec0a7bd890120f3a709cc9fa5c989d330281227f42b585c5b8"
     },
     {
       "path": "tests/pooled_file_tests.cpp",
@@ -3770,8 +3775,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 23560,
-      "sha256": "9c27bc85a57dd037d72ee2a86d6cae4b45628a21623dfcf384071fc343c5fba6"
+      "bytes": 23583,
+      "sha256": "915a72071df400a7f264e62804d8cfd52ced050a7325a959ebe0adea4bf7c4ff"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
