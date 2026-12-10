@@ -7,12 +7,16 @@
 #include <fstream>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 #if defined(_WIN32)
 #define NOMINMAX
 #include <windows.h>
 #elif defined(__APPLE__)
+#include <TargetConditionals.h>
+#if TARGET_OS_OSX
 #include <unistd.h>
 #include <uuid/uuid.h>
+#endif
 #endif
 
 namespace cell::licensing {
@@ -95,28 +99,33 @@ std::span<const std::uint8_t> bytes(std::string_view s) { return {reinterpret_ca
 
 std::string rawMachineIdentity() {
 #if defined(_WIN32)
+    HKEY registryKey{};
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", 0,
+                      KEY_QUERY_VALUE | KEY_WOW64_64KEY, &registryKey) != ERROR_SUCCESS)
+        return {};
     wchar_t value[128]{};
     DWORD size = sizeof value;
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Cryptography", L"MachineGuid", RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, value, &size) ==
-        ERROR_SUCCESS) {
-        std::string out;
-        for (const wchar_t* c = value; *c; ++c) out += char(*c);
-        return out;
-    }
-    return {};
-#elif defined(__APPLE__)
+    const auto status = RegGetValueW(registryKey, nullptr, L"MachineGuid", RRF_RT_REG_SZ, nullptr, value, &size);
+    RegCloseKey(registryKey);
+    if (status != ERROR_SUCCESS) return {};
+    std::string out;
+    for (const wchar_t* c = value; *c; ++c) out += char(*c);
+    return out;
+#elif defined(__APPLE__) && TARGET_OS_OSX
     uuid_t id{};
     const timespec wait{1, 0};
     if (gethostuuid(id, &wait) != 0) return {};
     uuid_string_t text{};
     uuid_unparse_upper(id, text);
     return text;
-#else
+#elif !defined(__APPLE__) && !defined(__ANDROID__)
     for (const char* path : {"/etc/machine-id", "/var/lib/dbus/machine-id"}) {
         std::ifstream in(path);
         std::string id;
         if (in >> id && !id.empty()) return id;
     }
+    return {};
+#else
     return {};
 #endif
 }
@@ -224,6 +233,7 @@ Result verify(std::string_view token, const PublicKey& key, std::string_view pro
 
 std::string machineId(std::string_view product) {
     const auto raw = rawMachineIdentity();
+    if (raw.empty()) return {};
     detail::Sha512 h;
     const std::string_view tag = "cell-machine-1";
     h.update(tag.data(), tag.size());
@@ -333,7 +343,7 @@ std::optional<ActivationRequest> ActivationRequest::parse(std::string_view text)
         const auto* product = v["product"].string();
         const auto* key = v["key"].string();
         const auto* machine = v["machine"].string();
-        if (!product || !key || !machine) return std::nullopt;
+        if (!product || !key || !machine || machine->empty()) return std::nullopt;
         r.product = *product;
         r.key = *key;
         r.machine = *machine;
@@ -345,6 +355,7 @@ std::optional<ActivationRequest> ActivationRequest::parse(std::string_view text)
 }
 
 std::string activate(const ActivationRequest& request, License base, const SecretKey& secret) {
+    if (request.machine.empty()) throw std::invalid_argument("a machine identifier is required for activation");
     base.product = request.product;
     base.machine = request.machine;
     if (base.id.empty()) base.id = request.key;
