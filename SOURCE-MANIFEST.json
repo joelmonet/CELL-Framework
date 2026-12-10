@@ -675,8 +675,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76630,
-      "sha256": "de7848bcad425f09ff523b554c004b7ac417f21beb87e4481ce49baae202bac5"
+      "bytes": 76846,
+      "sha256": "53794ed19756522133cd2f3332ede03a7be0db13e19a64479645e97c37339546"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
