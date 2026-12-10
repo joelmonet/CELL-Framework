@@ -204,19 +204,19 @@ bool glxPresenterUploads(Display* display) {
 }
 
 void windowPresents(Display* display, ui::WindowPresentation mode, bool expectGpu, Visual* visual = nullptr, int depth = 0) {
-    ::Window parent = 0;
-    Colormap colormap = 0;
-    if (visual) {
-        XSetWindowAttributes attributes{};
-        colormap = attributes.colormap = XCreateColormap(display, DefaultRootWindow(display), visual, AllocNone);
-        attributes.border_pixel = 0;
-        attributes.background_pixel = 0;
-        attributes.override_redirect = True;
-        parent = XCreateWindow(display, DefaultRootWindow(display), 0, 0, 500, 400, 0, depth, InputOutput, visual,
-                               CWColormap | CWBorderPixel | CWBackPixel | CWOverrideRedirect, &attributes);
-        XMapWindow(display, parent);
-        XSync(display, False);
-    }
+    // Give this pixel test a mapped host whose geometry and exposure are
+    // controlled by the test, including when a window manager is running.
+    const int screen = DefaultScreen(display);
+    const auto root = RootWindow(display, screen);
+    auto* hostVisual = visual ? visual : DefaultVisual(display, screen);
+    const int hostDepth = visual ? depth : DefaultDepth(display, screen);
+    XSetWindowAttributes attributes{};
+    attributes.colormap = XCreateColormap(display, root, hostVisual, AllocNone);
+    attributes.override_redirect = True;
+    const auto parent = XCreateWindow(display, root, 0, 0, 500, 400, 0, hostDepth, InputOutput, hostVisual,
+                                      CWColormap | CWBorderPixel | CWBackPixel | CWOverrideRedirect, &attributes);
+    XMapWindow(display, parent);
+    XSync(display, False);
     Scene scene;
     ui::Window window(scene);
     window.setPresentation(mode);
@@ -247,7 +247,8 @@ void windowPresents(Display* display, ui::WindowPresentation mode, bool expectGp
               << ", last " << after.lastPresentedPixels << " px, paint " << after.lastPaintMilliseconds
               << " ms, present " << after.lastPresentMilliseconds << " ms\n";
     window.close();
-    if (parent) { XDestroyWindow(display, parent); XFreeColormap(display, colormap); }
+    XDestroyWindow(display, parent);
+    XFreeColormap(display, attributes.colormap);
 }
 #endif
 

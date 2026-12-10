@@ -5,6 +5,7 @@
 // and incompatible libraries are refused without disturbing the running
 // DSP, and a rebuild storm under load.
 #include <cell/hot_reload.hpp>
+#include <cell/uuid.hpp>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -96,7 +97,7 @@ int main(int argc, char** argv) {
     try {
         need(argc == 5, "usage: cell_hot_reload_tests <half> <quarter> <bad-abi> <not-a-library>");
         const fs::path half = argv[1], quarter = argv[2], badAbi = argv[3], junk = argv[4];
-        const auto dir = fs::temp_directory_path() / ("cell-hot-" + std::to_string(::getpid()));
+        const auto dir = fs::temp_directory_path() / ("cell-hot-" + cell::Uuid{}.toString().toStdString());
         fs::create_directories(dir);
         const auto live = dir / half.filename();
         install(half, live);

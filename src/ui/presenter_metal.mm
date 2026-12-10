@@ -6,6 +6,7 @@
 #include "presenter_metal.hpp"
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CATransaction.h>
 #include <algorithm>
 #include <cstring>
 #include <vector>

@@ -2370,8 +2370,8 @@
     },
     {
       "path": "src/ui/presenter_metal.mm",
-      "bytes": 6707,
-      "sha256": "aedfe838b8d7dd1380d33a413ced3765e043b53780c0bdf1dfe032b2cea3acc4"
+      "bytes": 6744,
+      "sha256": "b274d1cd3193b321005861937d18e0576a2f00b286498a0c7e3c11c0927f0312"
     },
     {
       "path": "src/ui/skin_scene.cpp",
@@ -2685,8 +2685,8 @@
     },
     {
       "path": "tests/hot_reload_tests.cpp",
-      "bytes": 7729,
-      "sha256": "c95b001ba0a821ee220513db5091e42024c2f59c1785d37056cc38ae7aa1b0ce"
+      "bytes": 7765,
+      "sha256": "293c0aaa0987a839b855e358e9d89746db766c758063ec454246b74232fdc9f7"
     },
     {
       "path": "tests/instrument_controller_tests.cpp",
@@ -3225,8 +3225,8 @@
     },
     {
       "path": "tests/ui_presentation_tests.cpp",
-      "bytes": 18051,
-      "sha256": "d4a2d21b74a0632c2f1b8f27ed5314d698b49daa7fc28ac13a826b7b4d8d0b9c"
+      "bytes": 18241,
+      "sha256": "b5834453e7267321594e2f1b1c25c6fe534147977fa6497352bd01d9292deadf"
     },
     {
       "path": "tests/ui_scaling_tests.cpp",
