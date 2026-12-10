@@ -53,7 +53,7 @@ def qualify_banked(previous_sdk, candidate_sdk, work, jobs):
         folder = work / name
         folder.mkdir(parents=True)
         project = folder / "BankedTrim"
-        cell = (sys.executable, sdk / "bin" / "cell")
+        cell = (sys.executable, sdk / "bin" / ("cell.py" if sys.platform == "win32" else "cell"))
         run(*cell, "new", "BankedTrim", "--template", "banked", "--id", project_id, "--output", project)
         run(*cell, "release", project, "--build-dir", folder / "build", "--jobs", str(jobs),
             "--cmake-arg=-DCELL_PROJECT_DESIGNER=OFF", *release_args)

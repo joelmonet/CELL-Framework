@@ -3070,8 +3070,8 @@
     },
     {
       "path": "tests/session_compatibility/qualify.py",
-      "bytes": 7626,
-      "sha256": "d0da2f7523d7be35e14d371b1c654b8c16971610d32919af2d8d9333c2ec1c63"
+      "bytes": 7670,
+      "sha256": "871234087c99a8887e50eec2b32ec497d24a6d599b000021522db6725d25ffdd"
     },
     {
       "path": "tests/session_compatibility/session.cpp",
