@@ -865,8 +865,8 @@
     },
     {
       "path": "framework/REALTIME-GUARD.md",
-      "bytes": 6990,
-      "sha256": "d6a4d7e1245cbb764cd33bc4a3f3c81abf5548d15469a7b446f2a32cc43f0eb1"
+      "bytes": 7161,
+      "sha256": "4dda8adbb8ecab34c0ae5023c95f29ad0caec7f79a3f9c979143b3ab6259e604"
     },
     {
       "path": "framework/RELEASE-R39.md",
@@ -2905,8 +2905,8 @@
     },
     {
       "path": "tests/realtime_guard_tests.cpp",
-      "bytes": 12590,
-      "sha256": "5a0ff12734c49cbf8a3793010141f6e5f6c1821fc842c2402940d04cc2345240"
+      "bytes": 13307,
+      "sha256": "37b184a33c1588e83a1af38a9af685dd7cf534d4efce7dda901052731d364b85"
     },
     {
       "path": "tests/resonance_mask_tests.cpp",

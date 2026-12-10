@@ -130,14 +130,16 @@ but every Permit hides a possible problem, so use them sparingly.
 | --- | --- | --- | --- |
 | `new` / `delete` (every form, including STL containers, `std::function`, strings) | yes | yes | yes |
 | C `malloc`, `calloc`, `realloc`, `free`, `posix_memalign`, `aligned_alloc` | yes | no | no |
-| mutex and read/write locks (`std::mutex`, `std::shared_mutex`, pthreads; Win32 critical sections and SRW locks) | yes | yes | yes |
-| condition-variable, semaphore and handle waits | yes | yes | yes |
-| sleeps (`sleep`, `usleep`, `nanosleep`, `Sleep`, `std::this_thread::sleep_*`) | yes | yes | yes |
+| mutex and read/write locks (`std::mutex`, `std::shared_mutex`, pthreads; Win32 critical sections and SRW locks) | yes | direct pthread calls | yes |
+| condition-variable, semaphore and handle waits | yes | direct POSIX calls | yes |
+| sleeps (`sleep`, `usleep`, `nanosleep`, `Sleep`, `std::this_thread::sleep_*`) | yes | direct POSIX calls | yes |
 
 - Only calls made by code built into the checked binary are seen. The host,
   other plug-ins and system libraries are never intercepted, and nothing is
   exported:
-  - Linux and macOS lock and sleep hooks have hidden visibility.
+  - Linux and macOS lock and sleep hooks have hidden visibility. On macOS
+    synchronization and sleep calls made inside the system libc++ binary
+    are outside the scope of these hooks.
   - Linux C allocation goes through the linker's `--wrap`, which only
     rewrites references inside the plug-in's own link.
   - Windows patches the plug-in module's own import table at load (Win32,
