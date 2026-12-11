@@ -27,14 +27,16 @@ struct Receiver {
         active.fetch_add(1);
         if (enabled.load() && events && events->protocol == int(midi2)) {
             auto* packet = events->packets;
-            for (UInt i = 0; i < events->count; ++i) {
+            std::size_t delivered{};
+            for (UInt i = 0; i < events->count && delivered < eventCapacity; ++i) {
                 const auto words = packet->size;
-                if (words > 64) break;
-                for (UInt offset = 0; offset < words;) {
+                if (!words || words > 64) break;
+                for (UInt offset = 0; offset < words && delivered < eventCapacity;) {
                     const auto count = umpWordCount(packet->words[offset]);
                     if (!count || count > words - offset) break;
                     const auto event = MidiEvent::universalPacket(0, {packet->words + offset, count});
                     receive(owner, event, packet->stamp);
+                    ++delivered;
                     offset += count;
                 }
                 if (i + 1 < events->count)

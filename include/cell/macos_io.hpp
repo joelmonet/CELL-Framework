@@ -37,7 +37,8 @@ namespace cell::midi {
 // A Core MIDI virtual destination and output port for host-endian MIDI 2.0
 // UMPs. Timestamps are native host ticks, with zero meaning immediate on send.
 // Receive runs on the system MIDI thread. Keep the callback bounded, with no
-// blocking, allocation or lifecycle calls. The event is owned by the callback.
+// blocking, allocation or lifecycle calls. Delivery is capped at eventCapacity
+// events per system callback. The caller must copy any event it retains.
 class CoreMidiPort {
 public:
     using Receive = void (*)(void*, const MidiEvent&, std::uint64_t hostTime) noexcept;

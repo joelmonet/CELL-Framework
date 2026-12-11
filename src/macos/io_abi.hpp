@@ -48,10 +48,14 @@ struct StreamFormat {
     UInt format, flags, packetBytes, packetFrames, frameBytes, channels, sampleBits, reserved;
 };
 
-template <class ObjectAddress, class AudioBuffers, class Timestamp>
+template <class AudioBuffers, class Timestamp>
+using AudioCallback = Status (*)(UInt, const Timestamp*, const AudioBuffers*, const Timestamp*,
+                                 AudioBuffers*, const Timestamp*, void*);
+
+template <class ObjectAddress, class AudioBuffers, class Timestamp,
+          class Proc = AudioCallback<AudioBuffers, Timestamp>>
 struct AudioAbi {
-    using Callback = Status (*)(UInt, const Timestamp*, const AudioBuffers*, const Timestamp*,
-                                AudioBuffers*, const Timestamp*, void*);
+    using Callback = Proc;
     using Create = Status (*)(UInt, Callback, void*, Callback*);
     using Transport = Status (*)(UInt, Callback);
     using Get = Status (*)(UInt, const ObjectAddress*, UInt, const void*, UInt*, void*);
@@ -75,9 +79,12 @@ struct EventList {
 #pragma pack(pop)
 using Events = EventList<int>;
 
-template <class List, class Packet, class Protocol>
+template <class List>
+using MidiReceiver = void (^)(const List*, void*);
+
+template <class List, class Packet, class Protocol, class Receiver = MidiReceiver<List>>
 struct MidiAbi {
-    using Receive = void (^)(const List*, void*);
+    using Receive = Receiver;
     using Destination = Status (*)(UInt, String, Protocol, UInt*, Receive);
     using Output = Status (*)(UInt, String, UInt*);
     using Dispose = Status (*)(UInt);
@@ -121,7 +128,10 @@ static_assert(defaultInput == kAudioHardwarePropertyDefaultInputDevice && defaul
 static_assert(translateUid == kAudioHardwarePropertyTranslateUIDToDevice && utf8 == kCFStringEncodingUTF8);
 static_assert(linearPcm == kAudioFormatLinearPCM && floatFlag == kAudioFormatFlagIsFloat &&
               bigEndian == kAudioFormatFlagIsBigEndian && nonInterleaved == kAudioFormatFlagIsNonInterleaved);
-using NativeAudio = AudioAbi<AudioObjectPropertyAddress, AudioBufferList, AudioTimeStamp>;
+// Newer SDKs annotate callbacks and some functions with nonblocking.
+// Check that guarantee separately from the calling types.
+using NativeAudio = AudioAbi<AudioObjectPropertyAddress, AudioBufferList, AudioTimeStamp, AudioDeviceIOProc>;
+static_assert(std::is_convertible_v<AudioDeviceIOProc, AudioCallback<AudioBufferList, AudioTimeStamp>>);
 static_assert(std::is_same_v<NativeAudio::Create, decltype(&AudioDeviceCreateIOProcID)>);
 static_assert(std::is_same_v<NativeAudio::Transport, decltype(&AudioDeviceStart)>);
 static_assert(std::is_same_v<NativeAudio::Transport, decltype(&AudioDeviceStop)>);
@@ -140,15 +150,16 @@ static_assert(offsetof(Events, packets) == offsetof(MIDIEventList, packet));
 static_assert(offsetof(Events::Packet, size) == offsetof(MIDIEventPacket, wordCount));
 static_assert(offsetof(Events::Packet, words) == offsetof(MIDIEventPacket, words));
 static_assert(midi2 == kMIDIProtocol_2_0);
-using NativeMidi = MidiAbi<MIDIEventList, MIDIEventPacket, MIDIProtocolID>;
+using NativeMidi = MidiAbi<MIDIEventList, MIDIEventPacket, MIDIProtocolID, MIDIReceiveBlock>;
+static_assert(std::is_convertible_v<MIDIReceiveBlock, MidiReceiver<MIDIEventList>>);
 static_assert(std::is_same_v<NativeMidi::Destination, decltype(&MIDIDestinationCreateWithProtocol)>);
 static_assert(std::is_same_v<NativeMidi::Output, decltype(&MIDIOutputPortCreate)>);
 static_assert(std::is_same_v<NativeMidi::Dispose, decltype(&MIDIPortDispose)>);
 static_assert(std::is_same_v<NativeMidi::Dispose, decltype(&MIDIEndpointDispose)>);
 static_assert(std::is_same_v<NativeMidi::Dispose, decltype(&MIDIClientDispose)>);
-static_assert(std::is_same_v<NativeMidi::Init, decltype(&MIDIEventListInit)>);
-static_assert(std::is_same_v<NativeMidi::Add, decltype(&MIDIEventListAdd)>);
-static_assert(std::is_same_v<NativeMidi::Send, decltype(&MIDISendEventList)>);
+static_assert(std::is_convertible_v<decltype(&MIDIEventListInit), NativeMidi::Init>);
+static_assert(std::is_convertible_v<decltype(&MIDIEventListAdd), NativeMidi::Add>);
+static_assert(std::is_convertible_v<decltype(&MIDISendEventList), NativeMidi::Send>);
 static_assert(std::is_same_v<Status (*)(String, MIDINotifyProc, void*, UInt*), decltype(&MIDIClientCreate)>);
 #endif
 

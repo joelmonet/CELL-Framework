@@ -29,7 +29,10 @@ struct Layout { unsigned frames{}, channels{}; };
 Layout layout(std::span<const macos::AudioBuffer> list) noexcept {
     Layout result;
     for (const auto& buffer : list) {
-        if (!buffer.data || !buffer.bytes) continue;
+        if (!buffer.data || !buffer.bytes) {
+            if (buffer.channels) return {};
+            continue;
+        }
         if (!buffer.channels || buffer.channels > 64 || result.channels + buffer.channels > 64)
             return {};
         const auto stride = buffer.channels * sizeof(float);
@@ -156,6 +159,7 @@ struct CoreAudioDevice::Impl {
         const auto outLayout = layout(out);
         const auto outputs = self.format.outputChannels;
         const auto inputs = self.format.inputChannels;
+        if (!outputs) silence(out);
         const unsigned count = outputs ? outLayout.frames : inLayout.frames;
         if (!count || count > self.capacity || (outputs && outLayout.channels < outputs)) {
             silence(out);
