@@ -1,26 +1,6 @@
-name: BankedTrim macOS VST3 release
+name: BankedTrim signing and lifecycle smoke
 
-on:
-  workflow_dispatch:
-    inputs:
-      windows_run:
-        description: Actions run containing windows-built-banked-trim-vst3
-        required: true
-        type: string
-      windows_zip_sha:
-        description: SHA-256 printed by the Windows build
-        required: true
-        type: string
-      version:
-        description: Three-part macOS bundle version
-        required: true
-        default: "0.1.0"
-        type: string
-      reopen_cycles:
-        description: Clean REAPER open and quit cycles per session and Mac
-        required: true
-        default: "5"
-        type: string
+on: workflow_dispatch
 
 permissions:
   contents: read
@@ -30,85 +10,59 @@ defaults:
   run:
     shell: bash
 
+env:
+  SOURCE_SHA: e9d43b6f736ffcfa9c4ba1addeb707448ec5ae50860cf7e8d95d4b9fa29b4643
+
 jobs:
-  sign:
+  stage:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 10
     outputs:
-      dmg_sha: ${{ steps.distribute.outputs.dmg_sha }}
+      sha: ${{ steps.image.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check release inputs and credentials
-        env:
-          WINDOWS_RUN: ${{ inputs.windows_run }}
-          SOURCE_SHA: ${{ inputs.windows_zip_sha }}
-          VERSION: ${{ inputs.version }}
-          REOPEN_CYCLES: ${{ inputs.reopen_cycles }}
-          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          [[ "$WINDOWS_RUN" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[a-fA-F0-9]{64}$ ]]
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$REOPEN_CYCLES" =~ ^([2-9]|1[0-9]|2[0-5])$ ]]
-          missing=()
-          for name in APPLE_DEVELOPER_ID_P12_BASE64 APPLE_DEVELOPER_ID_P12_PASSWORD \
-                      APPLE_NOTARY_KEY_BASE64 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
-            if [[ -z "${!name}" ]]; then missing+=("$name"); fi
-          done
-          if (( ${#missing[@]} )); then
-            printf 'Missing GitHub Actions secret: %s\n' "${missing[@]}" >&2
-            exit 1
-          fi
       - uses: actions/download-artifact@v4
         with:
           name: windows-built-banked-trim-vst3
           path: ${{ runner.temp }}/unsigned
-          run-id: ${{ inputs.windows_run }}
+          run-id: 48738718537
           github-token: ${{ github.token }}
-      - name: Sign and notarize the exact Windows build
-        id: distribute
-        env:
-          SOURCE_SHA: ${{ inputs.windows_zip_sha }}
-          VERSION: ${{ inputs.version }}
-          APPLE_DEVELOPER_ID_P12_BASE64: ${{ secrets.APPLE_DEVELOPER_ID_P12_BASE64 }}
-          APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_P12_PASSWORD }}
-          APPLE_NOTARY_KEY_BASE64: ${{ secrets.APPLE_NOTARY_KEY_BASE64 }}
-          APPLE_NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
+      - name: Developer signing smoke without release credentials
+        id: image
         run: |
-          umask 077
-          credentials="$(mktemp -d)"
-          keychain="$credentials/release.keychain-db"
-          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true; rm -rf "$credentials"' EXIT
-          password="$(openssl rand -hex 24)"
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          printf '%s' "$APPLE_DEVELOPER_ID_P12_BASE64" | base64 -D > "$credentials/identity.p12"
-          printf '%s' "$APPLE_NOTARY_KEY_BASE64" | base64 -D > "$credentials/AuthKey.p8"
-          security import "$credentials/identity.p12" -k "$keychain" -P "$APPLE_DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
-          identity="$(security find-identity -v -p codesigning "$keychain" | awk '/Developer ID Application:/{print $2}')"
-          [[ "$identity" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo "Expected one valid Developer ID Application identity"; exit 1; }
-          xcrun notarytool store-credentials cell-release --key "$credentials/AuthKey.p8" \
-            --key-id "$APPLE_NOTARY_KEY_ID" --issuer "$APPLE_NOTARY_ISSUER_ID" --keychain "$keychain"
-          unset APPLE_DEVELOPER_ID_P12_BASE64 APPLE_DEVELOPER_ID_P12_PASSWORD APPLE_NOTARY_KEY_BASE64 \
-            APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID
-          dmg="$RUNNER_TEMP/signed/BankedTrim.dmg"
-          python3 tools/macos_release.py "$RUNNER_TEMP/unsigned/BankedTrim-vst3.zip" --sha256 "$SOURCE_SHA" \
-            --identity "$identity" --keychain "$keychain" --notary-profile cell-release --version "$VERSION" --output "$dmg"
-          echo "dmg_sha=$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+          python3 - <<'PYTHON'
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "tools")
+          from macos_release import create_image, digest, stage_image
+          root = Path(os.environ["RUNNER_TEMP"]).resolve()
+          work = root / "work"
+          work.mkdir()
+          image = root / "BankedTrim-smoke.dmg"
+          source_sha = os.environ["SOURCE_SHA"]
+          create_image(root / "unsigned/BankedTrim-vst3.zip", source_sha, image, "-", None, "0.1.0", work)
+          sha = digest(image.read_bytes())
+          try:
+              stage_image(image, sha, source_sha, work / "strict")
+          except ValueError as error:
+              assert "Developer ID" in str(error)
+          else:
+              raise AssertionError("An ad hoc signature passed the Developer ID check")
+          stage_image(image, sha, source_sha, work / "staged", notarized=False)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"sha={sha}\n")
+          print("Ad hoc signing and disk image staging passed. The production verification rejected the ad hoc signature.")
+          PYTHON
       - uses: actions/upload-artifact@v4
         with:
-          name: banked-trim-notarized-candidate
-          path: ${{ runner.temp }}/signed/
+          name: banked-trim-ad-hoc-smoke
+          path: ${{ runner.temp }}/BankedTrim-smoke.dmg
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
   reaper:
-    needs: sign
+    needs: stage
     strategy:
       fail-fast: false
       max-parallel: 1
@@ -116,53 +70,27 @@ jobs:
         include:
           - runner: macos-26
             arch: arm64
+            baseline_run: 48735279831
           - runner: macos-15-intel
             arch: x86_64
+            baseline_run: 48736835162
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 25
     env:
       ARCH: ${{ matrix.arch }}
-      DMG_SHA: ${{ needs.sign.outputs.dmg_sha }}
-      SOURCE_SHA: ${{ inputs.windows_zip_sha }}
-      REOPEN_CYCLES: ${{ inputs.reopen_cycles }}
+      DMG_SHA: ${{ needs.stage.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          ref: e8d0d6ea023b21833868fb1ce672ef4b11f6563b
-          path: native-reference
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: fastfloat/fast_float
-          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
-          path: ci-fast-float
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: banked-trim-notarized-candidate
+          name: banked-trim-ad-hoc-smoke
           path: ${{ runner.temp }}/signed
-      - name: Build the pinned native reference
-        run: |
-          test "$(uname -m)" = "$ARCH"
-          git init "$RUNNER_TEMP/vst3sdk"
-          git -C "$RUNNER_TEMP/vst3sdk" remote add origin https://github.com/steinbergmedia/vst3sdk.git
-          git -C "$RUNNER_TEMP/vst3sdk" fetch --depth=1 origin 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
-          git -C "$RUNNER_TEMP/vst3sdk" checkout --detach FETCH_HEAD
-          git -C "$RUNNER_TEMP/vst3sdk" submodule update --init --depth=1 base cmake pluginterfaces public.sdk
-          cmake -S native-reference/framework -B "$RUNNER_TEMP/cell-native" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_INSTALL_LIBDIR=lib \
-            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include" \
-            "-DCMAKE_INSTALL_PREFIX=$RUNNER_TEMP/install"
-          cmake --build "$RUNNER_TEMP/cell-native" --parallel 4
-          cmake --install "$RUNNER_TEMP/cell-native"
-          "$RUNNER_TEMP/install/bin/cell" new BankedTrim --template banked --format vst3 \
-            --id org.cell.cross.banked --output "$RUNNER_TEMP/BankedTrim"
-          cmake -S "$RUNNER_TEMP/BankedTrim" -B "$RUNNER_TEMP/native" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
-            -DCELL_PROJECT_DESIGNER=OFF -DSMTG_CREATE_MODULE_INFO=OFF -DBUILD_TESTING=OFF \
-            "-DCell_DIR=$RUNNER_TEMP/install/lib/cmake/Cell" "-DCELL_PROJECT_VST3_SDK=$RUNNER_TEMP/vst3sdk"
-          cmake --build "$RUNNER_TEMP/native" --target BankedTrim_VST3 --parallel 4
+      - uses: actions/download-artifact@v4
+        with:
+          name: reaper-macos-banked-vst3-${{ matrix.arch }}
+          path: ${{ runner.temp }}/baseline
+          run-id: ${{ matrix.baseline_run }}
+          github-token: ${{ github.token }}
       - name: Stage native REAPER
         run: |
           mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/reaper-image"
@@ -172,30 +100,42 @@ jobs:
           ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           hdiutil detach "$RUNNER_TEMP/reaper-image"
           swiftc tools/reaper_ci_dialogs.swift -o "$RUNNER_TEMP/reaper-alert"
-      - name: Reopen and compare the exact notarized candidate
+      - name: Check repeated REAPER launch and clean quit against the smoke DMG
         run: |
+          test "$(uname -m)" = "$ARCH"
           reaper="$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
-          baseline="$(cat "$RUNNER_TEMP/native/cell-artifacts/Release/vst3.txt")"
-          uid="$(cat "$RUNNER_TEMP/native/cell-artifacts/Release/vst3-processor-uid.txt")"
           "$RUNNER_TEMP/reaper-alert" "$reaper" > "$RUNNER_TEMP/report/reaper-alert.txt" 2>&1 &
           observer=$!
           trap 'kill "$observer" 2>/dev/null || true' EXIT
-          for mode in preset automation; do
-            options=()
-            if [[ "$mode" == automation ]]; then options+=(--automation); fi
-            python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
-              --macos-vst3-baseline "$baseline" --processor-uid "$uid" "${options[@]}" \
-              --output-dir "$RUNNER_TEMP/report/native-$mode"
-            python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
-              --macos-dmg "$RUNNER_TEMP/signed/BankedTrim.dmg" --sha256 "$DMG_SHA" --source-zip-sha256 "$SOURCE_SHA" \
-              --import-run "$RUNNER_TEMP/report/native-$mode" --reopen-cycles "$REOPEN_CYCLES" \
-              --output-dir "$RUNNER_TEMP/report/candidate-$mode"
-            cat "$RUNNER_TEMP/report/candidate-$mode/report.json"
-          done
+          python3 - <<'PYTHON'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, "tools")
+          from macos_release import stage_image
+          from qualify_reaper import qualify_staged_macos
+          root = Path(os.environ["RUNNER_TEMP"]).resolve()
+          for mode in ("preset", "automation"):
+              output = root / f"report/candidate-{mode}"
+              output.mkdir()
+              staging = output / "artifact"
+              receipt, distribution = stage_image(
+                  root / "signed/BankedTrim-smoke.dmg", os.environ["DMG_SHA"], os.environ["SOURCE_SHA"],
+                  staging, notarized=False,
+              )
+              qualify_staged_macos(
+                  root / "REAPER.app/Contents/MacOS/REAPER", staging, receipt, output, False, None,
+                  root / f"baseline/native-{mode}", True, distribution, 5,
+              )
+              report = json.loads((output / "report.json").read_text())
+              assert report["reopen_quit_cycles"] == 5
+              print(json.dumps(report, indent=2))
+          PYTHON
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: banked-trim-signed-reaper-${{ matrix.arch }}
+          name: banked-trim-smoke-reaper-${{ matrix.arch }}
           path: |
             ${{ runner.temp }}/report/*.txt
             ${{ runner.temp }}/report/*/*.json
@@ -203,19 +143,4 @@ jobs:
             ${{ runner.temp }}/report/*/*.rpp
             ${{ runner.temp }}/report/*/*.wav
             ${{ runner.temp }}/report/*/*.log
-          retention-days: 30
-
-  release-check:
-    needs: [sign, reaper]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: banked-trim-notarized-candidate
-          path: verified
-      - uses: actions/upload-artifact@v4
-        with:
-          name: banked-trim-qualified-release
-          path: verified/
-          if-no-files-found: error
           retention-days: 30

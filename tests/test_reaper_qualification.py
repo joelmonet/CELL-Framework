@@ -4,10 +4,11 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from qualify_reaper import FRAMES, RATE, compare_reopened_render, saved_plugin_ids, verify_render
+from qualify_reaper import qualify_format, FRAMES, RATE, compare_reopened_render, saved_plugin_ids, verify_render
 
 
 def write_render(path, pcm):
@@ -17,6 +18,33 @@ def write_render(path, pcm):
 
 
 class ReaperRenderTest(unittest.TestCase):
+    def test_repeated_reopens_count_only_clean_exits(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "vst3.rpp"
+            prior = root / "prior"
+            prior.mkdir()
+            (prior / project.name).write_text('  RENDER_FILE "previous.wav"\n', encoding="utf-8")
+            baseline = (prior, {"formats": {"vst3": {"passed": True}}})
+            artifact = root / "BankedTrim"
+            artifact.write_bytes(b"fixture")
+            script = root / "qualify_reaper.lua"
+            args = ("vst3", artifact, [], {}, root, [], {project: str(project), script: str(script)},
+                    script, baseline, True)
+            with patch("qualify_reaper.run_project_script", return_value=("7.86", "BankedTrim")) as reopen, \
+                 patch("qualify_reaper.run_reaper"), \
+                 patch("qualify_reaper.verify_render", return_value={"frames": 24000}):
+                report = qualify_format(*args, reopen_cycles=3)
+                self.assertEqual(report["reopen_quit_cycles"], 3)
+                self.assertEqual([call.kwargs["phase"] for call in reopen.call_args_list],
+                                 ["setup", "reopen-02", "reopen-03"])
+            with patch("qualify_reaper.run_project_script",
+                       side_effect=[("7.86", "BankedTrim"), ValueError("REAPER exited with status -11")]), \
+                 patch("qualify_reaper.run_reaper") as render:
+                with self.assertRaisesRegex(ValueError, "exited with status -11"):
+                    qualify_format(*args, reopen_cycles=3)
+                render.assert_not_called()
+
     def test_saved_vst3_identity_with_or_without_quoted_filename(self):
         uid = "5F0BF42DF5D293C33D071876440F9182"
         for filename in ('CellGain.vst3', '"Cell Gain.vst3"'):

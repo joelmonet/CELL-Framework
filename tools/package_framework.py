@@ -50,7 +50,7 @@ FILES = {
     "examples/sdk_banked/check.cpp", "examples/sdk_banked/clap_check.cpp", "examples/sdk_banked/vst3_check.cpp", "examples/sdk_banked/export.cjs",
     "examples/sdk_banked/native_editor.cpp", "examples/sdk_banked/native_check.cpp",
     "examples/sdk_banked/layout.json", "examples/sdk_banked/cell-plugin-editor.html", "examples/sdk_banked/cell-ui-bindings.hpp",
-    "tools/qualify_reaper.py", "tools/qualify_reaper.lua", "tools/macos_release.py", "tests/test_reaper_qualification.py",
+    "tools/qualify_reaper.py", "tools/qualify_reaper.lua", "tools/macos_release.py", "tools/reaper_ci_dialogs.swift", "tests/test_reaper_qualification.py",
     "tools/qualify_ardour_lv2.py", "tools/qualify_ardour_lv2.lua",
     "tools/qualify_ardour_lv2_stimulus.lua",
     "tools/project/parameter_identity.cpp", "tools/project/parameter-ids.tsv",

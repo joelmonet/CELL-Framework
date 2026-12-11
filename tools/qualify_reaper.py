@@ -330,6 +330,7 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
                   reopen_cycles=1):
     from cell_macos import extract_package
 
+    run.mkdir(parents=True)
     staging = run / "artifact"
     receipt = extract_package(package, expected_sha, staging)
     return qualify_staged_macos(reaper, staging, receipt, run, automation, profile_source, import_run, banked,
