@@ -11,12 +11,13 @@ for frame, gain in (os.getenv("CELL_REAPER_AUTOMATION") or ""):gmatch("(%d+):(-?
     steps[#steps + 1] = { time = tonumber(frame) / rate, gain = tonumber(gain) }
 end
 local names = {
-    clap = os.getenv("CELL_REAPER_CLAP_NAME") or "CLAP: Cell Gain Example (Cell SDK Example)",
+    clap = "CLAP: Cell Gain Example (Cell SDK Example)",
     vst3 = "VST3: Cell Gain Example (Cell SDK Example)",
     jsfx = "JS: Cell Gain",
 }
 
-local expected_module = os.getenv("CELL_REAPER_CLAP_MODULE")
+names[format] = os.getenv("CELL_REAPER_PLUGIN_NAME") or names[format]
+local expected_module = os.getenv("CELL_REAPER_PLUGIN_MODULE")
 
 local function check_loaded_module()
     if not expected_module then return end
@@ -26,7 +27,7 @@ local function check_loaded_module()
         if line == "n" .. expected_module then loaded = true end
     end
     listing:close()
-    assert(loaded, "REAPER did not map the CLAP executable from " .. expected_module)
+    assert(loaded, "REAPER did not map the plug-in executable from " .. expected_module)
 end
 
 local function effect_name(track, fx)

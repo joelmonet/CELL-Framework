@@ -1,5 +1,5 @@
 # Original Cell Framework implementation; see LICENSE.
-"""Build and package headless macOS CLAP plug-ins using Zig."""
+"""Build and package headless macOS plug-ins using Zig."""
 from contextlib import nullcontext
 import hashlib
 import json
@@ -120,9 +120,9 @@ def doctor(zig, arches):
     return zig, version
 
 
-def bundle_payload(bundle, plugin_id, arch):
-    if not bundle.is_dir() or bundle.suffix != ".clap":
-        raise ValueError(f"Expected a macOS CLAP bundle: {bundle}")
+def bundle_payload(bundle, plugin_id, arch, format_name):
+    if not bundle.is_dir() or bundle.suffix != f".{format_name}":
+        raise ValueError(f"Expected a macOS {format_name.upper()} bundle: {bundle}")
     files = {}
     for path in bundle.rglob("*"):
         if path.is_symlink():
@@ -144,30 +144,35 @@ def bundle_payload(bundle, plugin_id, arch):
     return bundle.name, executable, files, payload
 
 
-def package(bundles, plugin_id, output, zig, version, source):
+def package(bundles, plugin_id, output, zig, version, source, format_name="clap", vst3_sdk=None, processor_uid=None):
     if not bundles:
-        raise ValueError("Expected at least one CLAP bundle")
+        raise ValueError("Expected at least one plug-in bundle")
     reference = None
     slices = {}
     for arch, bundle in bundles.items():
-        name, executable, files, slices[arch] = bundle_payload(bundle, plugin_id, arch)
+        name, executable, files, slices[arch] = bundle_payload(bundle, plugin_id, arch, format_name)
         if reference is not None and (name, executable, files) != reference:
             raise ValueError("The slice bundles disagree on their identity, executable name or resources")
         reference = (name, executable, files)
     image = universal_macho(slices) if len(slices) > 1 else next(iter(slices.values()))
     module = f"{name}/{executable}"
     report = {
-        "schema": "cell.macos-build.v1", "format": "clap", "editor": "headless",
+        "schema": "cell.macos-build.v1", "format": format_name, "editor": "headless",
         "plugin_id": plugin_id, "minimum_macos": MIN_VERSION, "zig": version,
         "module": module, "module_sha256": digest(image),
         "slice_sha256": {arch: digest(payload) for arch, payload in slices.items()},
     }
+    if processor_uid:
+        report["processor_uid"] = processor_uid
     entries = {f"{name}/{path}": data for path, data in files.items()}
     entries[module] = image
     entries["cell-macos-build.json"] = (json.dumps(report, sort_keys=True, indent=2) + "\n").encode("utf-8")
     notices = runtimes(zig)
-    notices.update({"cell": source / "LICENSE", "cell-NOTICE": source / "NOTICE",
-                    "clap": source / "third_party/clap/LICENSE"})
+    notices.update({"cell": source / "LICENSE", "cell-NOTICE": source / "NOTICE"})
+    if format_name == "clap":
+        notices["clap"] = source / "third_party/clap/LICENSE"
+    else:
+        notices["vst3"] = vst3_sdk / "LICENSE.txt"
     for component, license_path in notices.items():
         entries[f"licenses/{component}.txt"] = license_path.read_bytes()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -195,8 +200,16 @@ def build(args, artifact_path, default_source):
     if not toolchain.is_file():
         raise ValueError("Supply --cell-source with a matching Cell SDK source checkout or extracted source package")
     manifest = json.loads((project / "cell-project.json").read_text(encoding="utf-8"))
-    if manifest.get("schema") != "cell.project.v1" or "clap" not in manifest.get("formats", []):
-        raise ValueError("Use a generated Cell desktop project that enables CLAP")
+    format_name = args.format
+    format_label = format_name.upper()
+    if manifest.get("schema") != "cell.project.v1" or format_name not in manifest.get("formats", []):
+        raise ValueError(f"Use a generated Cell desktop project that enables {format_label}")
+    vst3_sdk = args.vst3_sdk.resolve() if args.vst3_sdk else None
+    if format_name == "vst3":
+        required = ("CMakeLists.txt", "LICENSE.txt", "base/source/fstring.cpp",
+                    "pluginterfaces/base/funknown.cpp", "public.sdk/source/main/macmain.cpp")
+        if not vst3_sdk or not all((vst3_sdk / item).is_file() for item in required):
+            raise ValueError("Supply --vst3-sdk with the official MIT-licensed SDK checkout and its submodules (tested with 3.8.1)")
     name, plugin_id = manifest.get("name", ""), manifest.get("plugin_id", "")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
         raise ValueError("The generated project has an invalid name")
@@ -208,7 +221,7 @@ def build(args, artifact_path, default_source):
     output = args.output.resolve() if args.output else project / f"{name}-macos-{args.arch}.zip"
     if output.suffix.lower() != ".zip":
         raise ValueError("Use a .zip destination for --output")
-    print("Building headless CLAP for macOS. Project defaults and parameter bindings stay unchanged.", flush=True)
+    print(f"Building headless {format_label} for macOS", flush=True)
     workspace = (nullcontext(args.build_dir.resolve()) if args.build_dir
                  else tempfile.TemporaryDirectory(prefix="cell-macos-"))
     with workspace as directory:
@@ -216,9 +229,10 @@ def build(args, artifact_path, default_source):
         if directory in {project, source, source / "framework"}:
             raise ValueError("Use an out-of-source macOS build directory")
         bundles = {}
+        processor_uid = None
         for arch in arches:
             root = directory / arch
-            sdk, install, build_dir = root / "sdk", root / "install", root / "project"
+            sdk, install, build_dir = root / "sdk", root / "install", root / ("project" if format_name == "clap" else "project-vst3")
             flags = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_TESTING=OFF",
                      f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCELL_ZIG_EXECUTABLE={zig}",
                      f"-DCELL_MACOS_ARCH={arch}", f"-DCELL_MACOS_MIN_VERSION={MIN_VERSION}"]
@@ -229,10 +243,17 @@ def build(args, artifact_path, default_source):
             run(["cmake", "--install", sdk], f"{arch} SDK install")
             run(["cmake", "-S", project, "-B", build_dir, *flags,
                  f"-DCell_DIR={install / 'lib/cmake/Cell'}",
-                 "-DCELL_PROJECT_CLAP=ON", "-DCELL_PROJECT_UI=OFF", "-DCELL_PROJECT_DESIGNER=OFF",
-                 "-DCELL_PROJECT_VST3=OFF", "-DCELL_PROJECT_LV2=OFF",
+                 f"-DCELL_PROJECT_CLAP={'ON' if format_name == 'clap' else 'OFF'}",
+                 f"-DCELL_PROJECT_VST3={'ON' if format_name == 'vst3' else 'OFF'}",
+                 *([f"-DCELL_PROJECT_VST3_SDK={vst3_sdk}"] if vst3_sdk else []),
+                 "-DCELL_PROJECT_UI=OFF", "-DCELL_PROJECT_DESIGNER=OFF", "-DCELL_PROJECT_LV2=OFF",
                  "-DCELL_PROJECT_AU=OFF", "-DCELL_PROJECT_AUV3=OFF"], f"{arch} project configure")
-            run(["cmake", "--build", build_dir, "--target", f"{name}_CLAP", *jobs], f"{arch} CLAP build")
-            bundles[arch] = artifact_path(build_dir, "Release", "clap")
-        package(bundles, plugin_id, output, zig, version, source)
+            run(["cmake", "--build", build_dir, "--target", f"{name}_{format_label}", *jobs], f"{arch} {format_label} build")
+            bundles[arch] = artifact_path(build_dir, "Release", format_name)
+            if format_name == "vst3":
+                uid = (build_dir / "cell-artifacts/Release/vst3-processor-uid.txt").read_text().strip()
+                if not re.fullmatch(r"[a-fA-F0-9]{32}", uid) or (processor_uid and processor_uid != uid):
+                    raise ValueError("Could not confirm the same VST3 processor UID in each slice")
+                processor_uid = uid
+        package(bundles, plugin_id, output, zig, version, source, format_name, vst3_sdk, processor_uid)
     return 0

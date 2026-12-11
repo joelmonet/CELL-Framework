@@ -987,6 +987,8 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-zig.cmake"
     DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
+install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/vst3-macos"
+    DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellPluginBundleInfo.plist.in"

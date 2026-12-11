@@ -1,0 +1,39 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [
+      _CFBundleCopyBundleURL,
+      _CFRelease,
+      _CFRetain,
+      _CFStringAppendCString,
+      _CFStringAppendCharacters,
+      _CFStringCompare,
+      _CFStringCompareWithOptions,
+      _CFStringCreateMutable,
+      _CFStringCreateMutableWithExternalCharactersNoCopy,
+      _CFStringCreateWithBytes,
+      _CFStringCreateWithCString,
+      _CFStringCreateWithCharactersNoCopy,
+      _CFStringCreateWithFormat,
+      _CFStringCreateWithFormatAndArguments,
+      _CFStringFindAndReplace,
+      _CFStringGetBytes,
+      _CFStringGetCString,
+      _CFStringGetDoubleValue,
+      _CFStringGetIntValue,
+      _CFStringGetLength,
+      _CFStringGetMaximumSizeForEncoding,
+      _CFStringLowercase,
+      _CFStringNormalize,
+      _CFStringUppercase,
+      _CFURLGetFileSystemRepresentation,
+      _CFUUIDCreate,
+      _CFUUIDGetUUIDBytes,
+      ___CFConstantStringClassReference,
+      _kCFAllocatorDefault,
+      _kCFAllocatorNull
+    ]
+...

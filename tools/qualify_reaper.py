@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import platform
+import plistlib
 import re
 import shutil
 import struct
@@ -307,7 +308,7 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
 
 
 def qualify_macos(reaper, package, expected_sha, run, automation, profile_source, import_run=None):
-    from cell import clap_module
+    from cell import bundle_module
     from cell_macos import digest
 
     if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha):
@@ -329,11 +330,19 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
         if receipt.get("schema") != "cell.macos-build.v1":
             raise ValueError("Expected a Cell macOS build receipt")
         archive.extractall(staging)
+    format_name = receipt.get("format")
+    if format_name not in {"clap", "vst3"}:
+        raise ValueError("Expected a CLAP or VST3 build receipt")
     module_path = PurePosixPath(receipt["module"])
     if module_path.as_posix() not in names or len(module_path.parts) != 4:
-        raise ValueError("Build receipt does not identify a packaged CLAP executable")
+        raise ValueError("Build receipt does not identify a packaged plug-in executable")
     bundle = staging / module_path.parts[0]
-    module = clap_module(bundle)
+    if bundle.suffix != f".{format_name}":
+        raise ValueError("Bundle extension differs from the build receipt")
+    with (bundle / "Contents/Info.plist").open("rb") as stream:
+        if plistlib.load(stream).get("CFBundleIdentifier") != receipt["plugin_id"]:
+            raise ValueError("Bundle ID differs from the build receipt")
+    module = bundle_module(bundle)
     if module != staging / module_path or digest(module.read_bytes()) != receipt["module_sha256"]:
         raise ValueError("Packaged plug-in executable differs from the build receipt")
     module.chmod(0o755)
@@ -363,14 +372,17 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     settings = (profile_source.read_text(encoding="utf-8") if profile_source else
                 "[REAPER]\ncoreaudiobs=512\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\nuserewire=0\n")
     # Retain the selected audio device if the caller supplied a working Mac profile.
-    settings = re.sub(r"(?im)^clap_path=.*\n?", "", settings)
+    scan_keys = ("clap_path",) if format_name == "clap" else ("vstpath", "vstpath64", "vstpath_arm64")
+    for key in scan_keys:
+        settings = re.sub(rf"(?im)^{key}=.*\n?", "", settings)
+    scan_paths = "".join(f"\n{key}={staging}" for key in scan_keys)
     settings, replacements = re.subn(r"(?im)^\[REAPER\][ \t]*$", lambda match: (
-        match[0] + f"\nclap_path={staging}"), settings, count=1)
+        match[0] + scan_paths), settings, count=1)
     if not replacements:
         raise ValueError("REAPER profile is missing its [REAPER] section")
     profile.write_text(settings, encoding="utf-8")
     script = Path(__file__).resolve().with_suffix(".lua")
-    project = run / "clap.rpp"
+    project = run / f"{format_name}.rpp"
     paths = map_host_paths(None, (run, profile, script, project))
     executable = ["/usr/bin/arch", f"-{arch}", str(reaper), "-newinst", "-nosplash",
                   "-ignoreerrors", "-cfgfile", paths[profile]]
@@ -378,19 +390,29 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     vendor = "Cell SDK Example" if receipt["plugin_id"] == "com.example.cell.gain" else "Cell Project"
     env = dict(os.environ, CLAP_PATH=str(staging), CELL_REAPER_RUN=str(run),
                CELL_REAPER_RATE=str(RATE), CELL_REAPER_DURATION=str(FRAMES / RATE),
-               CELL_REAPER_GAIN_DB=str(GAIN_DB), CELL_REAPER_CLAP_NAME=f"CLAP: {generated_name} ({vendor})",
-               CELL_REAPER_CLAP_MODULE=str(module),
+               CELL_REAPER_GAIN_DB=str(GAIN_DB), CELL_REAPER_PLUGIN_NAME=f"{format_name.upper()}: {generated_name} ({vendor})",
+               CELL_REAPER_PLUGIN_MODULE=str(module),
                CELL_REAPER_OFFLINE_SETUP="0" if profile_source else "1",
                CELL_REAPER_AUTOMATION=",".join(
                    f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
     stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
-    result = qualify_format("clap", module, executable, env, run, stimulus, paths, script, origin, automation)
-    ids = re.findall(r'^\s*<CLAP "[^"]*" (\S+)', project.read_text(encoding="utf-8"), re.MULTILINE)
-    if ids != [receipt["plugin_id"]] or result["artifact_sha256"] != receipt["module_sha256"]:
-        raise ValueError("REAPER saved the wrong CLAP ID or the plug-in bytes changed")
-    report = dict(result, architecture=arch, plugin_id=ids[0], artifact_zip_sha256=expected_sha.lower(),
+    result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation)
+    saved_project = project.read_text(encoding="utf-8")
+    if format_name == "clap":
+        ids = re.findall(r'^\s*<CLAP "[^"]*" (\S+)', saved_project, re.MULTILINE)
+        expected_id = receipt["plugin_id"]
+    else:
+        ids = re.findall(r'^\s*<VST "VST3:[^"]*" "[^"]*" [^\r\n]*?\{([0-9A-Fa-f]{32})\}',
+                         saved_project, re.MULTILINE)
+        ids = [value.upper() for value in ids]
+        expected_id = receipt["processor_uid"].upper()
+    if ids != [expected_id] or result["artifact_sha256"] != receipt["module_sha256"]:
+        raise ValueError("REAPER saved the wrong plug-in ID or the plug-in bytes changed")
+    report = dict(result, architecture=arch, plugin_id=receipt["plugin_id"], artifact_zip_sha256=expected_sha.lower(),
                   slice_sha256=slice_sha, runtime=sys.platform, sample_rate_hz=RATE, gain_db=GAIN_DB,
-                  max_peak_error=MAX_ERROR, formats={"clap": result})
+                  max_peak_error=MAX_ERROR, formats={format_name: result})
+    if format_name == "vst3":
+        report["processor_uid"] = ids[0]
     if automation:
         report.update(automation_steps=AUTOMATION_STEPS, automation_guard_frames=GUARD_FRAMES)
     (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -168,16 +168,21 @@ if(CELL_PROJECT_VST3)
     if(NOT EXISTS "${CELL_PROJECT_VST3_SDK}/CMakeLists.txt")
         message(FATAL_ERROR "Set CELL_PROJECT_VST3_SDK to the complete official VST3 SDK checkout")
     endif()
-    foreach(setting IN ITEMS SMTG_ADD_VSTGUI SMTG_ENABLE_VST3_PLUGIN_EXAMPLES
-            SMTG_ENABLE_VST3_HOSTING_EXAMPLES SMTG_ENABLE_VSTGUI_SUPPORT
-            SMTG_CREATE_PLUGIN_LINK SMTG_RUN_VST_VALIDATOR)
-        set(${setting} OFF CACHE BOOL "Generated Cell project default" FORCE)
-    endforeach()
-    set(SMTG_PLUGIN_TARGET_PATH "" CACHE PATH "Optional VST3 install directory")
-    add_subdirectory("${CELL_PROJECT_VST3_SDK}" vst3sdk EXCLUDE_FROM_ALL)
+    if(CELL_MACOS_ZIG)
+        list(APPEND vst3_editor VST3_SDK "${CELL_PROJECT_VST3_SDK}")
+    else()
+        foreach(setting IN ITEMS SMTG_ADD_VSTGUI SMTG_ENABLE_VST3_PLUGIN_EXAMPLES
+                SMTG_ENABLE_VST3_HOSTING_EXAMPLES SMTG_ENABLE_VSTGUI_SUPPORT
+                SMTG_CREATE_PLUGIN_LINK SMTG_RUN_VST_VALIDATOR)
+            set(${setting} OFF CACHE BOOL "Generated Cell project default" FORCE)
+        endforeach()
+        set(SMTG_PLUGIN_TARGET_PATH "" CACHE PATH "Optional VST3 install directory")
+        add_subdirectory("${CELL_PROJECT_VST3_SDK}" vst3sdk EXCLUDE_FROM_ALL)
+    endif()
     cell_add_vst3_plugin({{PROJECT_NAME}}_VST3 ${vst3_editor} PROCESSOR project_processor
         ID "${project_plugin_id}" NAME "{{PROJECT_NAME}}" COMPANY "Cell Project" CATEGORIES "Fx|Tools")
     get_target_property(vst3_artifact {{PROJECT_NAME}}_VST3 SMTG_PLUGIN_PACKAGE_PATH)
+    get_target_property(vst3_processor_uid {{PROJECT_NAME}}_VST3 CELL_VST3_PROCESSOR_UID)
 endif()
 
 set(lv2_artifact "")
@@ -369,3 +374,8 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cell-artifacts/$<CONFIG>/au.tx
     CONTENT "${au_artifact}\n")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cell-artifacts/$<CONFIG>/auv3.txt"
     CONTENT "${auv3_artifact}\n")
+
+if(CELL_PROJECT_VST3)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/cell-artifacts/$<CONFIG>/vst3-processor-uid.txt"
+        CONTENT "${vst3_processor_uid}\n")
+endif()

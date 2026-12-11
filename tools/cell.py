@@ -527,11 +527,7 @@ def run_project(args):
 TRACE_ENV = ("CELL_DOCTOR_TRACE_DIR", "CELL_DOCTOR_PLUGIN_ID", "CELL_DOCTOR_TRACE_AUDIO")
 
 
-def clap_module(bundle):
-    if bundle.suffix.lower() != ".clap":
-        raise ValueError(f"Expected a built .clap file or bundle: {bundle}")
-    if bundle.is_file():
-        return bundle
+def bundle_module(bundle):
     contents = bundle / "Contents"
     with (contents / "Info.plist").open("rb") as stream:
         name = plistlib.load(stream).get("CFBundleExecutable", "")
@@ -539,8 +535,14 @@ def clap_module(bundle):
         raise ValueError(f"Invalid CFBundleExecutable in {bundle}")
     module = contents / "MacOS" / name
     if not module.is_file():
-        raise ValueError(f"Missing CLAP bundle executable: {module}")
+        raise ValueError(f"Missing plug-in bundle executable: {module}")
     return module
+
+
+def clap_module(bundle):
+    if bundle.suffix.lower() != ".clap":
+        raise ValueError(f"Expected a built .clap file or bundle: {bundle}")
+    return bundle if bundle.is_file() else bundle_module(bundle)
 
 
 def trace_environment():
@@ -840,12 +842,14 @@ def main():
     build_options(check)
     check.add_argument("--macos-cross", action="store_true", help="Check the headless macOS cross-toolchain")
     macos_cross_options(check)
-    cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS CLAP")
+    cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS plug-in")
     cross.add_argument("project", nargs="?", type=Path, default=Path("."))
     cross.add_argument("--cell-source", type=Path, help="Matching full Cell SDK source checkout or package")
     cross.add_argument("--output", type=Path, help="Destination ZIP archive")
     cross.add_argument("--build-dir", type=Path, help="Optional reusable out-of-source macOS build directory")
     cross.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel build jobs")
+    cross.add_argument("--format", choices=("clap", "vst3"), default="clap", help="Plug-in format (default: CLAP)")
+    cross.add_argument("--vst3-sdk", type=Path, help="Official VST3 SDK checkout with submodules")
     macos_cross_options(cross)
     check.add_argument("--validator", nargs=2, action="append", default=[],
                        metavar=("FORMAT", "EXECUTABLE"),
