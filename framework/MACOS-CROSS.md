@@ -177,26 +177,43 @@ and MIDI hardware still need device-level qualification.
 
 ## Validate the artifact on a Mac
 
-Run from a Terminal in a signed-in macOS desktop session with a working REAPER
-audio device. Use the matching architecture on both an Apple Silicon Mac and
-an Intel Mac. You can supply a copy of a working device profile with
-`--macos-profile /path/to/reaper.ini`. The qualification script uses an
-isolated REAPER profile and copies the packaged plug-in to its own scan path.
+Run from a Terminal in a signed-in macOS desktop session. Use the matching
+architecture on both an Apple Silicon Mac and an Intel Mac. The qualification
+script stages the packaged plug-in in its own scan path and starts REAPER with
+an isolated offline audio profile. To use playback during setup, supply a
+working device profile with `--macos-profile /path/to/reaper.ini`.
 
 ```sh
 python3 tools/qualify_reaper.py \
   --reaper /Applications/REAPER.app/Contents/MacOS/REAPER \
   --macos-package CellGain-macos.zip --sha256 <hash-from-the-build> \
-  --output-dir CellGain-reaper-check
+  --automation --output-dir CellGain-reaper-check
 ```
 
 Use a new output directory on each Mac. The check verifies the archive and
 native slice hashes, verifies REAPER mapped the staged CLAP, checks its saved
-plug-in ID, and compares the 48 kHz stereo render to the expected gain on both channels. Add
-`--automation` for the saved three-step automation project. For BankedTrim,
+plug-in ID, and compares the 48 kHz stereo render to the expected gain on both
+channels. The example exercises a three-step automation envelope.
+Use `--import-run /path/to/reference` to reopen a previously qualified REAPER
+session with the candidate. The reference directory includes `clap.rpp`,
+`input.wav`, and `report.json`. Include the saved `clap.wav` to compare the
+actual renders over the stable gain regions. For BankedTrim,
 use the existing native banked CLAP probe against the staged bundle for preset
 and real SysEx checks. The `cell-release-clap` host can verify a saved
 BankedTrim baseline against that same bundle without rebuilding the candidate.
+
+REAPER 7.86 loaded the exact Linux-built universal `CellGain` and
+`BankedTrim` archives on native Apple Silicon and Intel. Cell Gain saved,
+reopened and rendered its three-step gain automation. BankedTrim reopened
+r39 projects created in Linux REAPER. Playback was sample-identical over
+16,800 stereo frames for the saved state and 15,360 for the automation
+comparison. The native CLAP harness also verified all 36 factory entries,
+preset recall, SysEx and the four r39 state and preset renders on both
+architectures. The Intel runner declined REAPER’s optional administrator
+request before the DAW tests.
+[Apple Silicon DAW and ABI evidence](https://github.com/joelmonet/CELL-Framework/actions/runs/48699401353/job/149694879684)
+· [Intel DAW evidence](https://github.com/joelmonet/CELL-Framework/actions/runs/48701993824)
+· [Intel ABI evidence](https://github.com/joelmonet/CELL-Framework/actions/runs/48699401353/job/149694880050)
 
 This build route targets artifact qualification. Developer ID signing,
 notarization, quarantine behavior, and host acceptance of a distribution-ready

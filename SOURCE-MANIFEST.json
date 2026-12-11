@@ -685,8 +685,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 77839,
-      "sha256": "1b9307fc80a3a916b9b551c6d64b97acd605914cdb7e9c409627816e26753491"
+      "bytes": 78003,
+      "sha256": "f68a077602fd411d213ecb7e2b238cb9e3e5ec41fd3353a22625828f8b84ed07"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -805,8 +805,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 12015,
-      "sha256": "8f0d4dfee48a6b857133fa08f12c875bfa2c9fe821df603543ddf5f2ae2e1520"
+      "bytes": 13228,
+      "sha256": "89bd93f54d1492def701c4ec55af5bd4ff62028c40c3d2a5c76b01cd24009922"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -3209,6 +3209,11 @@
       "sha256": "134b5157f851220cf03661fb994fd949b8e6f25581d3d43f47ae89c52fb82799"
     },
     {
+      "path": "tests/test_reaper_qualification.py",
+      "bytes": 2285,
+      "sha256": "fd5039047945c535696791c91d52f69239e4a44b5e1f801a99f9a67d69fe7266"
+    },
+    {
       "path": "tests/test_vst3_external_consumer.py",
       "bytes": 1920,
       "sha256": "e0fa7050df16fc7093990b5e47431f747d7e3f69b7b95024891af5df276fe43c"
@@ -3845,8 +3850,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24023,
-      "sha256": "57a914639df89aa716eb4d505c1afa0edd781c4afe94e19e4775bb5b831b13a8"
+      "bytes": 24061,
+      "sha256": "981faa99a41ca1a012f56d66373408fabae4f28797b63f14c1e7e144269a6c63"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
@@ -3915,13 +3920,13 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 7903,
-      "sha256": "316d3e506a0d98f5b75b1114510b7852979179a8ea906f75b1dea65a32753799"
+      "bytes": 8122,
+      "sha256": "b6e81caeede84ddc24106741bc4f07aca13388701bcda1153ad73e4efa5342fd"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 20957,
-      "sha256": "4c8c1e642b968eb94bbb64019abed4190501b7cbab4b549b096510bb0a40fa65"
+      "bytes": 23075,
+      "sha256": "498ed766f6010620745a1c2bb4e77ef7091ae4d079a5e5296e22ee2a997a2289"
     },
     {
       "path": "tools/release_clap.cpp",

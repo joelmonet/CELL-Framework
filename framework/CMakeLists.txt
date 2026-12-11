@@ -452,6 +452,8 @@ if(CELL_SDK_TESTS)
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_project_generator.py")
             add_test(NAME cell_doctor COMMAND "${Python3_EXECUTABLE}"
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_cell_doctor.py")
+            add_test(NAME cell_reaper_render COMMAND "${Python3_EXECUTABLE}" -B
+                "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_reaper_qualification.py")
             add_test(NAME cell_jsfx_imports COMMAND "${Python3_EXECUTABLE}" -B
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_embed_jsfx.py")
         endif()
