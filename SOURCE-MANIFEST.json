@@ -810,8 +810,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 20911,
-      "sha256": "5f12fc90d7fd8ecd49460cfae3e93427a713ffa5b4ed9a2eeaeb69ac879a61c8"
+      "bytes": 24105,
+      "sha256": "2fd9a8722c538521f9b4fa2992a982b363335ca6f68cab2f06fa1c9b68aa82eb"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -3215,8 +3215,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 12653,
-      "sha256": "3e9d8e073bd9247918e7003c7638edfc370a79b44c8f8c94e26ec950c711a3d1"
+      "bytes": 12733,
+      "sha256": "e36bdf79bc1bc5e57233bd1538df498b74356be95dbbfc9fa341d8cff12b3371"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3240,8 +3240,8 @@
     },
     {
       "path": "tests/test_reaper_qualification.py",
-      "bytes": 3184,
-      "sha256": "9b5ceadb642062ae5dfea561077e77350e9cebb0b1401cb3610638e01406f101"
+      "bytes": 4891,
+      "sha256": "ed18658a32f8c0715d7a0b214bfac1ecd04889a64c043bff109e380d0fb310d6"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -3830,8 +3830,8 @@
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 14059,
-      "sha256": "92a12d5dffa3d1b1efcca179dd0f421c68652358c8f6199f253685d0d98f76b7"
+      "bytes": 16564,
+      "sha256": "90ea0f09d7f16f4ee767e5d91596e33d481ce5a4933f150252be1da8ff18079f"
     },
     {
       "path": "tools/cell_release.py",
@@ -3879,9 +3879,14 @@
       "sha256": "d10d8f7a7a6516d5ca53a304c999903f270e9e3aa415cbdbda9913ab5ca2b353"
     },
     {
+      "path": "tools/macos_release.py",
+      "bytes": 10048,
+      "sha256": "15fd65174c42607cc05f6501e87386b082c1d2d74f39fbfc6aebc4ad314a62ca"
+    },
+    {
       "path": "tools/package_framework.py",
-      "bytes": 24458,
-      "sha256": "8f7978f2a23348394ce99508f81eba4c936982e0e0282ab199a396d0add967ba"
+      "bytes": 24517,
+      "sha256": "ebfa52fd702d2d8b62d4d3e763a2e90e6ac2412444d4e0e2e87abbfd6789c1e3"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
@@ -3955,8 +3960,13 @@
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 28507,
-      "sha256": "d48e77d03890c32c5711b54dd9a5e68a0fdc96c0dce280dd6955e39e146d2e4b"
+      "bytes": 29569,
+      "sha256": "d34ce251f64a1218d59ba3e2cb35de9a358fd7c08a57c267b9c34918a82b98e1"
+    },
+    {
+      "path": "tools/reaper_ci_dialogs.swift",
+      "bytes": 5072,
+      "sha256": "73f4bb258fc18351724a5abaceef4d87eb357d6d0ac4fd4350936de9c3bb2c69"
     },
     {
       "path": "tools/release_clap.cpp",

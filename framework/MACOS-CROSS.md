@@ -411,3 +411,11 @@ python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
   --macos-dmg BankedTrim.dmg --sha256 "$dmg_sha" --source-zip-sha256 "$windows_zip_sha" \
   --import-run native-automation --reopen-cycles 5 --output-dir signed-automation
 ```
+
+The signing and lifecycle smoke used the exact previously qualified Windows
+ZIP. An ad hoc DMG passed five clean opens and quits for each of the two
+sessions on both native Mac architectures. All four 24,000-frame comparisons
+matched sample for sample. The production verifier rejected the ad hoc
+signature. The Developer ID release preflight reported missing credentials.
+[Native signing and lifecycle smoke](https://github.com/joelmonet/CELL-Framework/actions/runs/48817659534) ·
+[Release preflight](https://github.com/joelmonet/CELL-Framework/actions/runs/48816562079)

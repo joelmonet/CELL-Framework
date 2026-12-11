@@ -522,7 +522,7 @@ def main():
                           args.output_dir.resolve(), args.automation, args.macos_profile,
                           args.import_run.resolve() if args.import_run else None, args.banked,
                           args.reopen_cycles)
-        except (OSError, ValueError, wave.Error, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        except (OSError, ValueError, KeyError, wave.Error, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
             parser.exit(1, f"{error}\n")
         return
     if args.sha256 or args.macos_profile:

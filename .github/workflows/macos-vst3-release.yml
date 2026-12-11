@@ -59,7 +59,7 @@ jobs:
           fi
   sign:
     needs: preflight
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 45
     outputs:
       dmg_sha: ${{ steps.distribute.outputs.dmg_sha }}
@@ -118,7 +118,7 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             arch: arm64
           - runner: macos-15-intel
             arch: x86_64
