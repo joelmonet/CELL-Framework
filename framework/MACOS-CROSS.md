@@ -250,3 +250,65 @@ The peak error against the expected gain was below `8.4e-8` full scale on
 both architectures. The CLAP reference archive also rebuilt byte for byte.
 
 [Native VST3 qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48732359840)
+
+
+## Qualify BankedTrim VST3
+
+Use the same project source and identity on the build host and each test Mac.
+Generate with the installed SDK, then cross-build on Linux.
+
+```sh
+cell new BankedTrim --template banked --format vst3 --id org.cell.cross.banked
+cell build-macos BankedTrim --format vst3 --vst3-sdk /path/to/vst3sdk \
+  --cell-source /path/to/CELL-Framework --output BankedTrim-vst3.zip
+```
+
+On each Mac, build a native baseline and the VST3 ABI probe against an
+installed native Cell SDK. The probe loads the supplied bundle in a small
+VST3 host and verifies 36 factory programs, a recalled preset state round-trip,
+a sample-aligned gain edit, incoming SysEx recall, and the outgoing bank
+dump bytes, bus and sample offset.
+
+```sh
+cmake -S BankedTrim -B native -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCell_DIR=/path/to/native-sdk/lib/cmake/Cell -DBUILD_TESTING=ON \
+  -DCELL_PROJECT_DESIGNER=OFF -DCELL_PROJECT_VST3_SDK=/path/to/vst3sdk
+cmake --build native --target BankedTrim_VST3 project_banked_vst3_check
+unzip BankedTrim-vst3.zip -d linux-built
+native/project_banked_vst3_check linux-built/BankedTrim.vst3
+```
+
+In a Mac desktop session, save and render a native baseline, then reopen its
+project with the exact Linux-built ZIP. The preset case starts by selecting
+**Bank C / -28 dB Trim** through REAPER's factory preset API. The second case
+adds the three-step gain envelope. Use fresh output directories for each run.
+
+```sh
+reaper=/Applications/REAPER.app/Contents/MacOS/REAPER
+baseline="$(cat native/cell-artifacts/Release/vst3.txt)"
+uid="$(cat native/cell-artifacts/Release/vst3-processor-uid.txt)"
+sha="$(shasum -a 256 BankedTrim-vst3.zip | cut -d ' ' -f 1)"
+
+python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
+  --macos-vst3-baseline "$baseline" --processor-uid "$uid" --output-dir native-state
+python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
+  --macos-package BankedTrim-vst3.zip --sha256 "$sha" \
+  --import-run native-state --output-dir cross-state
+python3 tools/qualify_reaper.py --reaper "$reaper" --banked --automation \
+  --macos-vst3-baseline "$baseline" --processor-uid "$uid" --output-dir native-automation
+python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
+  --macos-package BankedTrim-vst3.zip --sha256 "$sha" \
+  --import-run native-automation --output-dir cross-automation
+```
+
+The report identifies the loaded module and source session by SHA-256,
+checks the VST3 processor UID and gain envelope, and reports peak errors
+against the native stereo PCM24 render at 48 kHz.
+
+`VST3_EXPOSE_PROGRAMS` in `cell_add_vst3_plugin` exposes static,
+parameter-only `ProgramMemory` factory presets as a single VST3 program list.
+The adapter resolves the existing recall edits during initialization and
+applies them at the host-provided sample offset. Keep the factory list order
+stable once users save automation for the program parameter. Programs whose
+recall changes processor-owned resources or opaque state need a separate
+product-specific preset path.

@@ -127,6 +127,8 @@ void check(const VST3::Hosting::PluginFactory& factory, const VST3::Hosting::Cla
             units->getProgramListCount() == 1 && units->getProgramListInfo(0, list) == kResultOk &&
             root.programListId == list.id && program.id == static_cast<ParamID>(list.id) &&
             program.stepCount == 35 && list.programCount == 36, "Missing 36 BankedTrim factory programs");
+    require(std::abs(program.defaultNormalizedValue - 30. / 35.) < 1e-8,
+            "Factory selector default does not match default gain");
     for (int32 index = 0; index < list.programCount; ++index) {
         String128 text{};
         char name[128]{};
@@ -162,8 +164,9 @@ void check(const VST3::Hosting::PluginFactory& factory, const VST3::Hosting::Cla
                 reply.data.bytes && std::equal(dump.begin(), dump.end(), reply.data.bytes),
                 "BankedTrim VST3 SysEx output differs in bytes, port or sample offset");
 
-        ParameterChanges automation(1);
+        ParameterChanges automation(2);
         edit(automation, gainId, 8, (60. - 6.) / 72.);
+        edit(automation, program.id, 8, 16. / 35.);
         auto block = fixture.render(&automation);
         require(block.left[0] == block.left[7] && block.left[8] > block.left[7],
                 "Gain automation arrived outside its VST3 sample offset");

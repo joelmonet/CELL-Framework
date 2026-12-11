@@ -411,7 +411,8 @@ def qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation,
     origin, automation = qualification_origin(import_run, automation, gain_db)
     if banked and origin:
         report = origin[1]
-        if (report.get("factory_preset") != BANKED_PRESET or report.get("plugin_id") != receipt["plugin_id"]
+        if (report.get("architecture") != arch or "artifact_zip_sha256" in report
+                or report.get("factory_preset") != BANKED_PRESET or report.get("plugin_id") != receipt["plugin_id"]
                 or report.get("processor_uid") != receipt["processor_uid"].upper()
                 or not (import_run / "vst3.wav").is_file()):
             raise ValueError("Expected a matching BankedTrim baseline with a native reference render")

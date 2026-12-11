@@ -749,8 +749,10 @@ public:
             addUnit(new Unit(STR16("Root"), kRootUnitId, kNoParentUnitId, programParameter));
             if (!addProgramList(list.get())) return kResultFalse;
             list->addRef();
-            parameters.addParameter(list->getParameter());
+            auto* parameter = list->getParameter();
+            parameters.addParameter(parameter);
             syncProgramSelection();
+            parameter->getInfo().defaultNormalizedValue = parameter->getNormalized();
         } catch (...) {
             return kResultFalse;
         }
