@@ -194,6 +194,19 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
     return result
 
 
+def qualification_origin(import_run, automation):
+    if import_run is None:
+        return None, automation
+    prior_report = json.loads((import_run / "report.json").read_text(encoding="utf-8"))
+    if (not isinstance(prior_report, dict) or not isinstance(prior_report.get("formats"), dict)
+            or prior_report.get("sample_rate_hz") != RATE or prior_report.get("gain_db") != GAIN_DB):
+        raise ValueError(f"{import_run} is not a compatible REAPER qualification run")
+    saved_steps = prior_report.get("automation_steps")
+    if (automation or saved_steps is not None) and saved_steps != AUTOMATION_STEPS:
+        raise ValueError(f"{import_run} does not contain the expected automation steps")
+    return (import_run, prior_report), saved_steps is not None
+
+
 def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
     script = Path(__file__).resolve().with_suffix(".lua")
     framework = script.parents[1]
@@ -203,17 +216,7 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
     for artifact in (reaper, script, jsfx):
         if not artifact.is_file():
             raise ValueError(f"Missing {artifact}")
-    origin = None
-    if import_run is not None:
-        prior_report = json.loads((import_run / "report.json").read_text(encoding="utf-8"))
-        if (not isinstance(prior_report, dict) or not isinstance(prior_report.get("formats"), dict)
-                or prior_report.get("sample_rate_hz") != RATE or prior_report.get("gain_db") != GAIN_DB):
-            raise ValueError(f"{import_run} is not a compatible REAPER qualification run")
-        saved_steps = prior_report.get("automation_steps")
-        if (automation or saved_steps is not None) and saved_steps != AUTOMATION_STEPS:
-            raise ValueError(f"{import_run} does not contain the expected automation steps")
-        automation = saved_steps is not None
-        origin = import_run, prior_report
+    origin, automation = qualification_origin(import_run, automation)
     run.mkdir(parents=True)
     clap_dir = run / "clap"
     vst3_dir = run / "vst3"
@@ -271,7 +274,7 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
         raise ValueError(f"REAPER qualification failed. See {report_path}")
 
 
-def qualify_macos(reaper, package, expected_sha, run, automation, profile_source):
+def qualify_macos(reaper, package, expected_sha, run, automation, profile_source, import_run=None):
     from cell import clap_module
     from cell_macos import digest
 
@@ -281,6 +284,7 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
         raise ValueError("Package SHA-256 differs from the build receipt")
     if not reaper.is_file():
         raise ValueError(f"REAPER executable not found: {reaper}")
+    origin, automation = qualification_origin(import_run, automation)
     run.mkdir(parents=True)
     staging = run / "artifact"
     with zipfile.ZipFile(package) as archive:
@@ -343,8 +347,8 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
                CELL_REAPER_CLAP_MODULE=str(module),
                CELL_REAPER_AUTOMATION=",".join(
                    f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
-    stimulus = stage_stimulus(run / "input.wav")
-    result = qualify_format("clap", module, executable, env, run, stimulus, paths, script, None, automation)
+    stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
+    result = qualify_format("clap", module, executable, env, run, stimulus, paths, script, origin, automation)
     ids = re.findall(r'^\s*<CLAP "[^"]*" (\S+)', project.read_text(encoding="utf-8"), re.MULTILINE)
     if ids != [receipt["plugin_id"]] or result["artifact_sha256"] != receipt["module_sha256"]:
         raise ValueError("REAPER saved the wrong CLAP ID or the plug-in bytes changed")
@@ -367,11 +371,12 @@ def main():
     parser.add_argument("--output-dir", type=Path, required=True, help="new directory for projects, renders and logs")
     args = parser.parse_args()
     if args.macos_package:
-        if sys.platform != "darwin" or not args.sha256 or args.wine or args.import_run:
-            parser.error("--macos-package requires a native Mac, --sha256, and a fresh qualification run")
+        if sys.platform != "darwin" or not args.sha256 or args.wine:
+            parser.error("--macos-package requires a native Mac and --sha256")
         try:
             qualify_macos(args.reaper.resolve(), args.macos_package.resolve(), args.sha256,
-                          args.output_dir.resolve(), args.automation, args.macos_profile)
+                          args.output_dir.resolve(), args.automation, args.macos_profile,
+                          args.import_run.resolve() if args.import_run else None)
         except (OSError, ValueError, wave.Error, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
             parser.exit(1, f"{error}\n")
         return
