@@ -20,6 +20,8 @@ import zipfile
 RATE = 48000
 FRAMES = RATE // 2
 GAIN_DB = -6
+BANKED_PRESET = "Bank C / -28 dB Trim"
+BANKED_GAIN_DB = -28
 MAX_ERROR = 1e-6  # -120 dBFS peak tolerance for the complete DAW render path.
 EXAMPLE = "Cell Gain Example"
 AUTOMATION_STEPS = [
@@ -74,18 +76,18 @@ def stereo_pcm24(path):
     return data
 
 
-def render_windows(automation):
+def render_windows(automation, gain_db=GAIN_DB):
     # Avoid host scheduling and gain smoothing near the edges of each plateau.
     if not automation:
-        return [(RATE // 10, FRAMES - RATE // 20, GAIN_DB)]
+        return [(RATE // 10, FRAMES - RATE // 20, gain_db)]
     boundaries = [step["frame"] for step in AUTOMATION_STEPS[1:]] + [FRAMES]
     return [(step["frame"] + GUARD_FRAMES, end - GUARD_FRAMES, step["gain_db"])
             for step, end in zip(AUTOMATION_STEPS, boundaries)]
 
 
-def verify_render(path, source, automation=False):
+def verify_render(path, source, automation=False, gain_db=GAIN_DB):
     data = stereo_pcm24(path)
-    windows = render_windows(automation)
+    windows = render_windows(automation, gain_db)
     segments = []
     for start, end, gain_db in windows:
         gain = 10 ** (gain_db / 20)
@@ -112,12 +114,12 @@ def verify_render(path, source, automation=False):
     return result
 
 
-def compare_reopened_render(render, reference, automation):
+def compare_reopened_render(render, reference, automation, gain_db=GAIN_DB):
     current = stereo_pcm24(render)
     previous = stereo_pcm24(reference)
     errors = [0, 0]
     frames = 0
-    for start, end, _ in render_windows(automation):
+    for start, end, _ in render_windows(automation, gain_db):
         frames += end - start
         for i in range(start * 6, end * 6, 6):
             for channel, offset in enumerate((i, i + 3)):
@@ -190,7 +192,7 @@ def run_project_script(name, executable, env, run, project, script, *, inspect, 
     return host, detail.strip()
 
 
-def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, script, origin, automation):
+def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, script, origin, automation, gain_db=GAIN_DB):
     project = run / f"{name}.rpp"
     provenance = None
     if origin:
@@ -208,11 +210,11 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
                                       inspect=bool(origin), phase="setup")
     if not project.is_file():
         raise ValueError(f"Missing saved project {project}")
-    if automation and not origin:
+    if (automation or env.get("CELL_REAPER_BANKED_PRESET")) and not origin:
         host, effect = run_project_script(name, executable, env, run, host_paths[project], host_paths[script],
                                           inspect=True, phase="reopen")
     run_reaper(executable, ["-renderproject", host_paths[project]], env, run / f"{name}-render.log")
-    measured = verify_render(run / f"{name}.wav", stimulus, automation)
+    measured = verify_render(run / f"{name}.wav", stimulus, automation, gain_db)
     action = "imported, reopened" if origin else "saved, reopened"
     print(f"{name}: {action} and rendered {measured['frames']} frames in REAPER {host}", flush=True)
     result = dict(measured, passed=True, effect=effect, host=host,
@@ -222,17 +224,17 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
             provenance["release"] = prior_report["release"]
         prior_render = prior_run / f"{name}.wav"
         if prior_render.is_file():
-            provenance["render_comparison"] = compare_reopened_render(run / f"{name}.wav", prior_render, automation)
+            provenance["render_comparison"] = compare_reopened_render(run / f"{name}.wav", prior_render, automation, gain_db)
         result["source"] = provenance
     return result
 
 
-def qualification_origin(import_run, automation):
+def qualification_origin(import_run, automation, gain_db=GAIN_DB):
     if import_run is None:
         return None, automation
     prior_report = json.loads((import_run / "report.json").read_text(encoding="utf-8"))
     if (not isinstance(prior_report, dict) or not isinstance(prior_report.get("formats"), dict)
-            or prior_report.get("sample_rate_hz") != RATE or prior_report.get("gain_db") != GAIN_DB):
+            or prior_report.get("sample_rate_hz") != RATE or prior_report.get("gain_db") != gain_db):
         raise ValueError(f"{import_run} is not a compatible REAPER qualification run")
     saved_steps = prior_report.get("automation_steps")
     if (automation or saved_steps is not None) and saved_steps != AUTOMATION_STEPS:
@@ -316,7 +318,7 @@ def saved_plugin_ids(format_name, project):
     return [uid.upper() for uid in uids]
 
 
-def qualify_macos(reaper, package, expected_sha, run, automation, profile_source, import_run=None):
+def qualify_macos(reaper, package, expected_sha, run, automation, profile_source, import_run=None, banked=False):
     from cell import bundle_module
     from cell_macos import digest
 
@@ -326,7 +328,6 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
         raise ValueError("Package SHA-256 differs from the build receipt")
     if not reaper.is_file():
         raise ValueError(f"REAPER executable not found: {reaper}")
-    origin, automation = qualification_origin(import_run, automation)
     run.mkdir(parents=True)
     staging = run / "artifact"
     with zipfile.ZipFile(package) as archive:
@@ -376,6 +377,45 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     elif receipt["module_sha256"] != slice_sha:
         raise ValueError("The thin executable differs from the slice digest")
 
+    return qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation, profile_source,
+                                import_run, banked, expected_sha.lower(), slice_sha)
+
+
+def qualify_native_vst3(reaper, bundle, processor_uid, run, automation, profile_source, banked):
+    from cell import bundle_module
+    from cell_macos import digest
+
+    if bundle.suffix != ".vst3" or not re.fullmatch(r"[0-9A-Fa-f]{32}", processor_uid or ""):
+        raise ValueError("Supply a native .vst3 bundle and its 32-digit --processor-uid")
+    if not reaper.is_file():
+        raise ValueError(f"REAPER executable not found: {reaper}")
+    module = bundle_module(bundle)
+    with (bundle / "Contents/Info.plist").open("rb") as stream:
+        plugin_id = plistlib.load(stream)["CFBundleIdentifier"]
+    arch = platform.machine()
+    if arch not in subprocess.check_output(["lipo", "-archs", module], text=True).split():
+        raise ValueError(f"Native VST3 baseline has no {arch} slice")
+    run.mkdir(parents=True)
+    receipt = {"format": "vst3", "plugin_id": plugin_id, "processor_uid": processor_uid,
+               "module_sha256": digest(module.read_bytes())}
+    return qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation, profile_source,
+                                None, banked)
+
+
+def qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation, profile_source,
+                         import_run, banked, zip_sha=None, slice_sha=None):
+    format_name = receipt["format"]
+    if banked and format_name != "vst3":
+        raise ValueError("--banked qualifies the VST3 BankedTrim reference")
+    gain_db = BANKED_GAIN_DB if banked else GAIN_DB
+    origin, automation = qualification_origin(import_run, automation, gain_db)
+    if banked and origin:
+        report = origin[1]
+        if (report.get("factory_preset") != BANKED_PRESET or report.get("plugin_id") != receipt["plugin_id"]
+                or report.get("processor_uid") != receipt["processor_uid"].upper()
+                or not (import_run / "vst3.wav").is_file()):
+            raise ValueError("Expected a matching BankedTrim baseline with a native reference render")
+    staging = bundle.parent
     profile = run / "profile/reaper.ini"
     profile.parent.mkdir()
     settings = (profile_source.read_text(encoding="utf-8") if profile_source else
@@ -399,22 +439,28 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     vendor = "Cell SDK Example" if receipt["plugin_id"] == "com.example.cell.gain" else "Cell Project"
     env = dict(os.environ, CLAP_PATH=str(staging), CELL_REAPER_RUN=str(run),
                CELL_REAPER_RATE=str(RATE), CELL_REAPER_DURATION=str(FRAMES / RATE),
-               CELL_REAPER_GAIN_DB=str(GAIN_DB), CELL_REAPER_PLUGIN_NAME=f"{format_name.upper()}: {generated_name} ({vendor})",
+               CELL_REAPER_GAIN_DB=str(gain_db), CELL_REAPER_PLUGIN_NAME=f"{format_name.upper()}: {generated_name} ({vendor})",
                CELL_REAPER_PLUGIN_MODULE=str(module),
                CELL_REAPER_OFFLINE_SETUP="0" if profile_source else "1",
                CELL_REAPER_AUTOMATION=",".join(
                    f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
+    if banked:
+        env["CELL_REAPER_BANKED_PRESET"] = BANKED_PRESET
     stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
-    result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation)
+    result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation, gain_db)
     ids = saved_plugin_ids(format_name, project.read_text(encoding="utf-8"))
     expected_id = receipt["processor_uid"].upper() if format_name == "vst3" else receipt["plugin_id"]
     if ids != [expected_id] or result["artifact_sha256"] != receipt["module_sha256"]:
         raise ValueError("REAPER saved the wrong plug-in ID or the plug-in bytes changed")
-    report = dict(result, architecture=arch, plugin_id=receipt["plugin_id"], artifact_zip_sha256=expected_sha.lower(),
-                  slice_sha256=slice_sha, runtime=sys.platform, sample_rate_hz=RATE, gain_db=GAIN_DB,
+    report = dict(result, architecture=arch, plugin_id=receipt["plugin_id"],
+                  runtime=sys.platform, sample_rate_hz=RATE, gain_db=gain_db,
                   max_peak_error=MAX_ERROR, formats={format_name: result})
+    if zip_sha:
+        report.update(artifact_zip_sha256=zip_sha, slice_sha256=slice_sha)
     if format_name == "vst3":
         report["processor_uid"] = ids[0]
+    if banked:
+        report["factory_preset"] = BANKED_PRESET
     if automation:
         report.update(automation_steps=AUTOMATION_STEPS, automation_guard_frames=GUARD_FRAMES)
     (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -427,19 +473,33 @@ def main():
     artifacts = parser.add_mutually_exclusive_group(required=True)
     artifacts.add_argument("--build-dir", type=Path, help="Cell SDK Release build with the gain examples")
     artifacts.add_argument("--macos-package", type=Path, help="Load the exact headless macOS package")
+    artifacts.add_argument("--macos-vst3-baseline", type=Path, help="Save a reference session with a native VST3 build")
+    parser.add_argument("--processor-uid", help="Processor class UID for the native VST3 baseline")
+    parser.add_argument("--banked", action="store_true", help="Qualify BankedTrim and its native factory preset")
     parser.add_argument("--sha256", help="Expected SHA-256 of the macOS package")
     parser.add_argument("--macos-profile", type=Path, help="Copy device settings from an existing reaper.ini")
     parser.add_argument("--import-run", type=Path, help="previous qualification directory with saved REAPER projects")
     parser.add_argument("--automation", action="store_true", help="qualify a saved three-step gain envelope")
     parser.add_argument("--output-dir", type=Path, required=True, help="new directory for projects, renders and logs")
     args = parser.parse_args()
+    if args.macos_vst3_baseline:
+        if sys.platform != "darwin" or args.sha256 or args.wine or args.import_run:
+            parser.error("--macos-vst3-baseline creates a new session on a native Mac")
+        try:
+            qualify_native_vst3(args.reaper.resolve(), args.macos_vst3_baseline.resolve(), args.processor_uid,
+                                args.output_dir.resolve(), args.automation, args.macos_profile, args.banked)
+        except (OSError, ValueError, wave.Error, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"{error}\n")
+        return
+    if args.processor_uid or (args.banked and not args.macos_package):
+        parser.error("--processor-uid is for the native VST3 baseline and --banked requires a macOS VST3")
     if args.macos_package:
         if sys.platform != "darwin" or not args.sha256 or args.wine:
             parser.error("--macos-package requires a native Mac and --sha256")
         try:
             qualify_macos(args.reaper.resolve(), args.macos_package.resolve(), args.sha256,
                           args.output_dir.resolve(), args.automation, args.macos_profile,
-                          args.import_run.resolve() if args.import_run else None)
+                          args.import_run.resolve() if args.import_run else None, args.banked)
         except (OSError, ValueError, wave.Error, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
             parser.exit(1, f"{error}\n")
         return

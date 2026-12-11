@@ -18,6 +18,7 @@ local names = {
 
 names[format] = os.getenv("CELL_REAPER_PLUGIN_NAME") or names[format]
 local expected_module = os.getenv("CELL_REAPER_PLUGIN_MODULE")
+local banked_preset = os.getenv("CELL_REAPER_BANKED_PRESET")
 
 local function check_loaded_module()
     if not expected_module then return end
@@ -107,7 +108,11 @@ local function create_project()
     local fx = reaper.TrackFX_AddByName(track, assert(names[format]), false, -1)
     assert(fx >= 0, "Could not instantiate " .. names[format])
     local name = effect_name(track, fx)
-    if format == "jsfx" then
+    if banked_preset then
+        assert(reaper.TrackFX_SetPreset(track, fx, banked_preset), "Could not recall factory preset " .. banked_preset)
+        local ok, preset = reaper.TrackFX_GetPreset(track, fx)
+        assert(ok and preset == banked_preset, "REAPER selected an unexpected factory preset: " .. preset)
+    elseif format == "jsfx" then
         assert(reaper.TrackFX_SetParam(track, fx, 0, gain_db), "Could not set JSFX gain in dB")
     else
         local normalized = (gain_db + 60) / 72 -- Reference gain ranges from -60 to +12 dB.

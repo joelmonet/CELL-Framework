@@ -1114,6 +1114,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_instrument/processor.c
     DESTINATION "${CELL_CLI_TEMPLATE_DIR}/instrument")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/clap_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/vst3_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_editor.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/layout.json"

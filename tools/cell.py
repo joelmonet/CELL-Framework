@@ -75,9 +75,12 @@ def new_project(args):
     formats = args.format or [defaults.get(args.template, "standalone")]
     banked = args.template == "banked"
     instrument = args.template == "instrument"
-    if (banked or instrument) and (set(formats) != {"clap"} or (instrument and args.ui) or args.designer_dir is not None
-                                  or args.au_subtype or args.au_manufacturer or args.lv2_uri):
-        raise ValueError("Use CLAP for the banked and instrument templates, with their supplied controls")
+    if banked or instrument:
+        allowed_formats = {"clap", "vst3"} if banked else {"clap"}
+        if (set(formats) - allowed_formats or (instrument and args.ui) or args.designer_dir is not None
+                or args.au_subtype or args.au_manufacturer or args.lv2_uri):
+            supported = "CLAP and VST3" if banked else "CLAP"
+            raise ValueError(f"Use {supported} for the {args.template} template, with its supplied controls")
     if args.template == "mobile" and "android" not in formats:
         raise ValueError("The mobile template requires the Android format")
     android_app = "android" in formats
@@ -145,6 +148,8 @@ def new_project(args):
             files["editor/layout.json"] = (banked_source / "layout.json").read_bytes()
         files["banked_check.cpp"] = (banked_source / "check.cpp").read_bytes()
         files["banked_clap_check.cpp"] = (banked_source / "clap_check.cpp").read_bytes()
+        if "vst3" in formats:
+            files["banked_vst3_check.cpp"] = (banked_source / "vst3_check.cpp").read_bytes()
     if android_app:
         android_templates = templates / "android"
         android_example = notices / "examples" / "android_designer"
@@ -827,7 +832,7 @@ def main():
     new = commands.add_parser("new", help="Generate a Cell effect, instrument or mobile app")
     new.add_argument("name")
     new.add_argument("--template", choices=("effect", "banked", "instrument", "mobile"),
-                     help="Select a CLAP effect, banked CLAP effect, polyphonic CLAP instrument or Android app")
+                     help="Select a CLAP effect, banked CLAP or VST3 effect, polyphonic CLAP instrument or Android app")
     new.add_argument("--id", help="Stable reverse-domain plug-in ID")
     new.add_argument("--output", type=Path, help="New directory to create")
     new.add_argument("--format", choices=("standalone", "clap", "vst3", "lv2", "au", "auv3", "android"), action="append",
