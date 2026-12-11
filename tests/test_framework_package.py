@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory() as temporary:
                      'src/formats/vst2_abi.hpp', 'tests/vst2_host.cpp'):
             assert 'Cell-Framework/'+name in names
         for name in ('framework/cmake/toolchains/macos-zig.cmake', 'framework/MACOS-CROSS.md',
-                     'tools/cell_macos.py', 'tools/audit_macos_sdk.py', 'tools/macos_objc_probe.cpp'):
+                     'tools/cell_macos.py', 'tools/audit_macos_sdk.py', 'tools/macos_objc_probe.cpp',
+                     'tools/macos_release.py', 'tools/reaper_ci_dialogs.swift'):
             assert 'Cell-Framework/' + name in names, 'missing macOS cross-build input: ' + name
         for name in ('CellVst3MacOS.cmake', 'CoreFoundation.tbd', 'CoreFoundation/CoreFoundation.h',
                      'CoreFoundation/CFString.h', 'CoreFoundation/CFStringEncodingExt.h'):

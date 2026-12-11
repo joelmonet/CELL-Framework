@@ -344,7 +344,10 @@ def qualify_staged_macos(reaper, staging, receipt, run, automation, profile_sour
     if not reaper.is_file():
         raise ValueError(f"REAPER executable not found: {reaper}")
     bundle, module = packaged_module(staging, receipt)
-    module.chmod(0o755)
+    if "artifact_zip_sha256" in distribution:
+        module.chmod(0o755)
+    elif not os.access(module, os.X_OK):
+        raise ValueError("The signed package contains a non-executable VST3 module")
     arch = platform.machine()
     translated = subprocess.run(["/usr/sbin/sysctl", "-in", "sysctl.proc_translated"],
                                 capture_output=True, text=True, check=False)

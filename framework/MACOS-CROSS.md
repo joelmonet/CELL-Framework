@@ -84,9 +84,9 @@ appropriately licensed sources, preserve provenance, and compare the output on
 the real Mac runtime. Adding unused system declarations would increase the
 surface Cell has to maintain. The headless VST3 bundle exports
 `GetPluginFactory`, `bundleEntry` and `bundleExit`. Scan the bundle in a
-macOS VST3 host to read the factory metadata. Cocoa and WebKit editors,
-Apple signing and notarization, Audio Units and AUv3 require separate
-qualification.
+macOS VST3 host to read the factory metadata. Cocoa and WebKit editors, Audio Units and AUv3 require separate
+qualification. Use the [release check](#sign-notarize-and-qualify-bankedtrim)
+for Developer ID distribution.
 
 ## Cross-build from the installed SDK on Windows
 
@@ -270,10 +270,9 @@ request before the DAW tests.
 · [Intel DAW evidence](https://github.com/joelmonet/CELL-Framework/actions/runs/48701993824)
 · [Intel ABI evidence](https://github.com/joelmonet/CELL-Framework/actions/runs/48699401353/job/149694880050)
 
-This build route targets artifact qualification. Developer ID signing,
-notarization, quarantine behavior, and host acceptance of a distribution-ready
-build need their own validation. Signing changes artifact hashes. Record and
-qualify the final signed archive separately.
+The cross-build receipt identifies the original build ZIP. The
+[release check](#sign-notarize-and-qualify-bankedtrim) records the signed image
+digest and qualifies the distribution artifact by that digest.
 
 For VST3, the Linux-built universal Cell Gain from the qualification run has
 the same ZIP SHA-256 as the independent local builds from the checkout and
@@ -360,3 +359,55 @@ The installed SDK and Linux CI reproduced the same archive SHA-256.
 
 [Apple Silicon qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48735279831/job/149816195756) ·
 [Intel qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48736835162)
+
+
+## Sign, notarize and qualify BankedTrim
+
+Run the **BankedTrim Windows macOS cross-build** workflow to generate a
+universal ZIP from an installed Windows SDK. Save the Actions run ID and the
+SHA-256 printed for `BankedTrim-vst3.zip`. A release check can also use a
+previous Windows run whose build artifact is still available.
+
+Configure these GitHub Actions repository secrets for the release workflow.
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_DEVELOPER_ID_P12_BASE64` | Base64 of the Developer ID Application certificate and private key exported as a password-protected PKCS#12 file |
+| `APPLE_DEVELOPER_ID_P12_PASSWORD` | Password for the PKCS#12 file |
+| `APPLE_NOTARY_KEY_BASE64` | Base64 of the App Store Connect team API key file with notarization access |
+| `APPLE_NOTARY_KEY_ID` | ID of that API key |
+| `APPLE_NOTARY_ISSUER_ID` | Issuer ID of that team API key |
+
+Use the **BankedTrim macOS VST3 release** workflow with the Windows run ID,
+its ZIP hash, the bundle version, and the number of open and quit cycles.
+The workflow checks credential presence before allocating the signing Mac.
+It signs the VST3 with Developer ID and the hardened runtime, signs the DMG,
+submits it to Apple, then staples and validates the accepted notarization.
+
+Both native Mac jobs check the exact DMG SHA-256, the stapled ticket,
+the matching signing team, and the signed Mach-O slice hashes. They compare
+the package against independently built native REAPER sessions from a pinned
+reference revision. Each job reopens the saved preset and automation
+sessions five times by default. A crash, timeout, missing report, or
+nonzero REAPER exit fails the check. The full 24,000-frame renders must
+match their respective reference within the declared tolerance.
+Download `banked-trim-qualified-release` after both Macs pass. It contains
+the original tested DMG and a receipt with the source ZIP digest, final DMG
+digest, signed executable and slice digests, and notarization submission ID.
+
+For local signing on a Mac with the Developer ID identity installed and an
+existing notarization profile in the keychain, run the same release tool.
+
+```sh
+python3 tools/macos_release.py BankedTrim-vst3.zip --sha256 "$windows_zip_sha" \
+  --identity "$developer_id" --notary-profile "$profile" --version 0.1.0 \
+  --output BankedTrim.dmg
+```
+
+Use the printed DMG hash for each native REAPER test.
+
+```sh
+python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
+  --macos-dmg BankedTrim.dmg --sha256 "$dmg_sha" --source-zip-sha256 "$windows_zip_sha" \
+  --import-run native-automation --reopen-cycles 5 --output-dir signed-automation
+```

@@ -217,6 +217,11 @@ jobs:
         with:
           name: banked-trim-notarized-candidate
           path: verified
+      - name: Check the exact tested DMG before promotion
+        env:
+          DMG_SHA: ${{ needs.sign.outputs.dmg_sha }}
+        run: |
+          printf '%s  %s\n' "$DMG_SHA" verified/BankedTrim.dmg | sha256sum -c
       - uses: actions/upload-artifact@v4
         with:
           name: banked-trim-qualified-release
