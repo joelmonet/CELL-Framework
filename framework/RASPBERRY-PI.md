@@ -56,3 +56,63 @@ The [Linux arm64 workflow](../.github/workflows/raspberry-pi-sdk.yml) builds
 all five native plug-in formats, exercises an ALSA virtual playback endpoint,
 and runs the plug-in host contracts on arm64 Linux. Raspberry Pi OS,
 physical audio devices, and individual DAWs require their own runtime checks.
+
+
+## Build and qualify the Raspberry Pi OS package
+
+The **Raspberry Pi OS ARM64 release** workflow builds Cell Gain using the
+official 64-bit Bookworm Lite userland. It produces
+`CellGain-raspios-bookworm-arm64.tar.gz` and a SHA-256 sidecar. The archive
+contains a VST3 bundle, a headless ALSA standalone, licenses and the test
+tools. The build uses the Bookworm runtime and an ARM64 compiler.
+
+On the Pi or in the same ARM64 Pi OS userland, the same build is available
+from the source package.
+
+```sh
+sudo apt install build-essential cmake ninja-build libasound2-dev python3
+bash tools/build_raspberry_pi.sh build-pi dist-pi /path/to/vst3sdk /path/to/miniaudio
+```
+
+The workflow tests the VST3 in native ARM64 REAPER under Xvfb using REAPER's
+dummy audio driver. It verifies the mapped module, checks the processor UID
+and gain envelope after two fresh open and quit cycles, and compares the
+three-step stereo render. It also runs the bundled standalone against
+virtual ALSA duplex PCM. This exercises the Pi OS userland and application
+ABI. The physical interface is tested in a separate job.
+
+### Use an ARM64 VM as a runner
+
+Use an ARM64 Linux VM with Docker and sudo access for importing a read-only
+root partition from the verified Raspberry Pi OS image. The VM boots its
+own Linux kernel and runs the Pi OS userland in Docker. Register the VM's
+ARM64 runner in GitHub under **Settings → Actions → Runners** with the
+custom label `cell-pi-build`. Turn on `build_vm` when dispatching the release
+workflow. The same container recipe runs on either runner.
+
+Give a Raspberry Pi, or an ARM64 Pi OS environment with the physical
+interface passed through, the separate `cell-raspberry-pi` runner label.
+Install REAPER 7.86 for Linux aarch64 on its PATH and install Python,
+`xvfb`, `xauth` and ALSA utilities. The runner user needs permission to open
+the interface. The hardware job is selected with `hardware=true` and takes
+the ALSA card and PCM device numbers. Register the labels through GitHub's
+runner setup and keep its registration token with the operator.
+
+On your Pi, verify the exact archive and run the same qualification
+manually. Connect the interface, set its monitoring level low, and use
+`aplay -l` and `arecord -l` to choose a stereo duplex card and PCM device.
+
+```sh
+sha256sum -c CellGain-raspios-bookworm-arm64.tar.gz.sha256
+tar -xzf CellGain-raspios-bookworm-arm64.tar.gz
+xvfb-run -a python3 CellGain-raspios-bookworm-arm64/tools/qualify_raspberry_pi.py \
+  --reaper /path/to/REAPER/reaper --alsa-card 1 --alsa-device 0 \
+  --seconds 30 --output-dir pi-qualification
+```
+
+The hardware report records the ALSA driver, USB vendor/product IDs when
+available, the capture and playback PCM nodes the process actually opened,
+sample rate, period sizes, and callback counts. It requires both PCM
+directions and a complete duplex run. This measures audio delivery at
+the driver boundary. Analogue signal integrity and round-trip latency
+require a physical loopback measurement.

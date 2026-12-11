@@ -34,7 +34,7 @@ stage=$(mktemp -d "$output/.cell-pi.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 root="$stage/CellGain-raspios-bookworm-arm64"
 mkdir -p "$root/bin" "$root/tools" "$root/licenses"
-bundle="$build/gain-example/VST3/Release/Cell Gain Example.vst3"
+bundle="$build/VST3/Release/Cell Gain Example.vst3"
 module="$bundle/Contents/aarch64-linux/Cell Gain Example.so"
 standalone="$build/gain-example/cell_gain_standalone"
 for executable in "$module" "$standalone"; do

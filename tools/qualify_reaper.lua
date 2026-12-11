@@ -22,11 +22,9 @@ local banked_preset = os.getenv("CELL_REAPER_BANKED_PRESET")
 
 local function check_loaded_module()
     if not expected_module then return end
-    local linux = reaper.GetOS():find("Linux") ~= nil
-    local listing
-    if linux then
-        listing = assert(io.open("/proc/self/maps", "r"))
-    else
+    local listing = io.open("/proc/self/maps", "r")
+    local linux = listing ~= nil
+    if not linux then
         listing = assert(io.popen('/usr/sbin/lsof -a -p "$PPID" -d txt -Fn 2>/dev/null', "r"))
     end
     local loaded = false
