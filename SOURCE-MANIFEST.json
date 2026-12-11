@@ -805,8 +805,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 7794,
-      "sha256": "ba4b3c9dbeb51a195b3967d5d431b4b799e5a9278d0bc498e2e68c816d11d9f2"
+      "bytes": 9446,
+      "sha256": "d6ee7a31dbbfe0222822df5b225007a067c525bb5f5361d9cb085a6c4ce52dc6"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -3150,8 +3150,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 11959,
-      "sha256": "f225430365ec66899fbf1b443ac47e419bc7eb935b114954a258775544c47b4b"
+      "bytes": 11989,
+      "sha256": "85803afe55fced4c3fb6fc7fae8c7e4139706a7e37a751b351219a30d05ffe95"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3804,9 +3804,14 @@
       "sha256": "543cda3afeb3dec13eaad40e763653fef5432a4a27f002dc3e87fb55161ddbd2"
     },
     {
+      "path": "tools/macos_objc_probe.cpp",
+      "bytes": 5600,
+      "sha256": "d10d8f7a7a6516d5ca53a304c999903f270e9e3aa415cbdbda9913ab5ca2b353"
+    },
+    {
       "path": "tools/package_framework.py",
-      "bytes": 23793,
-      "sha256": "5bfe5935c780606b52cd9ca66e576fc1c422134048479a2f1cc28a8157c5d09b"
+      "bytes": 23823,
+      "sha256": "59f015d908b4b12a9e8cd6d73970847b815983a8bb19e73c021c2b13c6eeeb81"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

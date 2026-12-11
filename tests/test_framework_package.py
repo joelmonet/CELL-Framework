@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as temporary:
                      'src/formats/vst2_abi.hpp', 'tests/vst2_host.cpp'):
             assert 'Cell-Framework/'+name in names
         for name in ('framework/cmake/toolchains/macos-zig.cmake', 'framework/MACOS-CROSS.md',
-                     'tools/cell_macos.py', 'tools/audit_macos_sdk.py'):
+                     'tools/cell_macos.py', 'tools/audit_macos_sdk.py', 'tools/macos_objc_probe.cpp'):
             assert 'Cell-Framework/' + name in names, 'missing macOS cross-build input: ' + name
         assert 'Cell-Framework/tests/compiler_contract_tests.cpp' in names
         assert 'Cell-Framework/include/cell/midi.hpp' in names

@@ -43,7 +43,7 @@ FILES = {
     "tests/sdk_aax_link_consumer/descriptor.cpp",
     "tests/test_cell_doctor.py", "tests/test_doctor_clap.py", "tests/test_cell_release.py",
     "tests/test_project_generator.py",
-    "tools/cell.py", "tools/cell_macos.py", "tools/audit_macos_sdk.py", "tools/doctor_clap.cpp", "tools/cell_release.py", "tools/clap_session.hpp", "tools/release_clap.cpp", "tools/cell.cmd", "tools/project/CMakeLists.txt.in",
+    "tools/cell.py", "tools/cell_macos.py", "tools/audit_macos_sdk.py", "tools/macos_objc_probe.cpp", "tools/doctor_clap.cpp", "tools/cell_release.py", "tools/clap_session.hpp", "tools/release_clap.cpp", "tools/cell.cmd", "tools/project/CMakeLists.txt.in",
     "tools/project/open-in-reaper.lua",
     "examples/sdk_instrument/processor.cpp", "examples/sdk_instrument/main.cpp",
     "examples/sdk_instrument/parameter-ids.tsv",

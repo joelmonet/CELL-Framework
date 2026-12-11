@@ -86,17 +86,51 @@ When a header is missing, it separately checks whether the framework itself is
 available to the linker. Linking a probe shows build-time availability. The
 audit does not launch the resulting programs or test runtime APIs.
 
-The probes gave the same results with Zig 0.15.2 and 0.17.1 on Intel and Apple Silicon.
+Zig 0.15.2 and 0.17.1 linked the same three Darwin probe groups on both
+architectures. On real Macs, Xcode 26.6 with macOS SDK 26.5 on Apple Silicon
+and Xcode 16.4 with macOS SDK 15.5 on Intel both linked all 11 groups. The
+Objective-C and framework groups account for all eight differences.
+[Native comparison and logs](https://github.com/joelmonet/CELL-Framework/actions/runs/48688579415)
 
 | Surface | Result |
 | --- | --- |
 | Darwin C and Mach | `arc4random_buf`, `dlopen`, `dlsym`, `mmap`, `shm_open`, `pthread_self`, Mach memory queries, `sysctlbyname`, `_NSGetExecutablePath` and `uuid_generate` compile and link. |
-| Objective-C runtime | `objc_getClass`, `class_addMethod` and `sel_registerName` are declared. Direct linking fails because the compiler distribution lacks a `libobjc` stub. A small typed `dlopen`/`dlsym` probe cross-links using only `libSystem`. Its runtime lookup still needs a Mac test. |
+| Objective-C runtime | `objc_getClass`, `class_addMethod` and `sel_registerName` are declared. Direct linking fails because the compiler distribution lacks a `libobjc` stub. The typed `dlopen`/`dlsym` probe imports only `libSystem` and passed on both native architectures. |
 | Apple frameworks | The tested Core Foundation, AudioToolbox, Core Audio, Core MIDI, Cocoa, WebKit and AUv3 probes lack the required headers and fail their framework link checks. |
 
-The Objective-C result motivates testing a small original loader for a targeted
-API on the actual Mac runtime. Native editors and Audio Units would still need
-their own view, render, framework and lifecycle qualification.
+The Linux-built Objective-C probe found `NSObject`, registered a selector,
+and added a method to a disposable subclass on both Macs. The runner checked
+the transferred executable's SHA-256, architecture and `libSystem` import
+before launching it. The same loader also found `AudioObjectGetPropertyData`,
+`AudioComponentFindNext`, `MIDIEventListInit`, `NSView` and `WKWebView`
+in Apple's runtime on both Macs.
+
+The same probe tested a narrow original Core Foundation adapter. Xcode
+verified all four function signatures. The cross-built executable called
+`CFDataCreate`, `CFDataGetLength`, `CFDataGetBytePtr` and `CFRelease` and
+round-tripped the exact bytes on both Macs. This is a usable pattern for
+small data interfaces such as the binary state data used in Cell's AU adapter.
+
+For Core Audio, Core MIDI, AppKit and WebKit, the probe verifies symbol
+lookup. Device I/O, MIDI packet handling, native views, Audio Unit registration
+and plug-in lifecycle still need their own tests.
+
+Build the probe on the cross-build machine and run the resulting executable
+on a Mac with the same architecture.
+
+```sh
+zig c++ -std=c++20 -target aarch64-macos.15.0 -O2 -nostdlib++ -Wl,-S \
+  tools/macos_objc_probe.cpp -o objc-loader-arm64
+```
+
+For Intel use `x86_64-macos.15.0`. Run the following signature check with
+`-arch x86_64` on Intel. On the Mac, `otool -L` can verify the cross-built
+binary imports only `libSystem` before you run it.
+
+```sh
+xcrun --sdk macosx clang++ -arch arm64 -std=c++20 -mmacosx-version-min=15.0 \
+  -DCELL_VERIFY_XCODE_TYPES -fsyntax-only tools/macos_objc_probe.cpp
+```
 
 ## Validate the artifact on a Mac
 

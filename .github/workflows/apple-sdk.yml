@@ -1,97 +1,351 @@
-name: Cell Xcode interface audit
+name: Cell Apple SDK
 
-on:
-  workflow_dispatch:
+on: [push, pull_request, workflow_dispatch]
 
 permissions:
   contents: read
 
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  cross:
-    name: Cross-build Zig probes on Linux
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Audit both Darwin targets and build the Objective-C executable
-        run: |
-          curl -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
-          printf '%s  %s\n' 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c
-          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          zig="$RUNNER_TEMP/zig-x86_64-linux-0.15.2/zig"
-          for arch in arm64 x86_64; do
-            output="$RUNNER_TEMP/probes/$arch"
-            mkdir -p "$output"
-            target="$arch"
-            if [[ "$arch" == arm64 ]]; then target=aarch64; fi
-            python3 tools/audit_macos_sdk.py --compiler zig --zig "$zig" --arch "$arch" --report "$output/zig.json"
-            "$zig" c++ -std=c++20 -target "$target-macos.15.0" -O2 -nostdlib++ -Wl,-S \
-              tools/macos_objc_probe.cpp -o "$output/objc-loader"
-            (cd "$output" && sha256sum objc-loader > objc-loader.sha256)
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cross-built-probes
-          path: ${{ runner.temp }}/probes
-          retention-days: 14
-
-  compare:
-    name: Xcode SDK and runtime (${{ matrix.arch }})
-    needs: cross
-    timeout-minutes: 15
+  apple-sdk:
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: arm64
-            runner: macos-26
-          - arch: x86_64
+          - sdk: macosx
+            arch: arm64
+            runner: macos-15
+            deployment: "15.0"
+          - sdk: macosx
+            arch: x86_64
             runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+            deployment: "15.0"
+          - sdk: iphoneos
+            arch: arm64
+            runner: macos-15
+            deployment: "17.0"
+          - sdk: iphonesimulator
+            arch: arm64
+            runner: macos-15
+            deployment: "17.0"
+    name: ${{ matrix.sdk }} ${{ matrix.arch }}
     env:
-      ARCH: ${{ matrix.arch }}
+      APPLE_ARCH: ${{ matrix.arch }}
+      APPLE_SDK: ${{ matrix.sdk }}
+      APPLE_DEPLOYMENT: ${{ matrix.deployment }}
     steps:
       - uses: actions/checkout@v4
+      # v8.2.3 supplies floating-point parsing on older Apple runtimes.
+      - uses: actions/checkout@v4
         with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      # miniaudio 0.11.23 supplies the CoreAudio backend for macOS.
+      - uses: actions/checkout@v4
+        if: matrix.sdk == 'macosx'
         with:
-          name: cross-built-probes
-          path: ${{ runner.temp }}/probes
-      - name: Compare Zig against the selected native Xcode SDK
-        run: |
-          report="$RUNNER_TEMP/probes/$ARCH"
-          test "$(uname -m)" = "$ARCH"
-          sw_vers | tee "$report/macos.txt"
-          xcodebuild -version | tee "$report/xcode-version.txt"
-          xcrun --sdk macosx --show-sdk-version
-          python3 tools/audit_macos_sdk.py --compiler xcode --arch "$ARCH" \
-            --compare "$report/zig.json" --report "$report/xcode.json" | tee "$report/comparison.txt"
-      - name: Verify the Core Foundation function types against Xcode
-        run: |
-          xcrun --sdk macosx clang++ -arch "$ARCH" -std=c++20 -mmacosx-version-min=15.0 \
-            -DCELL_VERIFY_XCODE_TYPES -fsyntax-only tools/macos_objc_probe.cpp
-          printf '%s\n' "PASS: All four Core Foundation function signatures match Xcode." |
-            tee "$RUNNER_TEMP/probes/$ARCH/core-foundation-abi.txt"
-      - name: Run the unchanged Linux-built Objective-C loader
-        run: |
-          cd "$RUNNER_TEMP/probes/$ARCH"
-          shasum -a 256 -c objc-loader.sha256
-          xcrun lipo objc-loader -verify_arch "$ARCH"
-          otool -L objc-loader | tee objc-dependencies.txt
-          test "$(awk 'NR > 1 {print $1}' objc-dependencies.txt)" = /usr/lib/libSystem.B.dylib
-          chmod u+x objc-loader
-          ./objc-loader | tee objc-loader.txt
-          shasum -a 256 -c objc-loader.sha256
-      - uses: actions/upload-artifact@v4
-        if: always()
+          repository: mackron/miniaudio
+          ref: f40cf03f80cdb7e741d43e53b7e706e8c1394bcf
+          path: ci-miniaudio
+          persist-credentials: false
+      # AudioUnitSDK 1.4.0 supplies Apple's AUv2 effect base classes.
+      - uses: actions/checkout@v4
+        if: matrix.sdk == 'macosx'
         with:
-          name: xcode-audit-${{ matrix.arch }}
-          path: ${{ runner.temp }}/probes/${{ matrix.arch }}
-          retention-days: 14
+          repository: apple/AudioUnitSDK
+          ref: bd98b31feff57a15989fcfab4cd86dc63382b1ac
+          path: ci-audio-unit-sdk
+          persist-credentials: false
+      - name: Package and extract the standalone SDK source
+        run: |
+          python3 tools/package_framework.py . "$RUNNER_TEMP/cell-sdk.zip"
+          unzip -q "$RUNNER_TEMP/cell-sdk.zip" -d "$RUNNER_TEMP/cell-source"
+      - name: Build and install the SDK and link an independent consumer
+        id: build_sdk
+        run: |
+          xcodebuild -version
+          xcrun --sdk "$APPLE_SDK" --show-sdk-version
+          cmake_args=(
+            -G Xcode
+            "-DCMAKE_OSX_ARCHITECTURES=$APPLE_ARCH"
+            "-DCMAKE_OSX_DEPLOYMENT_TARGET=$APPLE_DEPLOYMENT"
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+          )
+          sdk_args=(-DCELL_SDK_AUV3_EXAMPLE=ON)
+          if [[ "$APPLE_SDK" == macosx ]]; then
+            cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/cell-source/Cell-Framework/framework/cmake/toolchains/macos.cmake")
+            sdk_args+=(
+              -DCELL_SDK_EXAMPLES=ON
+              -DCELL_SDK_TESTS=ON
+              -DCELL_SDK_AUDIO_DEVICE=ON
+              "-DCELL_MINIAUDIO_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-miniaudio"
+              "-DCELL_GAIN_AU_SDK=$GITHUB_WORKSPACE/ci-audio-unit-sdk"
+            )
+          else
+            # Each mobile SDK gets its own build tree. Give CTest a concrete
+            # bundle path without Xcode's EFFECTIVE_PLATFORM_NAME placeholder.
+            platform_config="$RUNNER_TEMP/cell-xcode-platform.cmake"
+            printf '%s\n' 'set_property(GLOBAL PROPERTY XCODE_EMIT_EFFECTIVE_PLATFORM_NAME OFF)' > "$platform_config"
+            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$APPLE_SDK" "-DCMAKE_PROJECT_INCLUDE=$platform_config")
+          fi
+          cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/framework" \
+            -B "$RUNNER_TEMP/cell-build" "${cmake_args[@]}" "${sdk_args[@]}" \
+            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include"
+          cmake --build "$RUNNER_TEMP/cell-build" --config Release --parallel 3
+          cmake --install "$RUNNER_TEMP/cell-build" --config Release --prefix "$RUNNER_TEMP/cell-sdk"
+          exports="$RUNNER_TEMP/cell-project-exports"
+          example="$RUNNER_TEMP/cell-source/Cell-Framework/examples/auv3_gain"
+          mkdir -p "$exports"
+          cp "$example/Cell Gain Editor.html" "$exports/cell-plugin-editor.html"
+          cp "$example/cell-ui-bindings.hpp" "$exports/cell-ui-bindings.hpp"
+          "$RUNNER_TEMP/cell-sdk/bin/cell" new GeneratedGain --format auv3 \
+            --id com.example.cell.generatedgain --au-subtype CgV3 --au-manufacturer Cell \
+            --designer-dir "$exports" --output "$RUNNER_TEMP/cell-project"
+          cmake -S "$RUNNER_TEMP/cell-project" -B "$RUNNER_TEMP/cell-project-build" "${cmake_args[@]}" \
+            "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
+          cmake --build "$RUNNER_TEMP/cell-project-build" --config Release --target project_auv3_app --parallel 3
+          bundle_test="$RUNNER_TEMP/auv3-bundle-test.txt"
+          if ! ctest --test-dir "$RUNNER_TEMP/cell-project-build" -C Release -R '^auv3_bundle$' \
+            --output-on-failure --no-tests=error > "$bundle_test" 2>&1; then
+            cat "$bundle_test"
+            detail=$(tail -n 18 "$bundle_test")
+            detail=${detail//%/%25}
+            detail=${detail//$'\n'/%0A}
+            printf '::error title=Generated AUv3 bundle check failed::%s\n' "$detail"
+            exit 1
+          fi
+          cat "$bundle_test"
+          cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/tests/sdk_audio_files_consumer" \
+            -B "$RUNNER_TEMP/cell-consumer" "${cmake_args[@]}" \
+            "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
+          cmake --build "$RUNNER_TEMP/cell-consumer" --config Release --parallel 3
+          if [[ "$APPLE_SDK" == macosx ]]; then
+            cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/tests/sdk_transport_consumer" \
+              -B "$RUNNER_TEMP/cell-transport" "${cmake_args[@]}" \
+              "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
+            cmake --build "$RUNNER_TEMP/cell-transport" --config Release --parallel 3
+          fi
+      - name: Run native macOS contracts
+        if: matrix.sdk == 'macosx'
+        run: |
+          mkdir -p "$RUNNER_TEMP/cell-results"
+          result=0
+          ctest --test-dir "$RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error \
+            --output-junit "$RUNNER_TEMP/cell-results/sdk.xml" || result=1
+          ctest --test-dir "$RUNNER_TEMP/cell-consumer" -C Release --output-on-failure --no-tests=error \
+            --output-junit "$RUNNER_TEMP/cell-results/consumer.xml" || result=1
+          ctest --test-dir "$RUNNER_TEMP/cell-transport" -C Release --output-on-failure --no-tests=error \
+            --output-junit "$RUNNER_TEMP/cell-results/transport.xml" || result=1
+          if [[ "$result" -ne 0 ]]; then
+            python3 - "$RUNNER_TEMP/cell-results" <<'PY'
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          def escaped(text):
+              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+          for path in sorted(Path(sys.argv[1]).glob("*.xml")):
+              for case in ET.parse(path).iter("testcase"):
+                  issue = case.find("failure")
+                  if issue is not None:
+                      detail = (case.findtext("system-out") or issue.text or issue.get("message") or "See CTest output").strip()
+                      print(f"::error title=macOS {path.stem} contract failed::{escaped(case.attrib['name'] + chr(10) + detail[-1800:])}")
+          PY
+          fi
+          exit "$result"
+      - name: Qualify a generated release on macOS
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
+        run: |
+          cell="$RUNNER_TEMP/cell-sdk/bin/cell"
+          project="$RUNNER_TEMP/generated-release"
+          build="$RUNNER_TEMP/generated-release-build"
+          baseline="$RUNNER_TEMP/generated-release-baseline"
+          "$cell" new ReleaseFixture --output "$project"
+          "$cell" release "$project" --build-dir "$build" --capture "$baseline"
+          "$cell" release "$project" --build-dir "$build" --previous "$baseline" \
+            --report "$RUNNER_TEMP/cell-results/generated-release.json"
+      - name: Validate and render the Audio Unit in Core Audio
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cell-results"
+          staging="$RUNNER_TEMP/Cell Gain Example.component"
+          ditto "$RUNNER_TEMP/cell-build/gain-example/Release/Cell Gain Example.component" "$staging"
+          codesign --force --sign - "$staging"
+          codesign --verify --strict "$staging"
+
+          # Install a signed bundle in the shared component directory on this
+          # runner and query Core Audio from the logged-in user's session.
+          install_dir="/Library/Audio/Plug-Ins/Components"
+          component="$install_dir/Cell Gain Example.component"
+          sudo mkdir -p "$install_dir"
+          sudo ditto "$staging" "$component"
+          codesign --verify --strict "$component"
+          registrar="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+          "$registrar" -f "$component" || true
+          sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
+          gui=(sudo launchctl asuser "$(id -u)" sudo -u "$(id -un)")
+          report_failure() {
+            local detail
+            detail=$(tail -n 45 "$2")
+            detail=${detail//%/%25}
+            detail=${detail//$'\r'/%0D}
+            detail=${detail//$'\n'/%0A}
+            printf '::error title=%s::%s\n' "$1" "$detail"
+          }
+          # The registrar rebuilds its component list asynchronously after installation.
+          registry="$RUNNER_TEMP/cell-results/au-registration.txt"
+          registered=0
+          for ((attempt = 0; attempt < 30; ++attempt)); do
+            if "${gui[@]}" /usr/bin/auval -a > "$registry" 2>&1 &&
+              awk '$1 == "aufx" && $2 == "CGan" && $3 == "Cell" { found = 1 } END { exit !found }' "$registry"; then
+              registered=1
+              break
+            fi
+            sleep 1
+          done
+          if [[ "$registered" == 0 ]]; then
+            plutil -p "$component/Contents/Info.plist"
+            log show --last 2m --style compact --info \
+              --predicate 'process == "AudioComponentRegistrar" AND eventMessage CONTAINS[c] "Cell Gain"' || true
+            report_failure "AUv2 component registration failed" "$registry"
+          fi
+          result=0
+          validation="$RUNNER_TEMP/cell-results/auval.txt"
+          if ! "${gui[@]}" /usr/bin/auval -v aufx CGan Cell 2>&1 | tee "$validation" ||
+            ! grep -q 'AU VALIDATION SUCCEEDED' "$validation"; then
+            report_failure "AUv2 validation failed" "$validation"
+            result=1
+          fi
+          render="$RUNNER_TEMP/cell-results/au-render.txt"
+          if ! "${gui[@]}" "$RUNNER_TEMP/cell-build/gain-example/Release/cell_au_gain_host" 2>&1 | tee "$render"; then
+            report_failure "AUv2 render failed" "$render"
+            result=1
+          fi
+          exit "$result"
+      - name: Discover and render the registered AUv3 extensions in Core Audio
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cell-results" "$HOME/Applications"
+          app="$HOME/Applications/CellAUv3Host.app"
+          plugins="$app/Contents/PlugIns"
+          extensions=('Cell Gain.appex' 'Cell MIDI Probe.appex' 'Cell Instrument Probe.appex')
+          entitlements="$RUNNER_TEMP/cell-sdk/lib/cmake/Cell/CellAUv3MacSandbox.entitlements"
+          ditto "$RUNNER_TEMP/cell-build/macos-auv3/Release/CellAUv3Host.app" "$app"
+          for extension in "${extensions[@]}"; do
+            codesign --force --sign - --entitlements "$entitlements" "$plugins/$extension"
+          done
+          codesign --force --sign - --entitlements "$entitlements" "$app"
+          codesign --verify --deep --strict "$app"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          for extension in "${extensions[@]}"; do
+            pluginkit -a "$plugins/$extension"
+          done
+          {
+            pluginkit -m -v -i com.example.cell.auv3.gain.effect
+            pluginkit -m -v -i com.example.cell.auv3.gain.midiprobe
+            pluginkit -m -v -i com.example.cell.auv3.gain.instrumentprobe
+          } 2>&1 | tee "$RUNNER_TEMP/cell-results/auv3-registration.txt"
+          result="$RUNNER_TEMP/cell-results/auv3-render.txt"
+          diagnostics="$RUNNER_TEMP/cell-results/auv3-host.stderr"
+          touch "$result" "$diagnostics"
+          launch=0
+          open -W -n -a "$app" --stdout "$result" --stderr "$diagnostics" || launch=$?
+          cat "$diagnostics" "$result"
+          test "$launch" -eq 0
+          grep -qx PASS "$result"
+      - name: Discover and render the installed AUv3 extensions on iOS Simulator
+        if: matrix.sdk == 'iphonesimulator'
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cell-results"
+          app=$(find "$RUNNER_TEMP/cell-build/ios-auv3" -name CellAUv3Host.app -type d -print -quit)
+          test -n "$app"
+          bundle=com.example.cell.auv3.gain
+          for extension in 'Cell Gain.appex' 'Cell MIDI Probe.appex' 'Cell Instrument Probe.appex'; do
+            codesign --force --sign - "$app/PlugIns/$extension"
+          done
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          iphones = [d for runtime, devices in json.load(sys.stdin)["devices"].items()
+                     if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")]
+          devices = sorted(iphones, key=lambda d: d["state"] != "Booted")
+          if not devices:
+              sys.exit("No iOS Simulator iPhone is available")
+          print(devices[0]["udid"])
+          ')
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          data=$(xcrun simctl get_app_container "$device" "$bundle" data)
+          rm -f "$data/Documents/AUv3-result.txt"
+          xcrun simctl launch --terminate-running-process "$device" "$bundle" |
+            tee "$RUNNER_TEMP/cell-results/auv3-launch.txt"
+          for ((attempt = 0; attempt < 60; ++attempt)); do
+            if [[ -s "$data/Documents/AUv3-result.txt" ]]; then
+              cp "$data/Documents/AUv3-result.txt" "$RUNNER_TEMP/cell-results/auv3-render.txt"
+              cat "$RUNNER_TEMP/cell-results/auv3-render.txt"
+              grep -qx PASS "$RUNNER_TEMP/cell-results/auv3-render.txt"
+              exit
+            fi
+            sleep 1
+          done
+          echo "The AUv3 host app did not record a result within 60 seconds." |
+            tee "$RUNNER_TEMP/cell-results/auv3-render.txt"
+          exit 1
+      - name: Preserve iOS Simulator AUv3 results
+        if: always() && matrix.sdk == 'iphonesimulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cell-ios-auv3-simulator
+          path: ${{ runner.temp }}/cell-results/
+          if-no-files-found: ignore
+      - name: Preserve native macOS contract results
+        if: always() && matrix.sdk == 'macosx'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cell-macos-contracts-${{ matrix.arch }}
+          path: ${{ runner.temp }}/cell-results/
+          if-no-files-found: ignore
+
+  # Native editor presentation (Metal with CoreGraphics fallback) and the
+  # NSAccessibility interface VoiceOver uses, on Apple silicon and Intel.
+  macos-ui:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: blend2d/blend2d
+          ref: 58ca9460b4138af6e793184682e9324e0a8053b2
+          path: ci-blend2d
+          persist-credentials: false
+      - name: Build the Canvas renderer
+        run: |
+          cmake -S ci-blend2d -B "$RUNNER_TEMP/blend2d-build" -DCMAKE_BUILD_TYPE=Release -DBLEND2D_NO_JIT=ON -DBLEND2D_STATIC=ON
+          cmake --build "$RUNNER_TEMP/blend2d-build" --parallel 3
+          cmake --install "$RUNNER_TEMP/blend2d-build" --prefix "$RUNNER_TEMP/blend2d"
+      - name: Build and run the native UI presentation and accessibility tests
+        run: |
+          cmake -S framework -B "$RUNNER_TEMP/cell-ui" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" \
+            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include" \
+            -DCELL_SDK_UI=ON -DCELL_SDK_TESTS=ON
+          cmake --build "$RUNNER_TEMP/cell-ui" --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_macos_native_ui_tests cell_realtime_guard_tests
+          ctest --test-dir "$RUNNER_TEMP/cell-ui" --output-on-failure --no-tests=error -R '^cell_(ui_presentation|ui_accessibility|macos_native_ui|realtime_guard)$'
