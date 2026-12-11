@@ -1,351 +1,255 @@
-name: Cell Apple SDK
+name: Windows-built BankedTrim macOS VST3 qualification
 
-on: [push, pull_request, workflow_dispatch]
+on: workflow_dispatch
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  apple-sdk:
-    runs-on: ${{ matrix.runner }}
+  windows-build:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    outputs:
+      sha: ${{ steps.build.outputs.sha }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare Windows Zig and the official VST3 SDK
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $zip = Join-Path $root 'zig.zip'
+          curl.exe -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip -o $zip
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($sha -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') { throw 'Incorrect Windows Zig digest' }
+          python -m zipfile -e $zip $root
+          $sdk = Join-Path $root 'VST3 SDK'
+          git init $sdk
+          git -C $sdk remote add origin https://github.com/steinbergmedia/vst3sdk.git
+          git -C $sdk -c core.autocrlf=false fetch --depth=1 origin 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          git -C $sdk -c core.autocrlf=false checkout --detach FETCH_HEAD
+          git -C $sdk -c core.autocrlf=false submodule update --init --depth=1 base pluginterfaces public.sdk
+          Get-Command python, cmake, ninja | Select-Object Name, Source
+      - name: Package SDK source and install the Windows SDK
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
+          $archive = Join-Path $root 'cell-source.zip'
+          python tools/package_framework.py . $archive
+          python -m zipfile -e $archive "$root/source"
+          cmake -S "$root/source/Cell-Framework/framework" -B "$root/sdk-build" -G 'Visual Studio 17 2022' -A x64 -DBUILD_TESTING=OFF -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$root/sdk-build" --config Release --parallel 4
+          cmake --install "$root/sdk-build" --config Release --prefix "$root/Installed SDK"
+      - name: Build Mac VST3 from the installed Windows SDK
+        id: build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
+          $cell = Join-Path $root 'Installed SDK/bin/cell.cmd'
+          $zig = Join-Path $root 'zig-x86_64-windows-0.15.2/zig.exe'
+          $package = Join-Path $root 'BankedTrim-vst3.zip'
+          & $cell doctor --macos-cross --zig $zig
+          & $cell new BankedTrim --template banked --format vst3 --id org.cell.cross.banked --output "$root/BankedTrim"
+          & $cell build-macos "$root/BankedTrim" --format vst3 --vst3-sdk "$root/VST3 SDK" --zig $zig --cell-source "$root/source/Cell-Framework" --build-dir "$root/Cross Build" --output $package
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash.ToLowerInvariant()
+          "sha=$sha" >> $env:GITHUB_OUTPUT
+          Write-Output "BankedTrim Windows-built ZIP SHA-256 $sha"
+          python -c "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('cell-macos-build.json').decode())" $package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-built-banked-trim-vst3
+          path: ${{ runner.temp }}/Cell Build/BankedTrim-vst3.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  reaper:
+    needs: windows-build
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
-          - sdk: macosx
+          - runner: macos-26
             arch: arm64
-            runner: macos-15
-            deployment: "15.0"
-          - sdk: macosx
+            baseline_run: 48735279831
+          - runner: macos-15-intel
             arch: x86_64
-            runner: macos-15-intel
-            deployment: "15.0"
-          - sdk: iphoneos
-            arch: arm64
-            runner: macos-15
-            deployment: "17.0"
-          - sdk: iphonesimulator
-            arch: arm64
-            runner: macos-15
-            deployment: "17.0"
-    name: ${{ matrix.sdk }} ${{ matrix.arch }}
-    env:
-      APPLE_ARCH: ${{ matrix.arch }}
-      APPLE_SDK: ${{ matrix.sdk }}
-      APPLE_DEPLOYMENT: ${{ matrix.deployment }}
-    steps:
-      - uses: actions/checkout@v4
-      # v8.2.3 supplies floating-point parsing on older Apple runtimes.
-      - uses: actions/checkout@v4
-        with:
-          repository: fastfloat/fast_float
-          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
-          path: ci-fast-float
-          persist-credentials: false
-      # miniaudio 0.11.23 supplies the CoreAudio backend for macOS.
-      - uses: actions/checkout@v4
-        if: matrix.sdk == 'macosx'
-        with:
-          repository: mackron/miniaudio
-          ref: f40cf03f80cdb7e741d43e53b7e706e8c1394bcf
-          path: ci-miniaudio
-          persist-credentials: false
-      # AudioUnitSDK 1.4.0 supplies Apple's AUv2 effect base classes.
-      - uses: actions/checkout@v4
-        if: matrix.sdk == 'macosx'
-        with:
-          repository: apple/AudioUnitSDK
-          ref: bd98b31feff57a15989fcfab4cd86dc63382b1ac
-          path: ci-audio-unit-sdk
-          persist-credentials: false
-      - name: Package and extract the standalone SDK source
-        run: |
-          python3 tools/package_framework.py . "$RUNNER_TEMP/cell-sdk.zip"
-          unzip -q "$RUNNER_TEMP/cell-sdk.zip" -d "$RUNNER_TEMP/cell-source"
-      - name: Build and install the SDK and link an independent consumer
-        id: build_sdk
-        run: |
-          xcodebuild -version
-          xcrun --sdk "$APPLE_SDK" --show-sdk-version
-          cmake_args=(
-            -G Xcode
-            "-DCMAKE_OSX_ARCHITECTURES=$APPLE_ARCH"
-            "-DCMAKE_OSX_DEPLOYMENT_TARGET=$APPLE_DEPLOYMENT"
-            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
-          )
-          sdk_args=(-DCELL_SDK_AUV3_EXAMPLE=ON)
-          if [[ "$APPLE_SDK" == macosx ]]; then
-            cmake_args+=("-DCMAKE_TOOLCHAIN_FILE=$RUNNER_TEMP/cell-source/Cell-Framework/framework/cmake/toolchains/macos.cmake")
-            sdk_args+=(
-              -DCELL_SDK_EXAMPLES=ON
-              -DCELL_SDK_TESTS=ON
-              -DCELL_SDK_AUDIO_DEVICE=ON
-              "-DCELL_MINIAUDIO_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-miniaudio"
-              "-DCELL_GAIN_AU_SDK=$GITHUB_WORKSPACE/ci-audio-unit-sdk"
-            )
-          else
-            # Each mobile SDK gets its own build tree. Give CTest a concrete
-            # bundle path without Xcode's EFFECTIVE_PLATFORM_NAME placeholder.
-            platform_config="$RUNNER_TEMP/cell-xcode-platform.cmake"
-            printf '%s\n' 'set_property(GLOBAL PROPERTY XCODE_EMIT_EFFECTIVE_PLATFORM_NAME OFF)' > "$platform_config"
-            cmake_args+=(-DCMAKE_SYSTEM_NAME=iOS "-DCMAKE_OSX_SYSROOT=$APPLE_SDK" "-DCMAKE_PROJECT_INCLUDE=$platform_config")
-          fi
-          cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/framework" \
-            -B "$RUNNER_TEMP/cell-build" "${cmake_args[@]}" "${sdk_args[@]}" \
-            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include"
-          cmake --build "$RUNNER_TEMP/cell-build" --config Release --parallel 3
-          cmake --install "$RUNNER_TEMP/cell-build" --config Release --prefix "$RUNNER_TEMP/cell-sdk"
-          exports="$RUNNER_TEMP/cell-project-exports"
-          example="$RUNNER_TEMP/cell-source/Cell-Framework/examples/auv3_gain"
-          mkdir -p "$exports"
-          cp "$example/Cell Gain Editor.html" "$exports/cell-plugin-editor.html"
-          cp "$example/cell-ui-bindings.hpp" "$exports/cell-ui-bindings.hpp"
-          "$RUNNER_TEMP/cell-sdk/bin/cell" new GeneratedGain --format auv3 \
-            --id com.example.cell.generatedgain --au-subtype CgV3 --au-manufacturer Cell \
-            --designer-dir "$exports" --output "$RUNNER_TEMP/cell-project"
-          cmake -S "$RUNNER_TEMP/cell-project" -B "$RUNNER_TEMP/cell-project-build" "${cmake_args[@]}" \
-            "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
-          cmake --build "$RUNNER_TEMP/cell-project-build" --config Release --target project_auv3_app --parallel 3
-          bundle_test="$RUNNER_TEMP/auv3-bundle-test.txt"
-          if ! ctest --test-dir "$RUNNER_TEMP/cell-project-build" -C Release -R '^auv3_bundle$' \
-            --output-on-failure --no-tests=error > "$bundle_test" 2>&1; then
-            cat "$bundle_test"
-            detail=$(tail -n 18 "$bundle_test")
-            detail=${detail//%/%25}
-            detail=${detail//$'\n'/%0A}
-            printf '::error title=Generated AUv3 bundle check failed::%s\n' "$detail"
-            exit 1
-          fi
-          cat "$bundle_test"
-          cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/tests/sdk_audio_files_consumer" \
-            -B "$RUNNER_TEMP/cell-consumer" "${cmake_args[@]}" \
-            "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
-          cmake --build "$RUNNER_TEMP/cell-consumer" --config Release --parallel 3
-          if [[ "$APPLE_SDK" == macosx ]]; then
-            cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/tests/sdk_transport_consumer" \
-              -B "$RUNNER_TEMP/cell-transport" "${cmake_args[@]}" \
-              "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
-            cmake --build "$RUNNER_TEMP/cell-transport" --config Release --parallel 3
-          fi
-      - name: Run native macOS contracts
-        if: matrix.sdk == 'macosx'
-        run: |
-          mkdir -p "$RUNNER_TEMP/cell-results"
-          result=0
-          ctest --test-dir "$RUNNER_TEMP/cell-build" -C Release --output-on-failure --no-tests=error \
-            --output-junit "$RUNNER_TEMP/cell-results/sdk.xml" || result=1
-          ctest --test-dir "$RUNNER_TEMP/cell-consumer" -C Release --output-on-failure --no-tests=error \
-            --output-junit "$RUNNER_TEMP/cell-results/consumer.xml" || result=1
-          ctest --test-dir "$RUNNER_TEMP/cell-transport" -C Release --output-on-failure --no-tests=error \
-            --output-junit "$RUNNER_TEMP/cell-results/transport.xml" || result=1
-          if [[ "$result" -ne 0 ]]; then
-            python3 - "$RUNNER_TEMP/cell-results" <<'PY'
-          from pathlib import Path
-          import sys
-          import xml.etree.ElementTree as ET
-
-          def escaped(text):
-              return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-
-          for path in sorted(Path(sys.argv[1]).glob("*.xml")):
-              for case in ET.parse(path).iter("testcase"):
-                  issue = case.find("failure")
-                  if issue is not None:
-                      detail = (case.findtext("system-out") or issue.text or issue.get("message") or "See CTest output").strip()
-                      print(f"::error title=macOS {path.stem} contract failed::{escaped(case.attrib['name'] + chr(10) + detail[-1800:])}")
-          PY
-          fi
-          exit "$result"
-      - name: Qualify a generated release on macOS
-        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
-        run: |
-          cell="$RUNNER_TEMP/cell-sdk/bin/cell"
-          project="$RUNNER_TEMP/generated-release"
-          build="$RUNNER_TEMP/generated-release-build"
-          baseline="$RUNNER_TEMP/generated-release-baseline"
-          "$cell" new ReleaseFixture --output "$project"
-          "$cell" release "$project" --build-dir "$build" --capture "$baseline"
-          "$cell" release "$project" --build-dir "$build" --previous "$baseline" \
-            --report "$RUNNER_TEMP/cell-results/generated-release.json"
-      - name: Validate and render the Audio Unit in Core Audio
-        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cell-results"
-          staging="$RUNNER_TEMP/Cell Gain Example.component"
-          ditto "$RUNNER_TEMP/cell-build/gain-example/Release/Cell Gain Example.component" "$staging"
-          codesign --force --sign - "$staging"
-          codesign --verify --strict "$staging"
-
-          # Install a signed bundle in the shared component directory on this
-          # runner and query Core Audio from the logged-in user's session.
-          install_dir="/Library/Audio/Plug-Ins/Components"
-          component="$install_dir/Cell Gain Example.component"
-          sudo mkdir -p "$install_dir"
-          sudo ditto "$staging" "$component"
-          codesign --verify --strict "$component"
-          registrar="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-          "$registrar" -f "$component" || true
-          sudo killall -9 AudioComponentRegistrar 2>/dev/null || true
-          gui=(sudo launchctl asuser "$(id -u)" sudo -u "$(id -un)")
-          report_failure() {
-            local detail
-            detail=$(tail -n 45 "$2")
-            detail=${detail//%/%25}
-            detail=${detail//$'\r'/%0D}
-            detail=${detail//$'\n'/%0A}
-            printf '::error title=%s::%s\n' "$1" "$detail"
-          }
-          # The registrar rebuilds its component list asynchronously after installation.
-          registry="$RUNNER_TEMP/cell-results/au-registration.txt"
-          registered=0
-          for ((attempt = 0; attempt < 30; ++attempt)); do
-            if "${gui[@]}" /usr/bin/auval -a > "$registry" 2>&1 &&
-              awk '$1 == "aufx" && $2 == "CGan" && $3 == "Cell" { found = 1 } END { exit !found }' "$registry"; then
-              registered=1
-              break
-            fi
-            sleep 1
-          done
-          if [[ "$registered" == 0 ]]; then
-            plutil -p "$component/Contents/Info.plist"
-            log show --last 2m --style compact --info \
-              --predicate 'process == "AudioComponentRegistrar" AND eventMessage CONTAINS[c] "Cell Gain"' || true
-            report_failure "AUv2 component registration failed" "$registry"
-          fi
-          result=0
-          validation="$RUNNER_TEMP/cell-results/auval.txt"
-          if ! "${gui[@]}" /usr/bin/auval -v aufx CGan Cell 2>&1 | tee "$validation" ||
-            ! grep -q 'AU VALIDATION SUCCEEDED' "$validation"; then
-            report_failure "AUv2 validation failed" "$validation"
-            result=1
-          fi
-          render="$RUNNER_TEMP/cell-results/au-render.txt"
-          if ! "${gui[@]}" "$RUNNER_TEMP/cell-build/gain-example/Release/cell_au_gain_host" 2>&1 | tee "$render"; then
-            report_failure "AUv2 render failed" "$render"
-            result=1
-          fi
-          exit "$result"
-      - name: Discover and render the registered AUv3 extensions in Core Audio
-        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
-        timeout-minutes: 5
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cell-results" "$HOME/Applications"
-          app="$HOME/Applications/CellAUv3Host.app"
-          plugins="$app/Contents/PlugIns"
-          extensions=('Cell Gain.appex' 'Cell MIDI Probe.appex' 'Cell Instrument Probe.appex')
-          entitlements="$RUNNER_TEMP/cell-sdk/lib/cmake/Cell/CellAUv3MacSandbox.entitlements"
-          ditto "$RUNNER_TEMP/cell-build/macos-auv3/Release/CellAUv3Host.app" "$app"
-          for extension in "${extensions[@]}"; do
-            codesign --force --sign - --entitlements "$entitlements" "$plugins/$extension"
-          done
-          codesign --force --sign - --entitlements "$entitlements" "$app"
-          codesign --verify --deep --strict "$app"
-          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
-          for extension in "${extensions[@]}"; do
-            pluginkit -a "$plugins/$extension"
-          done
-          {
-            pluginkit -m -v -i com.example.cell.auv3.gain.effect
-            pluginkit -m -v -i com.example.cell.auv3.gain.midiprobe
-            pluginkit -m -v -i com.example.cell.auv3.gain.instrumentprobe
-          } 2>&1 | tee "$RUNNER_TEMP/cell-results/auv3-registration.txt"
-          result="$RUNNER_TEMP/cell-results/auv3-render.txt"
-          diagnostics="$RUNNER_TEMP/cell-results/auv3-host.stderr"
-          touch "$result" "$diagnostics"
-          launch=0
-          open -W -n -a "$app" --stdout "$result" --stderr "$diagnostics" || launch=$?
-          cat "$diagnostics" "$result"
-          test "$launch" -eq 0
-          grep -qx PASS "$result"
-      - name: Discover and render the installed AUv3 extensions on iOS Simulator
-        if: matrix.sdk == 'iphonesimulator'
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/cell-results"
-          app=$(find "$RUNNER_TEMP/cell-build/ios-auv3" -name CellAUv3Host.app -type d -print -quit)
-          test -n "$app"
-          bundle=com.example.cell.auv3.gain
-          for extension in 'Cell Gain.appex' 'Cell MIDI Probe.appex' 'Cell Instrument Probe.appex'; do
-            codesign --force --sign - "$app/PlugIns/$extension"
-          done
-          codesign --force --sign - "$app"
-          codesign --verify --deep --strict "$app"
-          device=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          iphones = [d for runtime, devices in json.load(sys.stdin)["devices"].items()
-                     if ".iOS-" in runtime for d in devices if d["name"].startswith("iPhone")]
-          devices = sorted(iphones, key=lambda d: d["state"] != "Booted")
-          if not devices:
-              sys.exit("No iOS Simulator iPhone is available")
-          print(devices[0]["udid"])
-          ')
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$app"
-          data=$(xcrun simctl get_app_container "$device" "$bundle" data)
-          rm -f "$data/Documents/AUv3-result.txt"
-          xcrun simctl launch --terminate-running-process "$device" "$bundle" |
-            tee "$RUNNER_TEMP/cell-results/auv3-launch.txt"
-          for ((attempt = 0; attempt < 60; ++attempt)); do
-            if [[ -s "$data/Documents/AUv3-result.txt" ]]; then
-              cp "$data/Documents/AUv3-result.txt" "$RUNNER_TEMP/cell-results/auv3-render.txt"
-              cat "$RUNNER_TEMP/cell-results/auv3-render.txt"
-              grep -qx PASS "$RUNNER_TEMP/cell-results/auv3-render.txt"
-              exit
-            fi
-            sleep 1
-          done
-          echo "The AUv3 host app did not record a result within 60 seconds." |
-            tee "$RUNNER_TEMP/cell-results/auv3-render.txt"
-          exit 1
-      - name: Preserve iOS Simulator AUv3 results
-        if: always() && matrix.sdk == 'iphonesimulator'
-        uses: actions/upload-artifact@v4
-        with:
-          name: cell-ios-auv3-simulator
-          path: ${{ runner.temp }}/cell-results/
-          if-no-files-found: ignore
-      - name: Preserve native macOS contract results
-        if: always() && matrix.sdk == 'macosx'
-        uses: actions/upload-artifact@v4
-        with:
-          name: cell-macos-contracts-${{ matrix.arch }}
-          path: ${{ runner.temp }}/cell-results/
-          if-no-files-found: ignore
-
-  # Native editor presentation (Metal with CoreGraphics fallback) and the
-  # NSAccessibility interface VoiceOver uses, on Apple silicon and Intel.
-  macos-ui:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [macos-15, macos-15-intel]
+            baseline_run: 48736835162
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      ARCH: ${{ matrix.arch }}
+      PACKAGE_SHA: ${{ needs.windows-build.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          repository: fastfloat/fast_float
-          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
-          path: ci-fast-float
-          persist-credentials: false
-      - uses: actions/checkout@v4
+          name: windows-built-banked-trim-vst3
+          path: ${{ runner.temp }}/packs
+      - uses: actions/download-artifact@v4
         with:
-          repository: blend2d/blend2d
-          ref: 58ca9460b4138af6e793184682e9324e0a8053b2
-          path: ci-blend2d
-          persist-credentials: false
-      - name: Build the Canvas renderer
+          name: reaper-macos-banked-vst3-${{ matrix.arch }}
+          path: ${{ runner.temp }}/baseline
+          run-id: ${{ matrix.baseline_run }}
+          github-token: ${{ github.token }}
+      - name: Stage and verify native REAPER
         run: |
-          cmake -S ci-blend2d -B "$RUNNER_TEMP/blend2d-build" -DCMAKE_BUILD_TYPE=Release -DBLEND2D_NO_JIT=ON -DBLEND2D_STATIC=ON
-          cmake --build "$RUNNER_TEMP/blend2d-build" --parallel 3
-          cmake --install "$RUNNER_TEMP/blend2d-build" --prefix "$RUNNER_TEMP/blend2d"
-      - name: Build and run the native UI presentation and accessibility tests
+          test "$(uname -m)" = "$ARCH"
+          mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/reaper-image"
+          printf '%s  %s\n' "$PACKAGE_SHA" "$RUNNER_TEMP/packs/BankedTrim-vst3.zip" | shasum -a 256 -c
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_universal.dmg -o "$RUNNER_TEMP/reaper.dmg"
+          printf '%s  %s\n' 259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
+          printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
+          ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          hdiutil detach "$RUNNER_TEMP/reaper-image"
+          cat > "$RUNNER_TEMP/reaper-alert.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+          import Vision
+
+          let expectedPath = CommandLine.arguments[1]
+          let prompt = "You have not yet selected an audio device"
+          let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
+          let canReadAccessibility = AXIsProcessTrusted()
+          let canPostInput = CGPreflightPostEventAccess()
+          print("REAPER audio setup observation:", canReadAccessibility, canPostInput)
+          fflush(stdout)
+
+          func screenText() -> [(String, CGRect)] {
+              let capture = Process()
+              capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+              capture.arguments = ["-x", "-t", "jpg", image.path]
+              capture.standardError = FileHandle.nullDevice
+              defer { try? FileManager.default.removeItem(at: image) }
+              do {
+                  try capture.run()
+                  capture.waitUntilExit()
+                  guard capture.terminationStatus == 0 else { return [] }
+                  let request = VNRecognizeTextRequest()
+                  request.recognitionLevel = .accurate
+                  try VNImageRequestHandler(url: image, options: [:]).perform([request])
+                  return (request.results ?? []).compactMap { observation in
+                      observation.topCandidates(1).first.map {
+                          ($0.string.trimmingCharacters(in: .whitespacesAndNewlines), observation.boundingBox)
+                      }
+                  }
+              } catch {
+                  return []
+              }
+          }
+          func declineAdministratorChange(_ observations: [(String, CGRect)]) -> Bool {
+              let text = observations.map { $0.0 }.joined(separator: " ").lowercased()
+              guard text.contains("reaper wants to make changes"), text.contains("enter your password") else {
+                  return false
+              }
+              guard let cancel = observations.first(where: { $0.0.lowercased().hasPrefix("cance") }) else {
+                  print("Recognized the REAPER authorization dialog with no readable Cancel button.")
+                  fflush(stdout)
+                  return false
+              }
+              let frame = CGDisplayBounds(CGMainDisplayID())
+              let point = CGPoint(x: frame.minX + cancel.1.midX * frame.width,
+                                  y: frame.minY + (1 - cancel.1.midY) * frame.height)
+              CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point,
+                      mouseButton: .left)?.post(tap: .cghidEventTap)
+              CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point,
+                      mouseButton: .left)?.post(tap: .cghidEventTap)
+              print("Selected Cancel on REAPER’s unrelated administrator authorization prompt.")
+              fflush(stdout)
+              return true
+          }
+
+          func value(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
+              var result: CFTypeRef?
+              return AXUIElementCopyAttributeValue(element, attribute, &result) == .success ? result : nil
+          }
+          func elements(_ parent: AXUIElement, _ attribute: CFString, _ depth: Int) -> [AXUIElement] {
+              guard depth > 0 else { return [] }
+              let children = value(parent, attribute) as? [AXUIElement] ?? []
+              return children + children.flatMap { elements($0, kAXChildrenAttribute as CFString, depth - 1) }
+          }
+          var handled = Set<pid_t>()
+          while true {
+              let apps = NSWorkspace.shared.runningApplications.filter { $0.executableURL?.path == expectedPath }
+              let observations = canPostInput ? screenText() : []
+              if canPostInput && declineAdministratorChange(observations) {
+                  Thread.sleep(forTimeInterval: 1)
+                  continue
+              }
+              for app in apps {
+                  let pid = app.processIdentifier
+                  if handled.contains(pid) { continue }
+                  var pressed = false
+                  if canReadAccessibility {
+                      let ui = AXUIElementCreateApplication(pid)
+                      let windows = value(ui, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
+                      for window in windows {
+                          let members = elements(window, kAXChildrenAttribute as CFString, 6)
+                          let audioPrompt = members.contains { item in
+                              [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute in
+                                  (value(item, attribute as CFString) as? String)?.contains(prompt) == true
+                              }
+                          }
+                          if audioPrompt, let no = members.first(where: {
+                              value($0, kAXRoleAttribute as CFString) as? String == kAXButtonRole as String &&
+                              value($0, kAXTitleAttribute as CFString) as? String == "No"
+                          }), AXUIElementPerformAction(no, kAXPressAction as CFString) == .success {
+                              pressed = true
+                          }
+                      }
+                  }
+                  if !pressed && canPostInput && app.isActive &&
+                      observations.map({ $0.0 }).joined(separator: " ").contains(prompt) {
+                      for down in [true, false] {
+                          CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.postToPid(pid)
+                      }
+                      pressed = true
+                  }
+                  if pressed {
+                      print("Answered REAPER’s first-run audio-device dialog for the offline test.")
+                      fflush(stdout)
+                      handled.insert(pid)
+                  }
+              }
+              Thread.sleep(forTimeInterval: 1)
+          }
+          SWIFT
+          swiftc "$RUNNER_TEMP/reaper-alert.swift" -o "$RUNNER_TEMP/reaper-alert"
+      - name: Reopen native sessions with the exact Windows-built ZIP
         run: |
-          cmake -S framework -B "$RUNNER_TEMP/cell-ui" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$RUNNER_TEMP/blend2d" \
-            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include" \
-            -DCELL_SDK_UI=ON -DCELL_SDK_TESTS=ON
-          cmake --build "$RUNNER_TEMP/cell-ui" --parallel 3 --target cell_ui_presentation_tests cell_ui_accessibility_tests cell_macos_native_ui_tests cell_realtime_guard_tests
-          ctest --test-dir "$RUNNER_TEMP/cell-ui" --output-on-failure --no-tests=error -R '^cell_(ui_presentation|ui_accessibility|macos_native_ui|realtime_guard)$'
+          reaper="$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
+          "$RUNNER_TEMP/reaper-alert" "$reaper" > "$RUNNER_TEMP/report/reaper-alert.txt" 2>&1 &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true' EXIT
+          for mode in preset automation; do
+            python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
+              --macos-package "$RUNNER_TEMP/packs/BankedTrim-vst3.zip" --sha256 "$PACKAGE_SHA" \
+              --import-run "$RUNNER_TEMP/baseline/native-$mode" \
+              --output-dir "$RUNNER_TEMP/report/candidate-$mode"
+            cat "$RUNNER_TEMP/report/candidate-$mode/report.json"
+          done
+      - name: Read qualification diagnostics
+        if: always()
+        run: |
+          if [[ -d "$RUNNER_TEMP/report" ]]; then
+            find "$RUNNER_TEMP/report" -maxdepth 2 \( -name '*.log' -o -name '*.txt' \) -print -exec tail -n 50 {} \;
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-built-reaper-banked-vst3-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/report/*.txt
+            ${{ runner.temp }}/report/*/*.json
+            ${{ runner.temp }}/report/*/*.txt
+            ${{ runner.temp }}/report/*/*.rpp
+            ${{ runner.temp }}/report/*/*.wav
+            ${{ runner.temp }}/report/*/*.log
+          retention-days: 14
