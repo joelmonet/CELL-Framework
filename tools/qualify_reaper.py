@@ -6,7 +6,7 @@ import io
 import json
 import math
 import os
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import platform
 import re
 import shutil
@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import wave
+import zipfile
 
 RATE = 48000
 FRAMES = RATE // 2
@@ -270,15 +271,112 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
         raise ValueError(f"REAPER qualification failed. See {report_path}")
 
 
+def qualify_macos(reaper, package, expected_sha, run, automation, profile_source):
+    from cell import clap_module
+    from cell_macos import digest
+
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", expected_sha):
+        raise ValueError("Supply the SHA-256 printed when the package was built")
+    if digest(package.read_bytes()) != expected_sha.lower():
+        raise ValueError("Package SHA-256 differs from the build receipt")
+    if not reaper.is_file():
+        raise ValueError(f"REAPER executable not found: {reaper}")
+    run.mkdir(parents=True)
+    staging = run / "artifact"
+    with zipfile.ZipFile(package) as archive:
+        names = archive.namelist()
+        if len(set(names)) != len(names) or any(
+                PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts or "\\" in name
+                for name in names):
+            raise ValueError("Unsafe member path in the macOS package")
+        receipt = json.loads(archive.read("cell-macos-build.json"))
+        if receipt.get("schema") != "cell.macos-build.v1":
+            raise ValueError("Expected a Cell macOS build receipt")
+        archive.extractall(staging)
+    module_path = PurePosixPath(receipt["module"])
+    if module_path.as_posix() not in names or len(module_path.parts) != 4:
+        raise ValueError("Build receipt does not identify a packaged CLAP executable")
+    bundle = staging / module_path.parts[0]
+    module = clap_module(bundle)
+    if module != staging / module_path or digest(module.read_bytes()) != receipt["module_sha256"]:
+        raise ValueError("Packaged plug-in executable differs from the build receipt")
+    module.chmod(0o755)
+    arch = platform.machine()
+    translated = subprocess.run(["/usr/sbin/sysctl", "-in", "sysctl.proc_translated"],
+                                capture_output=True, text=True, check=False)
+    if translated.stdout.strip() == "1":
+        raise ValueError("Run the qualification command in a native terminal instead of Rosetta")
+    slice_sha = receipt["slice_sha256"].get(arch)
+    if not slice_sha:
+        raise ValueError(f"Package has no {arch} slice for this Mac")
+    # Verify the slice selected by the native architecture from the exact staged executable.
+    archs = subprocess.check_output(["lipo", "-archs", module], text=True).split()
+    if set(archs) != receipt["slice_sha256"].keys():
+        raise ValueError("Mach-O architectures differ from the build receipt")
+    if len(archs) > 1:
+        thin = run / f"verified-{arch}.macho"
+        subprocess.run(["lipo", module, "-thin", arch, "-output", thin], check=True)
+        if digest(thin.read_bytes()) != slice_sha:
+            raise ValueError(f"The packaged {arch} slice differs from the build receipt")
+        thin.unlink()
+
+    profile = run / "profile/reaper.ini"
+    profile.parent.mkdir()
+    settings = profile_source.read_text(encoding="utf-8") if profile_source else "[REAPER]\n"
+    # Retain the selected audio device if the caller supplied a working Mac profile.
+    settings = re.sub(r"(?im)^clap_path=.*\n?", "", settings)
+    settings, replacements = re.subn(r"(?im)^\[REAPER\][ \t]*$", lambda match: (
+        match[0] + f"\nclap_path={staging}"), settings, count=1)
+    if not replacements:
+        raise ValueError("REAPER profile is missing its [REAPER] section")
+    profile.write_text(settings, encoding="utf-8")
+    script = Path(__file__).resolve().with_suffix(".lua")
+    project = run / "clap.rpp"
+    paths = map_host_paths(None, (run, profile, script, project))
+    executable = ["/usr/bin/arch", f"-{arch}", str(reaper), "-newinst", "-nosplash",
+                  "-ignoreerrors", "-cfgfile", paths[profile]]
+    generated_name = bundle.stem
+    vendor = "Cell SDK Example" if receipt["plugin_id"] == "com.example.cell.gain" else "Cell Project"
+    env = dict(os.environ, CLAP_PATH=str(staging), CELL_REAPER_RUN=str(run),
+               CELL_REAPER_RATE=str(RATE), CELL_REAPER_DURATION=str(FRAMES / RATE),
+               CELL_REAPER_GAIN_DB=str(GAIN_DB), CELL_REAPER_CLAP_NAME=f"CLAP: {generated_name} ({vendor})",
+               CELL_REAPER_CLAP_MODULE=str(module),
+               CELL_REAPER_AUTOMATION=",".join(
+                   f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
+    stimulus = stage_stimulus(run / "input.wav")
+    result = qualify_format("clap", module, executable, env, run, stimulus, paths, script, None, automation)
+    ids = re.findall(r'^\s*<CLAP "[^"]*" (\S+)', project.read_text(encoding="utf-8"), re.MULTILINE)
+    if ids != [receipt["plugin_id"]] or result["artifact_sha256"] != receipt["module_sha256"]:
+        raise ValueError("REAPER saved the wrong CLAP ID or the plug-in bytes changed")
+    report = dict(result, architecture=arch, plugin_id=ids[0], artifact_zip_sha256=expected_sha.lower(),
+                  slice_sha256=slice_sha)
+    (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reaper", type=Path, required=True, help="Linux or Windows x64 REAPER executable")
+    parser.add_argument("--reaper", type=Path, required=True, help="Native REAPER executable")
     parser.add_argument("--wine", type=Path, help="Wine loader for running Windows REAPER on Linux")
-    parser.add_argument("--build-dir", type=Path, required=True, help="Cell SDK Release build with the gain examples")
+    artifacts = parser.add_mutually_exclusive_group(required=True)
+    artifacts.add_argument("--build-dir", type=Path, help="Cell SDK Release build with the gain examples")
+    artifacts.add_argument("--macos-package", type=Path, help="Load the exact headless macOS package")
+    parser.add_argument("--sha256", help="Expected SHA-256 of the macOS package")
+    parser.add_argument("--macos-profile", type=Path, help="Copy device settings from an existing reaper.ini")
     parser.add_argument("--import-run", type=Path, help="previous qualification directory with saved REAPER projects")
     parser.add_argument("--automation", action="store_true", help="qualify a saved three-step gain envelope")
     parser.add_argument("--output-dir", type=Path, required=True, help="new directory for projects, renders and logs")
     args = parser.parse_args()
+    if args.macos_package:
+        if sys.platform != "darwin" or not args.sha256 or args.wine or args.import_run:
+            parser.error("--macos-package requires a native Mac, --sha256, and a fresh qualification run")
+        try:
+            qualify_macos(args.reaper.resolve(), args.macos_package.resolve(), args.sha256,
+                          args.output_dir.resolve(), args.automation, args.macos_profile)
+        except (OSError, ValueError, wave.Error, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+            parser.exit(1, f"{error}\n")
+        return
+    if args.sha256 or args.macos_profile:
+        parser.error("--sha256 and --macos-profile are only used with --macos-package")
     linux = sys.platform.startswith("linux")
     if (linux and not os.environ.get("DISPLAY")) or (not linux and (sys.platform != "win32" or args.wine)):
         parser.error("Run on Windows or on Linux with an X11 display. --wine requires Linux.")

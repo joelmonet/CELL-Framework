@@ -36,6 +36,7 @@ commercial licenses.
 | Embed the SDK in an iOS app | [IOS.md](IOS.md) |
 | Build LV2, LADSPA, DSSI and JSFX reference effects | [LEGACY-EFFECTS.md](LEGACY-EFFECTS.md) |
 | Build a macOS AUv2 effect | [AU.md](AU.md) |
+| Build a headless macOS CLAP locally with Zig | [MACOS-CROSS.md](MACOS-CROSS.md) |
 | Build standalone audio and plug-ins for Raspberry Pi | [RASPBERRY-PI.md](RASPBERRY-PI.md) |
 | Revision-specific checks and limits | [VALIDATION.md](VALIDATION.md) |
 | Exact packaged files and hashes | `../SOURCE-MANIFEST.json` in the source archive |

@@ -970,6 +970,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-zig.cmake"
     DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
@@ -1040,7 +1041,8 @@ file(RELATIVE_PATH CELL_CLI_TEMPLATE_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${
 file(RELATIVE_PATH CELL_CLI_SDK_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_PREFIX}")
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_release.py"
     "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" COPYONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_macos.py"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.py" "${CMAKE_CURRENT_BINARY_DIR}/cell.py" @ONLY)
 if(WIN32)
     install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/cell.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.cmd"

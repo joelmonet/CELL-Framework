@@ -11,14 +11,28 @@ for frame, gain in (os.getenv("CELL_REAPER_AUTOMATION") or ""):gmatch("(%d+):(-?
     steps[#steps + 1] = { time = tonumber(frame) / rate, gain = tonumber(gain) }
 end
 local names = {
-    clap = "CLAP: Cell Gain Example (Cell SDK Example)",
+    clap = os.getenv("CELL_REAPER_CLAP_NAME") or "CLAP: Cell Gain Example (Cell SDK Example)",
     vst3 = "VST3: Cell Gain Example (Cell SDK Example)",
     jsfx = "JS: Cell Gain",
 }
 
+local expected_module = os.getenv("CELL_REAPER_CLAP_MODULE")
+
+local function check_loaded_module()
+    if not expected_module then return end
+    local listing = assert(io.popen('/usr/sbin/lsof -a -p "$PPID" -d txt -Fn 2>/dev/null', "r"))
+    local loaded = false
+    for line in listing:lines() do
+        if line == "n" .. expected_module then loaded = true end
+    end
+    listing:close()
+    assert(loaded, "REAPER did not map the CLAP executable from " .. expected_module)
+end
+
 local function effect_name(track, fx)
     local ok, name = reaper.TrackFX_GetFXName(track, fx)
     assert(ok and name == names[format], "Loaded the wrong effect: " .. name)
+    check_loaded_module()
     local _, parameter = reaper.TrackFX_GetParamName(track, fx, 0)
     assert(parameter:lower():find("gain", 1, true), "Unexpected parameter: " .. parameter)
     return name

@@ -685,8 +685,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76993,
-      "sha256": "e3dbe6888171d2ae02e793d0618d6525351c41ca794cbcea1e23883a4fbd5b9a"
+      "bytes": 77114,
+      "sha256": "92d6f56d3fde0fdbc47ae37f6aa57232d023f7449ddc609fe53323cfc3597bba"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -804,6 +804,11 @@
       "sha256": "a4e3e23ad3afe558052acd11214cbb825e1609c12a7484dc6d359afd51835eb0"
     },
     {
+      "path": "framework/MACOS-CROSS.md",
+      "bytes": 7794,
+      "sha256": "ba4b3c9dbeb51a195b3967d5d431b4b799e5a9278d0bc498e2e68c816d11d9f2"
+    },
+    {
       "path": "framework/MIDI-FILES.md",
       "bytes": 3475,
       "sha256": "6162647d90e4391b7647af655f3c7f6da772f27d543d5c8b25d18b2c6035e260"
@@ -870,8 +875,8 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 12921,
-      "sha256": "6bac7247c79c83095bead535eb3b37ac520b34b43c42fa56f63f19a07b9be819"
+      "bytes": 13005,
+      "sha256": "3eb513c3d45b741b0b34d89271c356a5b001f5748bba5585559a21bb6ab1083b"
     },
     {
       "path": "framework/REALTIME-GUARD.md",
@@ -995,8 +1000,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 53391,
-      "sha256": "dd8f5f57f28d0b8d228352e58b651ab388d53a87da64e8b5679740eecf7cf347"
+      "bytes": 53743,
+      "sha256": "c4f046bc83c5fb87e8acfec76f0be480ffc44095d7dac9cb7cb53eca6bdaf8d3"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -1037,6 +1042,11 @@
       "path": "framework/cmake/CellWindowsVersion.rc.in",
       "bytes": 667,
       "sha256": "8c001c7feadb42b94d25be41f084df4efeef91dc92105ed10498ba0c8ccbfc10"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-zig.cmake",
+      "bytes": 1580,
+      "sha256": "2b5e3c243f9714d9a0f44abcd809795f230db25dabb2a20f668f5d3737b2eb2e"
     },
     {
       "path": "framework/cmake/toolchains/macos.cmake",
@@ -3140,8 +3150,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 11694,
-      "sha256": "684a401a5cfdabd533eb851be533802b348723e2fb95add76191e0b4c768de46"
+      "bytes": 11959,
+      "sha256": "f225430365ec66899fbf1b443ac47e419bc7eb935b114954a258775544c47b4b"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3724,6 +3734,11 @@
       "sha256": "f5f022ffbb82cfb8559f1199a970866b8f5a462deb5b6f0f5cdd4091d354e2d8"
     },
     {
+      "path": "tools/audit_macos_sdk.py",
+      "bytes": 8104,
+      "sha256": "4d4c178e0cb0b16234d7c2930d49c07eccf22405058bfe57dd0ab761dc753622"
+    },
+    {
       "path": "tools/audit_wrapper_sources.py",
       "bytes": 5563,
       "sha256": "c06b70d5e9a976bf85087203cca0682269a894cc3ea23175e2ef0f9d0dc69e58"
@@ -3740,8 +3755,13 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 46825,
-      "sha256": "368be9a1f1defe0a0851a57a17806a5c5b5f4cb5a9688a60fa4582320a723ce6"
+      "bytes": 48395,
+      "sha256": "9713870ef8ee3b5faa12323c44bf2bc3fb3822c319df21e367ca478784a677d6"
+    },
+    {
+      "path": "tools/cell_macos.py",
+      "bytes": 12117,
+      "sha256": "ecffe9bda767463283e9f50ddcfcb9c466a934a3718f5a11e6be53596e2b1a3b"
     },
     {
       "path": "tools/cell_release.py",
@@ -3785,8 +3805,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 23668,
-      "sha256": "f718d2f0809e47a1090efffa873752b077f85db249d55d0e5e714981ce8873e7"
+      "bytes": 23793,
+      "sha256": "5bfe5935c780606b52cd9ca66e576fc1c422134048479a2f1cc28a8157c5d09b"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
@@ -3855,13 +3875,13 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 7356,
-      "sha256": "fbf45645dc3a489fb9bbbe5ae038583c9c8da8b4871dd1ab46f4fac2914d0ea5"
+      "bytes": 7903,
+      "sha256": "316d3e506a0d98f5b75b1114510b7852979179a8ea906f75b1dea65a32753799"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 14915,
-      "sha256": "1558f1ed36834737f93975329af8e6c43dcc33e1c8d0e419fa71df4512e37603"
+      "bytes": 20957,
+      "sha256": "4c8c1e642b968eb94bbb64019abed4190501b7cbab4b549b096510bb0a40fa65"
     },
     {
       "path": "tools/release_clap.cpp",

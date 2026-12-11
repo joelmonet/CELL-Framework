@@ -1,0 +1,127 @@
+# Local macOS CLAP cross-builds
+
+Cell can build and package a headless macOS CLAP on Linux using Zig. The command
+also accepts Windows build hosts, pending validation on native Windows. It builds
+both architectures by default. REAPER qualification runs independently on a Mac
+using the exact archive produced by the developer's machine.
+
+## Build an existing project
+
+Use Python 3.9 or newer, CMake 3.24 or newer, Ninja, and Zig 0.15.2. Use a
+Cell SDK source checkout or extracted source package that matches the installed
+CLI. A native SDK installation contains libraries for the build host, so the
+command compiles target libraries from source for each slice.
+
+```sh
+cell doctor --macos-cross
+cell new CellGain --template effect --id org.example.cell.gain
+cell build-macos CellGain --cell-source /path/to/Cell-Framework --output CellGain-macos.zip
+```
+
+If you are using `python3 tools/cell.py` from the source checkout, the command
+can infer `--cell-source`. Use `--zig` to select a compiler outside PATH.
+Use `--arch arm64` or `--arch x86_64` for a single slice. Pass
+`--build-dir` to reuse the per-slice CMake builds. The supported deployment
+target for this command is macOS 15.0.
+
+The build selects CLAP and disables the native and Designer editors for this
+artifact. Its inputs include the original project processor and stable
+`plugin-id.txt`. It leaves project configuration, parameter IDs, and other
+platform builds alone. A headless BankedTrim retains its program memory,
+automation and SysEx contracts. The project build uses the ordinary
+`cell_add_clap_plugin` helper and the target SDK's installed CMake package.
+
+The ZIP contains the `.clap` bundle, Cell, CLAP and compiler runtime notices, and
+`cell-macos-build.json` with the plug-in ID, minimum macOS version, Zig version,
+and SHA-256 digests for the executable and each slice. Keep the ZIP hash printed
+at the end of the build with the file. Cell writes its own universal container,
+validates the architecture headers and matching bundle resources, and preserves
+the bytes of each slice. ZIP entries use fixed timestamps and permissions.
+The toolchain and packager run locally without needing a build service.
+
+## Dependency inventory
+
+| Needed by this build | Source and distribution boundary |
+| --- | --- |
+| Cell Core, DSP and the CLAP adapter | Cell source under Apache 2.0. The generated project also configures the Cell AudioFiles target for its offline render utility. |
+| CLAP ABI | The existing CLAP headers and MIT notice shipped with the SDK. |
+| C++20 standard library and ABI | Zig's LLVM libc++, libc++abi, and libunwind. The toolchain supplies headers and runtime code without requiring Xcode. The ZIP carries their notices for linked code. |
+| Darwin interfaces | Zig's Darwin libc and Clang headers cover POSIX I/O, threading, dynamic loading and Cell's narrower uses of Mach and TargetConditionals. The toolchain also supplies the system-library link stub, which records symbols and install names. The built Cell Gain slices import the target Mac's `/usr/lib/libSystem.B.dylib`. |
+| Build and package | Zig/Clang compiles and links. Cell CMake recipes build the bundle. Original Cell Python code validates the plug-in identity and writes the fat Mach-O file and ZIP. |
+
+The [Xcode and Apple SDKs Agreement](https://developer.apple.com/support/terms/#xcode-and-apple-sdks-agreement)
+restricts use of the Apple SDK under that agreement. The cross-build uses the
+separately distributed [Zig toolchain](https://ziglang.org/download/) and
+its [Darwin link stubs](https://github.com/ziglang/zig/tree/0.15.2/lib/libc/darwin).
+Zig reports Darwin SDK metadata 15.5 for this release. The toolchain's headers
+and stubs have their own provenance and per-file terms. Review those terms if
+you plan to distribute a toolchain. Cell's ZIP excludes SDK headers, stubs and
+Apple frameworks.
+
+Cell can extend its own project configuration, bundle generation, binary
+inspection and distribution without taking on a compiler or system SDK fork.
+For future narrow interfaces, start with publicly documented ABI contracts or
+appropriately licensed sources, preserve provenance, and compare the output on
+the real Mac runtime. Adding unused system declarations would increase the
+surface Cell has to maintain. Headless VST3 can reuse the cross-build and
+packaging infrastructure once its dependencies and entry point have been
+qualified. Cocoa and WebKit editors, Audio Units and AUv3 need separate
+platform dependency and host validation.
+
+## Compare Zig and the native Apple SDK
+
+Run the same declaration and link probes with each toolchain. The audit uses
+Cell's actual dependencies as a sample. Run the Zig half on the cross-build
+machine and the Xcode half on a Mac with the desired Xcode selected. Use the
+same architecture in both commands.
+
+```sh
+python3 tools/audit_macos_sdk.py --compiler zig --arch arm64 --report zig-arm64.json
+python3 tools/audit_macos_sdk.py --compiler xcode --arch arm64 \
+  --compare zig-arm64.json --report xcode-arm64.json
+```
+
+The report records the provider version, declarations and symbol-link results.
+When a header is missing, it separately checks whether the framework itself is
+available to the linker. Linking a probe shows build-time availability. The
+audit does not launch the resulting programs or test runtime APIs.
+
+The probes gave the same results with Zig 0.15.2 and 0.17.1 on Intel and Apple Silicon.
+
+| Surface | Result |
+| --- | --- |
+| Darwin C and Mach | `arc4random_buf`, `dlopen`, `dlsym`, `mmap`, `shm_open`, `pthread_self`, Mach memory queries, `sysctlbyname`, `_NSGetExecutablePath` and `uuid_generate` compile and link. |
+| Objective-C runtime | `objc_getClass`, `class_addMethod` and `sel_registerName` are declared. Direct linking fails because the compiler distribution lacks a `libobjc` stub. A small typed `dlopen`/`dlsym` probe cross-links using only `libSystem`. Its runtime lookup still needs a Mac test. |
+| Apple frameworks | The tested Core Foundation, AudioToolbox, Core Audio, Core MIDI, Cocoa, WebKit and AUv3 probes lack the required headers and fail their framework link checks. |
+
+The Objective-C result motivates testing a small original loader for a targeted
+API on the actual Mac runtime. Native editors and Audio Units would still need
+their own view, render, framework and lifecycle qualification.
+
+## Validate the artifact on a Mac
+
+Run from a Terminal in a signed-in macOS desktop session with a working REAPER
+audio device. Use the matching architecture on both an Apple Silicon Mac and
+an Intel Mac. You can supply a copy of a working device profile with
+`--macos-profile /path/to/reaper.ini`. The qualification script uses an
+isolated REAPER profile and copies the packaged plug-in to its own scan path.
+
+```sh
+python3 tools/qualify_reaper.py \
+  --reaper /Applications/REAPER.app/Contents/MacOS/REAPER \
+  --macos-package CellGain-macos.zip --sha256 <hash-from-the-build> \
+  --output-dir CellGain-reaper-check
+```
+
+Use a new output directory on each Mac. The check verifies the archive and
+native slice hashes, verifies REAPER mapped the staged CLAP, checks its saved
+plug-in ID, and compares the 48 kHz stereo render to the expected gain on both channels. Add
+`--automation` for the saved three-step automation project. For BankedTrim,
+use the existing native banked CLAP probe against the staged bundle for preset
+and real SysEx checks. The `cell-release-clap` host can verify a saved
+BankedTrim baseline against that same bundle without rebuilding the candidate.
+
+This build route targets artifact qualification. Developer ID signing,
+notarization, quarantine behavior, and host acceptance of a distribution-ready
+build need their own validation. Signing changes artifact hashes. Record and
+qualify the final signed archive separately.

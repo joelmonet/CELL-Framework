@@ -640,6 +640,12 @@ function(cell_add_clap_plugin target)
     if(APPLE)
         set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap)
         _cell_configure_plugin_bundle(${target} "${P_ID}" "${P_NAME}")
+        if(CELL_MACOS_ZIG)
+            # Zig emits a loadable Mach-O dylib inside the standard CLAP bundle.
+            target_link_options(${target} PRIVATE -shared "LINKER:-install_name,@rpath/${P_ID}.clap"
+                # The Release debug map would record temporary object paths.
+                "$<$<CONFIG:Release>:LINKER:-S>")
+        endif()
     endif()
 endfunction()
 

@@ -629,7 +629,19 @@ def trace_stage(args, build, project, report_dir):
                 "reason": str(error), "log": log.name}
 
 
+def macos_cross_options(parser):
+    parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), default="universal",
+                        help="Select one macOS slice or both")
+    parser.add_argument("--zig", type=Path, help="Path to the Zig compiler")
+
+
 def doctor(args):
+    if args.macos_cross:
+        from cell_macos import TARGETS, doctor as cross_doctor
+        if args.validator or args.record or args.replay:
+            raise ValueError("--macos-cross runs compile and link probes without native host tests")
+        cross_doctor(args.zig, tuple(TARGETS) if args.arch == "universal" else (args.arch,))
+        return 0
     validators = dict(args.validator)
     if len(validators) != len(args.validator) or validators.keys() - {"clap", "vst3"}:
         raise ValueError("Select each validator format at most once (clap or vst3)")
@@ -826,6 +838,15 @@ def main():
     new.add_argument("--designer-dir", type=Path, help="Bundle the HTML and C++ bindings exported by Cell UI Designer")
     check = commands.add_parser("doctor", help="Configure, build, and test a project")
     build_options(check)
+    check.add_argument("--macos-cross", action="store_true", help="Check the headless macOS cross-toolchain")
+    macos_cross_options(check)
+    cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS CLAP")
+    cross.add_argument("project", nargs="?", type=Path, default=Path("."))
+    cross.add_argument("--cell-source", type=Path, help="Matching full Cell SDK source checkout or package")
+    cross.add_argument("--output", type=Path, help="Destination ZIP archive")
+    cross.add_argument("--build-dir", type=Path, help="Optional reusable out-of-source macOS build directory")
+    cross.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel build jobs")
+    macos_cross_options(cross)
     check.add_argument("--validator", nargs=2, action="append", default=[],
                        metavar=("FORMAT", "EXECUTABLE"),
                        help="Run clap-validator or Steinberg validator on a built bundle (repeatable)")
@@ -866,10 +887,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.command != "new":
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", args.config):
+            if hasattr(args, "config") and not re.fullmatch(r"[A-Za-z0-9_-]+", args.config):
                 raise ValueError("Use a standard CMake configuration name")
             if args.jobs < 1:
                 raise ValueError("--jobs must be positive")
+        if args.command == "build-macos":
+            from cell_macos import build
+            return build(args, artifact_path, template_files()[2])
         if args.command == "doctor":
             return doctor(args)
         if args.command == "run":
