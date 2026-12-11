@@ -68,6 +68,9 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ('framework/cmake/toolchains/macos-zig.cmake', 'framework/MACOS-CROSS.md',
                      'tools/cell_macos.py', 'tools/audit_macos_sdk.py', 'tools/macos_objc_probe.cpp'):
             assert 'Cell-Framework/' + name in names, 'missing macOS cross-build input: ' + name
+        for name in ('CellVst3MacOS.cmake', 'CoreFoundation.tbd', 'CoreFoundation/CoreFoundation.h',
+                     'CoreFoundation/CFString.h', 'CoreFoundation/CFStringEncodingExt.h'):
+            assert 'Cell-Framework/framework/cmake/toolchains/vst3-macos/' + name in names
         for name in ('include/cell/macos_io.hpp', 'src/macos/core_audio.cpp', 'src/macos/core_midi.cpp',
                      'src/macos/io_abi.hpp', 'tests/macos_io_consumer/CMakeLists.txt',
                      'tests/macos_io_consumer/main.cpp', 'tests/macos_io_consumer/abi.cpp'):

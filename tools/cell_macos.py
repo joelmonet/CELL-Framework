@@ -173,6 +173,11 @@ def package(bundles, plugin_id, output, zig, version, source, format_name="clap"
         notices["clap"] = source / "third_party/clap/LICENSE"
     else:
         notices["vst3"] = vst3_sdk / "LICENSE.txt"
+        sdk_notice = notices["vst3"].read_bytes()
+        for component in ("base", "pluginterfaces", "public.sdk"):
+            notice = vst3_sdk / component / "LICENSE.txt"
+            if notice.is_file() and notice.read_bytes() != sdk_notice:
+                notices[f"vst3-{component}"] = notice
     for component, license_path in notices.items():
         entries[f"licenses/{component}.txt"] = license_path.read_bytes()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -210,6 +215,8 @@ def build(args, artifact_path, default_source):
                     "pluginterfaces/base/funknown.cpp", "public.sdk/source/main/macmain.cpp")
         if not vst3_sdk or not all((vst3_sdk / item).is_file() for item in required):
             raise ValueError("Supply --vst3-sdk with the official MIT-licensed SDK checkout and its submodules (tested with 3.8.1)")
+    elif vst3_sdk:
+        raise ValueError("--vst3-sdk requires --format vst3")
     name, plugin_id = manifest.get("name", ""), manifest.get("plugin_id", "")
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", name):
         raise ValueError("The generated project has an invalid name")
@@ -218,7 +225,8 @@ def build(args, artifact_path, default_source):
 
     arches = tuple(TARGETS) if args.arch == "universal" else (args.arch,)
     zig, version = doctor(args.zig, arches)
-    output = args.output.resolve() if args.output else project / f"{name}-macos-{args.arch}.zip"
+    suffix = "-vst3" if format_name == "vst3" else ""
+    output = args.output.resolve() if args.output else project / f"{name}-macos-{args.arch}{suffix}.zip"
     if output.suffix.lower() != ".zip":
         raise ValueError("Use a .zip destination for --output")
     print(f"Building headless {format_label} for macOS", flush=True)

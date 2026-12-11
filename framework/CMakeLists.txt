@@ -3,6 +3,10 @@ project(CellFramework VERSION 0.2.0 LANGUAGES CXX)
 
 # This entry point is deliberately independent of the Sound Cell lab project.
 # It does not configure, fetch or link any product or instrument engine.
+if(CELL_MACOS_ZIG)
+    # A reused build directory may still load the old standalone ranlib path.
+    set(CMAKE_RANLIB "")
+endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)

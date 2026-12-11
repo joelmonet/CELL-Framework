@@ -307,6 +307,15 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
         raise ValueError(f"REAPER qualification failed. See {report_path}")
 
 
+def saved_plugin_ids(format_name, project):
+    if format_name == "clap":
+        return re.findall(r'^\s*<CLAP "[^"]*" (\S+)', project, re.MULTILINE)
+    # REAPER quotes a bundle filename only when its value requires quoting.
+    uids = re.findall(r'^\s*<VST "VST3:[^"]*" (?:"[^"]*"|[^\s"]+) [^\r\n]*?\{([0-9A-Fa-f]{32})\}',
+                      project, re.MULTILINE)
+    return [uid.upper() for uid in uids]
+
+
 def qualify_macos(reaper, package, expected_sha, run, automation, profile_source, import_run=None):
     from cell import bundle_module
     from cell_macos import digest
@@ -397,15 +406,8 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
                    f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
     stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
     result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation)
-    saved_project = project.read_text(encoding="utf-8")
-    if format_name == "clap":
-        ids = re.findall(r'^\s*<CLAP "[^"]*" (\S+)', saved_project, re.MULTILINE)
-        expected_id = receipt["plugin_id"]
-    else:
-        ids = re.findall(r'^\s*<VST "VST3:[^"]*" "[^"]*" [^\r\n]*?\{([0-9A-Fa-f]{32})\}',
-                         saved_project, re.MULTILINE)
-        ids = [value.upper() for value in ids]
-        expected_id = receipt["processor_uid"].upper()
+    ids = saved_plugin_ids(format_name, project.read_text(encoding="utf-8"))
+    expected_id = receipt["processor_uid"].upper() if format_name == "vst3" else receipt["plugin_id"]
     if ids != [expected_id] or result["artifact_sha256"] != receipt["module_sha256"]:
         raise ValueError("REAPER saved the wrong plug-in ID or the plug-in bytes changed")
     report = dict(result, architecture=arch, plugin_id=receipt["plugin_id"], artifact_zip_sha256=expected_sha.lower(),
