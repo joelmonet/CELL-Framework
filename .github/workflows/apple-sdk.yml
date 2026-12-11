@@ -73,7 +73,7 @@ jobs:
                   guard capture.terminationStatus == 0 else { return false }
                   let request = VNRecognizeTextRequest()
                   request.recognitionLevel = .fast
-                  try VNImageRequestHandler(url: image).perform([request])
+                  try VNImageRequestHandler(url: image, options: [:]).perform([request])
                   let words = request.results?.compactMap { $0.topCandidates(1).first?.string } ?? []
                   return words.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                       .joined(separator: " ").contains(prompt)
