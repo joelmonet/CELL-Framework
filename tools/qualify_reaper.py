@@ -361,7 +361,7 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     profile = run / "profile/reaper.ini"
     profile.parent.mkdir()
     settings = (profile_source.read_text(encoding="utf-8") if profile_source else
-                "[REAPER]\ncoreaudiobs=512\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\n")
+                "[REAPER]\ncoreaudiobs=512\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\nuserewire=0\n")
     # Retain the selected audio device if the caller supplied a working Mac profile.
     settings = re.sub(r"(?im)^clap_path=.*\n?", "", settings)
     settings, replacements = re.subn(r"(?im)^\[REAPER\][ \t]*$", lambda match: (

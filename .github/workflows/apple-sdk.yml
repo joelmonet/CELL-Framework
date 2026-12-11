@@ -42,129 +42,17 @@ jobs:
               "$BASELINES_SHA" r39-banked-baselines.zip | shasum -a 256 -c
             unzip -q r39-banked-baselines.zip -d baseline
           )
-          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_universal.dmg -o "$RUNNER_TEMP/reaper.dmg"
-          printf '%s  %s\n' 259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_x86_64.dmg -o "$RUNNER_TEMP/reaper.dmg"
+          printf '%s  %s\n' 489115e7b220e4fe923ac4feaadb6ed51020999db7c9a88a3661130b3f4cd960 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
           # Use the official REAPER evaluation on this disposable runner.
           printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
           ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           hdiutil detach "$RUNNER_TEMP/reaper-image"
-          cat > "$RUNNER_TEMP/reaper-alert.swift" <<'SWIFT'
-          import AppKit
-          import ApplicationServices
-          import Vision
-
-          let expectedPath = CommandLine.arguments[1]
-          let prompt = "You have not yet selected an audio device"
-          let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jpg")
-          let canReadAccessibility = AXIsProcessTrusted()
-          let canPostInput = CGPreflightPostEventAccess()
-          print("REAPER audio setup observation:", canReadAccessibility, canPostInput)
-          fflush(stdout)
-
-          func screenText() -> [(String, CGRect)] {
-              let capture = Process()
-              capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-              capture.arguments = ["-x", "-t", "jpg", image.path]
-              capture.standardError = FileHandle.nullDevice
-              defer { try? FileManager.default.removeItem(at: image) }
-              do {
-                  try capture.run()
-                  capture.waitUntilExit()
-                  guard capture.terminationStatus == 0 else { return [] }
-                  let request = VNRecognizeTextRequest()
-                  request.recognitionLevel = .accurate
-                  try VNImageRequestHandler(url: image, options: [:]).perform([request])
-                  return (request.results ?? []).compactMap { observation in
-                      observation.topCandidates(1).first.map {
-                          ($0.string.trimmingCharacters(in: .whitespacesAndNewlines), observation.boundingBox)
-                      }
-                  }
-              } catch {
-                  return []
-              }
-          }
-          func declineAdministratorChange(_ observations: [(String, CGRect)]) -> Bool {
-              let text = observations.map { $0.0 }.joined(separator: " ").lowercased()
-              guard text.contains("reaper wants to make changes"), text.contains("enter your password"),
-                    let cancel = observations.first(where: { $0.0.lowercased() == "cancel" }) else {
-                  return false
-              }
-              let frame = CGDisplayBounds(CGMainDisplayID())
-              let point = CGPoint(x: frame.minX + cancel.1.midX * frame.width,
-                                  y: frame.minY + (1 - cancel.1.midY) * frame.height)
-              CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point,
-                      mouseButton: .left)?.post(tap: .cghidEventTap)
-              CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point,
-                      mouseButton: .left)?.post(tap: .cghidEventTap)
-              print("Selected Cancel on REAPER’s unrelated administrator authorization prompt.")
-              fflush(stdout)
-              return true
-          }
-
-          func value(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
-              var result: CFTypeRef?
-              return AXUIElementCopyAttributeValue(element, attribute, &result) == .success ? result : nil
-          }
-          func elements(_ parent: AXUIElement, _ attribute: CFString, _ depth: Int) -> [AXUIElement] {
-              guard depth > 0 else { return [] }
-              let children = value(parent, attribute) as? [AXUIElement] ?? []
-              return children + children.flatMap { elements($0, kAXChildrenAttribute as CFString, depth - 1) }
-          }
-          var handled = Set<pid_t>()
-          while true {
-              let apps = NSWorkspace.shared.runningApplications.filter { $0.executableURL?.path == expectedPath }
-              let observations = canPostInput && !apps.isEmpty ? screenText() : []
-              if canPostInput && declineAdministratorChange(observations) {
-                  Thread.sleep(forTimeInterval: 1)
-                  continue
-              }
-              for app in apps {
-                  let pid = app.processIdentifier
-                  if handled.contains(pid) { continue }
-                  var pressed = false
-                  if canReadAccessibility {
-                      let ui = AXUIElementCreateApplication(pid)
-                      let windows = value(ui, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
-                      for window in windows {
-                          let members = elements(window, kAXChildrenAttribute as CFString, 6)
-                          let audioPrompt = members.contains { item in
-                              [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute in
-                                  (value(item, attribute as CFString) as? String)?.contains(prompt) == true
-                              }
-                          }
-                          if audioPrompt, let no = members.first(where: {
-                              value($0, kAXRoleAttribute as CFString) as? String == kAXButtonRole as String &&
-                              value($0, kAXTitleAttribute as CFString) as? String == "No"
-                          }), AXUIElementPerformAction(no, kAXPressAction as CFString) == .success {
-                              pressed = true
-                          }
-                      }
-                  }
-                  if !pressed && canPostInput && app.isActive &&
-                      observations.map({ $0.0 }).joined(separator: " ").contains(prompt) {
-                      for down in [true, false] {
-                          CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: down)?.postToPid(pid)
-                      }
-                      pressed = true
-                  }
-                  if pressed {
-                      print("Answered REAPER’s first-run audio-device dialog for the offline test.")
-                      fflush(stdout)
-                      handled.insert(pid)
-                  }
-              }
-              Thread.sleep(forTimeInterval: 1)
-          }
-          SWIFT
-          swiftc "$RUNNER_TEMP/reaper-alert.swift" -o "$RUNNER_TEMP/reaper-alert"
           sw_vers | tee "$RUNNER_TEMP/report/macos.txt"
           system_profiler SPAudioDataType > "$RUNNER_TEMP/report/audio-devices.txt"
       - name: Verify Cell Gain saved automation and render
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          "$RUNNER_TEMP/reaper-alert" "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" > "$RUNNER_TEMP/report/gain-alert.txt" 2>&1 &
-          observer=$!
-          trap 'kill "$observer" 2>/dev/null || true' EXIT
           python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
             --macos-package "$RUNNER_TEMP/packs/CellGain-macos.zip" --sha256 "$GAIN_SHA" \
             --automation --output-dir "$RUNNER_TEMP/report/gain"
@@ -172,9 +60,6 @@ jobs:
       - name: Reopen r39 BankedTrim state and automation in REAPER
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          "$RUNNER_TEMP/reaper-alert" "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" > "$RUNNER_TEMP/report/banked-alert.txt" 2>&1 &
-          observer=$!
-          trap 'kill "$observer" 2>/dev/null || true' EXIT
           for case in saved-state automation; do
             python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
               --macos-package "$RUNNER_TEMP/packs/BankedTrim-macos.zip" --sha256 "$BANKED_SHA" \
@@ -184,10 +69,6 @@ jobs:
       - name: Collect qualification diagnostics
         if: always()
         run: |
-          for alert in gain-alert banked-alert; do
-            file="$RUNNER_TEMP/report/$alert.txt"
-            if [[ -f "$file" ]]; then cat "$file"; fi
-          done
           for run in gain saved-state automation; do
             folder="$RUNNER_TEMP/report/$run"
             if [ -d "$folder" ]; then
