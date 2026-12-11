@@ -1,9 +1,9 @@
 # Local macOS plug-in cross-builds
 
-Cell can build and package headless macOS CLAP and VST3 plug-ins on Linux using Zig. The command
-also accepts Windows build hosts, pending validation on native Windows. It builds
-both architectures by default. REAPER qualification runs independently on a Mac
-using the exact archive produced by the developer's machine.
+Cell builds headless macOS CLAP and VST3 plug-ins on Linux using Zig. It also
+builds headless macOS VST3 plug-ins on Windows x64. Both paths package Apple
+Silicon and Intel slices by default. REAPER qualification runs on a Mac using
+the exact archive produced by the build host.
 
 ## Build an existing project
 
@@ -87,6 +87,41 @@ surface Cell has to maintain. The headless VST3 bundle exports
 macOS VST3 host to read the factory metadata. Cocoa and WebKit editors,
 Apple signing and notarization, Audio Units and AUv3 require separate
 qualification.
+
+## Cross-build from the installed SDK on Windows
+
+Run the installed Cell CLI from PowerShell on Windows x64 with Python,
+CMake and Ninja on PATH. Use the Windows x86-64 release of Zig 0.15.2 and
+the matching Cell source package. The VST3 checkout uses the same pinned
+Steinberg revision as the Linux build.
+
+```powershell
+$zig = 'C:\Tools\Zig\zig.exe'
+$cellSource = 'C:\Dev\Cell-Framework'
+$vst3Sdk = 'C:\Dev\VST3 SDK'
+
+cell.cmd doctor --macos-cross --zig $zig
+cell.cmd new BankedTrim --template banked --format vst3 --id org.cell.cross.banked
+cell.cmd build-macos BankedTrim --format vst3 --zig $zig --vst3-sdk $vst3Sdk `
+  --cell-source $cellSource --output BankedTrim-vst3.zip
+```
+
+The Windows build lays out the macOS VST3 bundle directly. The packager
+checks both Mach-O slices and prints the ZIP SHA-256. Use that hash and the
+unchanged ZIP in the [BankedTrim native REAPER checks](#qualify-bankedtrim-vst3).
+
+The installed Windows SDK built the universal BankedTrim VST3 from a source
+package in paths containing spaces. REAPER 7.86 reopened the saved native
+preset and automation sessions with that exact ZIP on Apple Silicon and Intel.
+Each 24,000-frame stereo render matched the native reference sample for sample.
+The Mach-O executable matched the Linux build byte for byte. The Windows
+archive had its own SHA-256 because the plist and two Cell notices used CRLF
+line endings.
+
+[Windows build](https://github.com/joelmonet/CELL-Framework/actions/runs/48738718537/job/149825398222) ·
+[Tested ZIP](https://github.com/joelmonet/CELL-Framework/actions/runs/48738718537/artifacts/16498780544) ·
+[Apple Silicon REAPER](https://github.com/joelmonet/CELL-Framework/actions/runs/48740347678) ·
+[Intel REAPER](https://github.com/joelmonet/CELL-Framework/actions/runs/48738718537/job/149828784558)
 
 ## Compare Zig and the native Apple SDK
 

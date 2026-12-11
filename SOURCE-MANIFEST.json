@@ -810,8 +810,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 19149,
-      "sha256": "63e37b606a1ed1c77e5ff995fa572c27df3555089f3d5c4f22fff7715381c1aa"
+      "bytes": 20911,
+      "sha256": "5f12fc90d7fd8ecd49460cfae3e93427a713ffa5b4ed9a2eeaeb69ac879a61c8"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -1005,8 +1005,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 55972,
-      "sha256": "9d839284c81f0355e30bfa8613e8b8fca410c492887fc1ef5f4bf29add1973c1"
+      "bytes": 56685,
+      "sha256": "a16ab6b80ef9c081264da1ac2dc8933f5011c75de87eef889fecbb6b7ff285ff"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
