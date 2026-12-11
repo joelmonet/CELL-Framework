@@ -47,6 +47,12 @@ class ReaperRenderTest(unittest.TestCase):
                 delta = compare_reopened_render(candidate, reference, automated)
                 self.assertEqual(delta["checked_frames"], frames)
                 self.assertEqual(delta["peak_error_by_channel"], [0, 0])
+                # A banked candidate must match the entire native render.
+                payload[2] ^= 0x40
+                write_render(candidate, payload)
+                with self.assertRaisesRegex(ValueError, "differs from its saved reference render"):
+                    compare_reopened_render(candidate, reference, automated, full=True)
+                payload[2] ^= 0x40
                 # A change inside the measured window must fail the gate.
                 payload[6000 * 6] ^= 0x40
                 write_render(candidate, payload)

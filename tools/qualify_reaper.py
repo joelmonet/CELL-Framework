@@ -114,12 +114,13 @@ def verify_render(path, source, automation=False, gain_db=GAIN_DB):
     return result
 
 
-def compare_reopened_render(render, reference, automation, gain_db=GAIN_DB):
+def compare_reopened_render(render, reference, automation, gain_db=GAIN_DB, *, full=False):
     current = stereo_pcm24(render)
     previous = stereo_pcm24(reference)
     errors = [0, 0]
     frames = 0
-    for start, end, _ in render_windows(automation, gain_db):
+    windows = [(0, FRAMES, gain_db)] if full else render_windows(automation, gain_db)
+    for start, end, _ in windows:
         frames += end - start
         for i in range(start * 6, end * 6, 6):
             for channel, offset in enumerate((i, i + 3)):
@@ -194,6 +195,7 @@ def run_project_script(name, executable, env, run, project, script, *, inspect, 
 
 def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, script, origin, automation, gain_db=GAIN_DB):
     project = run / f"{name}.rpp"
+    banked = bool(env.get("CELL_REAPER_BANKED_PRESET"))
     provenance = None
     if origin:
         prior_run, prior_report = origin
@@ -210,7 +212,7 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
                                       inspect=bool(origin), phase="setup")
     if not project.is_file():
         raise ValueError(f"Missing saved project {project}")
-    if (automation or env.get("CELL_REAPER_BANKED_PRESET")) and not origin:
+    if (automation or banked) and not origin:
         host, effect = run_project_script(name, executable, env, run, host_paths[project], host_paths[script],
                                           inspect=True, phase="reopen")
     run_reaper(executable, ["-renderproject", host_paths[project]], env, run / f"{name}-render.log")
@@ -224,7 +226,8 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
             provenance["release"] = prior_report["release"]
         prior_render = prior_run / f"{name}.wav"
         if prior_render.is_file():
-            provenance["render_comparison"] = compare_reopened_render(run / f"{name}.wav", prior_render, automation, gain_db)
+            provenance["render_comparison"] = compare_reopened_render(
+                run / f"{name}.wav", prior_render, automation, gain_db, full=banked)
         result["source"] = provenance
     return result
 
@@ -449,7 +452,10 @@ def qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation,
         env["CELL_REAPER_BANKED_PRESET"] = BANKED_PRESET
     stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
     result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation, gain_db)
-    ids = saved_plugin_ids(format_name, project.read_text(encoding="utf-8"))
+    saved_project = project.read_text(encoding="utf-8")
+    if banked and re.findall(r'^\s*PRESETNAME "([^"\r\n]*)"', saved_project, re.MULTILINE) != [BANKED_PRESET]:
+        raise ValueError("The REAPER project did not preserve the recalled BankedTrim preset")
+    ids = saved_plugin_ids(format_name, saved_project)
     expected_id = receipt["processor_uid"].upper() if format_name == "vst3" else receipt["plugin_id"]
     if ids != [expected_id] or result["artifact_sha256"] != receipt["module_sha256"]:
         raise ValueError("REAPER saved the wrong plug-in ID or the plug-in bytes changed")

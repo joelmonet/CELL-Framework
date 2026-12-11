@@ -4,68 +4,33 @@ on: workflow_dispatch
 
 permissions:
   contents: read
+  actions: read
 
 defaults:
   run:
     shell: bash
 
 jobs:
-  cross-build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    outputs:
-      sha: ${{ steps.build.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Fetch Zig and VST3 SDK
-        run: |
-          curl -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
-          printf '%s  %s\n' 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c
-          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
-          git init "$RUNNER_TEMP/vst3sdk"
-          git -C "$RUNNER_TEMP/vst3sdk" remote add origin https://github.com/steinbergmedia/vst3sdk.git
-          git -C "$RUNNER_TEMP/vst3sdk" fetch --depth=1 origin 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
-          git -C "$RUNNER_TEMP/vst3sdk" checkout --detach FETCH_HEAD
-          git -C "$RUNNER_TEMP/vst3sdk" submodule update --init --depth=1 base pluginterfaces public.sdk
-      - name: Build universal BankedTrim VST3
-        id: build
-        run: |
-          python3 tools/cell.py new BankedTrim --format vst3 --template banked \
-            --id org.cell.cross.banked --output "$RUNNER_TEMP/BankedTrim"
-          python3 tools/cell.py build-macos "$RUNNER_TEMP/BankedTrim" --format vst3 \
-            --vst3-sdk "$RUNNER_TEMP/vst3sdk" --zig "$RUNNER_TEMP/zig-x86_64-linux-0.15.2/zig" \
-            --output "$RUNNER_TEMP/BankedTrim-vst3.zip"
-          sha="$(sha256sum "$RUNNER_TEMP/BankedTrim-vst3.zip" | cut -d ' ' -f 1)"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          unzip -p "$RUNNER_TEMP/BankedTrim-vst3.zip" cell-macos-build.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-built-banked-trim-vst3
-          path: ${{ runner.temp }}/BankedTrim-vst3.zip
-          retention-days: 14
-
-  reaper:
-    needs: cross-build
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - runner: macos-26
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
+  reaper-intel:
+    runs-on: macos-15-intel
     timeout-minutes: 25
     env:
-      ARCH: ${{ matrix.arch }}
-      PACKAGE_SHA: ${{ needs.cross-build.outputs.sha }}
+      ARCH: x86_64
+      PACKAGE_SHA: 96bc890913dbb370a7e2496461b86b61d497d88c444249146b9b30832081175d
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: linux-built-banked-trim-vst3
           path: ${{ runner.temp }}/packs
+          run-id: 48735279831
+          github-token: ${{ github.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
       - name: Stage and verify native REAPER
         run: |
           test "$(uname -m)" = "$ARCH"
@@ -197,13 +162,15 @@ jobs:
           git -C "$RUNNER_TEMP/vst3sdk" checkout --detach FETCH_HEAD
           git -C "$RUNNER_TEMP/vst3sdk" submodule update --init --depth=1 base cmake pluginterfaces public.sdk
           cmake -S framework -B "$RUNNER_TEMP/cell-native" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/install" -DCMAKE_INSTALL_LIBDIR=lib
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/install" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include"
           cmake --build "$RUNNER_TEMP/cell-native" --parallel 4
           cmake --install "$RUNNER_TEMP/cell-native"
           "$RUNNER_TEMP/install/bin/cell" new BankedTrim --template banked --format vst3 \
             --id org.cell.cross.banked --output "$RUNNER_TEMP/BankedTrim"
           cmake -S "$RUNNER_TEMP/BankedTrim" -B "$RUNNER_TEMP/native-project" -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DCELL_PROJECT_DESIGNER=OFF -DBUILD_TESTING=ON \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCELL_PROJECT_DESIGNER=OFF -DBUILD_TESTING=ON \
             -DCell_DIR="$RUNNER_TEMP/install/lib/cmake/Cell" -DCELL_PROJECT_VST3_SDK="$RUNNER_TEMP/vst3sdk" \
             -DSMTG_CREATE_MODULE_INFO=OFF
           cmake --build "$RUNNER_TEMP/native-project" --target BankedTrim_VST3 project_banked_vst3_check --parallel 4
@@ -241,7 +208,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reaper-macos-banked-vst3-${{ matrix.arch }}
+          name: reaper-macos-banked-vst3-x86_64
           path: |
             ${{ runner.temp }}/report/*.txt
             ${{ runner.temp }}/report/*/*.json

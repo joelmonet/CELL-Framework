@@ -303,7 +303,9 @@ python3 tools/qualify_reaper.py --reaper "$reaper" --banked \
 
 The report identifies the loaded module and source session by SHA-256,
 checks the VST3 processor UID and gain envelope, and reports peak errors
-against the native stereo PCM24 render at 48 kHz.
+against the native stereo PCM24 render at 48 kHz. The banked comparison
+covers the entire file, including the automation transitions, with a
+`1e-6` full-scale peak tolerance.
 
 `VST3_EXPOSE_PROGRAMS` in `cell_add_vst3_plugin` exposes static,
 parameter-only `ProgramMemory` factory presets as a single VST3 program list.
