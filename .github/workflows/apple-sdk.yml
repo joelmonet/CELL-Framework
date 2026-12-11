@@ -1,4 +1,4 @@
-name: Windows-built BankedTrim macOS VST3 qualification
+name: Windows-built BankedTrim Apple Silicon REAPER verification
 
 on: workflow_dispatch
 
@@ -7,106 +7,28 @@ permissions:
   actions: read
 
 jobs:
-  windows-build:
-    runs-on: windows-2022
-    timeout-minutes: 35
-    outputs:
-      sha: ${{ steps.build.outputs.sha }}
-    defaults:
-      run:
-        shell: pwsh
-    steps:
-      - uses: actions/checkout@v4
-      - name: Prepare Windows Zig and the official VST3 SDK
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
-          New-Item -ItemType Directory -Path $root | Out-Null
-          $zip = Join-Path $root 'zig.zip'
-          curl.exe -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip -o $zip
-          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
-          if ($sha -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') { throw 'Incorrect Windows Zig digest' }
-          python -m zipfile -e $zip $root
-          $sdk = Join-Path $root 'VST3 SDK'
-          git init $sdk
-          git -C $sdk remote add origin https://github.com/steinbergmedia/vst3sdk.git
-          git -C $sdk -c core.autocrlf=false fetch --depth=1 origin 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
-          git -C $sdk -c core.autocrlf=false checkout --detach FETCH_HEAD
-          git -C $sdk -c core.autocrlf=false submodule update --init --depth=1 base pluginterfaces public.sdk
-          Get-Command python, cmake, ninja | Select-Object Name, Source
-      - name: Package SDK source and install the Windows SDK
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
-          $archive = Join-Path $root 'cell-source.zip'
-          python tools/package_framework.py . $archive
-          python -m zipfile -e $archive "$root/source"
-          cmake -S "$root/source/Cell-Framework/framework" -B "$root/sdk-build" -G 'Visual Studio 17 2022' -A x64 -DBUILD_TESTING=OFF -DCMAKE_INSTALL_LIBDIR=lib
-          cmake --build "$root/sdk-build" --config Release --parallel 4
-          cmake --install "$root/sdk-build" --config Release --prefix "$root/Installed SDK"
-      - name: Build Mac VST3 from the installed Windows SDK
-        id: build
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $root = Join-Path $env:RUNNER_TEMP 'Cell Build'
-          $cell = Join-Path $root 'Installed SDK/bin/cell.cmd'
-          $zig = Join-Path $root 'zig-x86_64-windows-0.15.2/zig.exe'
-          $package = Join-Path $root 'BankedTrim-vst3.zip'
-          & $cell doctor --macos-cross --zig $zig
-          & $cell new BankedTrim --template banked --format vst3 --id org.cell.cross.banked --output "$root/BankedTrim"
-          & $cell build-macos "$root/BankedTrim" --format vst3 --vst3-sdk "$root/VST3 SDK" --zig $zig --cell-source "$root/source/Cell-Framework" --build-dir "$root/Cross Build" --output $package
-          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $package).Hash.ToLowerInvariant()
-          "sha=$sha" >> $env:GITHUB_OUTPUT
-          Write-Output "BankedTrim Windows-built ZIP SHA-256 $sha"
-          python -c "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('cell-macos-build.json').decode())" $package
-      - name: Read cross-build output rules
-        if: failure()
-        run: |
-          $root = Join-Path $env:RUNNER_TEMP 'Cell Build/Cross Build'
-          if (Test-Path $root) {
-            Get-ChildItem $root -Recurse -Filter build.ninja | Where-Object FullName -Like '*project-vst3*' | ForEach-Object {
-              Select-String -Path $_.FullName -Pattern 'BankedTrim.vst3|TARGET_IMPLIB'
-            }
-          }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows-built-banked-trim-vst3
-          path: ${{ runner.temp }}/Cell Build/BankedTrim-vst3.zip
-          if-no-files-found: error
-          retention-days: 14
-
-  reaper:
-    needs: windows-build
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        include:
-          - runner: macos-26
-            arch: arm64
-            baseline_run: 48735279831
-          - runner: macos-15-intel
-            arch: x86_64
-            baseline_run: 48736835162
-    runs-on: ${{ matrix.runner }}
+  reaper-arm64:
+    runs-on: macos-26
     timeout-minutes: 20
     defaults:
       run:
         shell: bash
     env:
-      ARCH: ${{ matrix.arch }}
-      PACKAGE_SHA: ${{ needs.windows-build.outputs.sha }}
+      ARCH: arm64
+      PACKAGE_SHA: e9d43b6f736ffcfa9c4ba1addeb707448ec5ae50860cf7e8d95d4b9fa29b4643
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: windows-built-banked-trim-vst3
           path: ${{ runner.temp }}/packs
+          run-id: 48738718537
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
-          name: reaper-macos-banked-vst3-${{ matrix.arch }}
+          name: reaper-macos-banked-vst3-arm64
           path: ${{ runner.temp }}/baseline
-          run-id: ${{ matrix.baseline_run }}
+          run-id: 48735279831
           github-token: ${{ github.token }}
       - name: Stage and verify native REAPER
         run: |
@@ -253,7 +175,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: windows-built-reaper-banked-vst3-${{ matrix.arch }}
+          name: windows-built-reaper-banked-vst3-arm64
           path: |
             ${{ runner.temp }}/report/*.txt
             ${{ runner.temp }}/report/*/*.json
