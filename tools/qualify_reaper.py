@@ -62,7 +62,7 @@ def copy_project_for_render(original, destination):
     return hashlib.sha256(project).hexdigest()
 
 
-def verify_render(path, source, automation=False):
+def stereo_pcm24(path):
     with wave.open(str(path), "rb") as render:
         actual = (render.getframerate(), render.getnchannels(), render.getsampwidth(), render.getnframes())
         if actual != (RATE, 2, 3, FRAMES):
@@ -70,14 +70,22 @@ def verify_render(path, source, automation=False):
         data = render.readframes(FRAMES)
     if len(data) != FRAMES * 6:
         raise ValueError(f"{path.name}: incomplete render")
+    return data
+
+
+def render_windows(automation):
     # Avoid host scheduling and gain smoothing near the edges of each plateau.
-    windows = [(RATE // 10, FRAMES - RATE // 20, GAIN_DB)]
-    if automation:
-        boundaries = [step["frame"] for step in AUTOMATION_STEPS[1:]] + [FRAMES]
-        windows = [(step["frame"] + GUARD_FRAMES, end - GUARD_FRAMES, step["gain_db"])
-                   for step, end in zip(AUTOMATION_STEPS, boundaries)]
+    if not automation:
+        return [(RATE // 10, FRAMES - RATE // 20, GAIN_DB)]
+    boundaries = [step["frame"] for step in AUTOMATION_STEPS[1:]] + [FRAMES]
+    return [(step["frame"] + GUARD_FRAMES, end - GUARD_FRAMES, step["gain_db"])
+            for step, end in zip(AUTOMATION_STEPS, boundaries)]
+
+
+def verify_render(path, source, automation=False):
+    data = stereo_pcm24(path)
     segments = []
-    for start, end, gain_db in windows:
+    for start, end, gain_db in render_windows(automation):
         gain = 10 ** (gain_db / 20)
         errors = [0.0, 0.0]
         for sample in range(2 * start, 2 * end):
@@ -100,6 +108,24 @@ def verify_render(path, source, automation=False):
     if automation:
         result["automation_segments"] = segments
     return result
+
+
+def compare_reopened_render(render, reference, automation):
+    current = stereo_pcm24(render)
+    previous = stereo_pcm24(reference)
+    errors = [0, 0]
+    frames = 0
+    for start, end, _ in render_windows(automation):
+        frames += end - start
+        for i in range(start * 6, end * 6, 6):
+            for channel, offset in enumerate((i, i + 3)):
+                a = int.from_bytes(current[offset:offset + 3], "little", signed=True)
+                b = int.from_bytes(previous[offset:offset + 3], "little", signed=True)
+                errors[channel] = max(errors[channel], abs(a - b))
+    peak = [error / (1 << 23) for error in errors]
+    if max(peak) > MAX_ERROR:
+        raise ValueError(f"{render.name}: reopened project differs from its saved reference render by {peak}")
+    return {"checked_frames": frames, "peak_error_by_channel": peak, "max_peak_error": MAX_ERROR}
 
 
 def run_reaper(command, options, env, log):
@@ -190,6 +216,11 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
     result = dict(measured, passed=True, effect=effect, host=host,
                   artifact_sha256=hashlib.sha256(artifact.read_bytes()).hexdigest())
     if provenance:
+        if prior_report.get("release"):
+            provenance["release"] = prior_report["release"]
+        prior_render = prior_run / f"{name}.wav"
+        if prior_render.is_file():
+            provenance["render_comparison"] = compare_reopened_render(run / f"{name}.wav", prior_render, automation)
         result["source"] = provenance
     return result
 
