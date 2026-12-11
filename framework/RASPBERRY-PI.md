@@ -116,3 +116,12 @@ sample rate, period sizes, and callback counts. It requires both PCM
 directions and a complete duplex run. This measures audio delivery at
 the driver boundary. Analogue signal integrity and round-trip latency
 require a physical loopback measurement.
+
+The release run used the May 2025 Raspberry Pi OS Bookworm Lite image and
+verified both packaged AArch64 executables. REAPER 7.86 for Linux aarch64
+loaded the exact staged VST3, reopened the saved session twice, and rendered
+24,000 stereo frames. The 15,360 measured automation frames met the gain
+tolerance. The packaged standalone opened the virtual ALSA duplex endpoint.
+The physical job requires a runner with the selected interface attached.
+[Build and userland results](https://github.com/joelmonet/CELL-Framework/actions/runs/48841220296) ·
+[ARM64 package](https://github.com/joelmonet/CELL-Framework/actions/runs/48841220296/artifacts/16553599157)
