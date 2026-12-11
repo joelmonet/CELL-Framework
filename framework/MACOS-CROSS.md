@@ -239,3 +239,14 @@ This build route targets artifact qualification. Developer ID signing,
 notarization, quarantine behavior, and host acceptance of a distribution-ready
 build need their own validation. Signing changes artifact hashes. Record and
 qualify the final signed archive separately.
+
+For VST3, the Linux-built universal Cell Gain from the qualification run has
+the same ZIP SHA-256 as the independent local builds from the checkout and
+the Cell source archive. REAPER 7.86 loaded the exact bundle on native Apple
+Silicon and Intel. Both hosts saved the expected VST3 processor UID, reopened the
+project and rendered 24,000 stereo frames at 48 kHz. The 15,360 measured frames
+across the three gain plateaus matched sample for sample between the Macs.
+The peak error against the expected gain was below `8.4e-8` full scale on
+both architectures. The CLAP reference archive also rebuilt byte for byte.
+
+[Native VST3 qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48732359840)

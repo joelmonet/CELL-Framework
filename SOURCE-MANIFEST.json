@@ -685,8 +685,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 78003,
-      "sha256": "f68a077602fd411d213ecb7e2b238cb9e3e5ec41fd3353a22625828f8b84ed07"
+      "bytes": 78259,
+      "sha256": "4e82dd9c8f0513f021d2a7005c50d11954721a1251f16bb0c8cce94bd1e09cce"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -805,8 +805,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 13228,
-      "sha256": "89bd93f54d1492def701c4ec55af5bd4ff62028c40c3d2a5c76b01cd24009922"
+      "bytes": 15153,
+      "sha256": "e522af452b4d01ba72e16f7a9b011d1e4d929c3197be56a351b227682b6675f9"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -875,8 +875,8 @@
     },
     {
       "path": "framework/README.md",
-      "bytes": 13005,
-      "sha256": "3eb513c3d45b741b0b34d89271c356a5b001f5748bba5585559a21bb6ab1083b"
+      "bytes": 13012,
+      "sha256": "0920829cbc363db21426f62eac27e739a6620108fc16ec1bb5c1a31d9ca37a4a"
     },
     {
       "path": "framework/REALTIME-GUARD.md",
@@ -1000,8 +1000,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 53743,
-      "sha256": "c4f046bc83c5fb87e8acfec76f0be480ffc44095d7dac9cb7cb53eca6bdaf8d3"
+      "bytes": 55825,
+      "sha256": "cdacb16d8bc19015af0457a63f7dd79ac766a768849eaa8970834d4e497ef03d"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -1045,13 +1045,38 @@
     },
     {
       "path": "framework/cmake/toolchains/macos-zig.cmake",
-      "bytes": 1580,
-      "sha256": "2b5e3c243f9714d9a0f44abcd809795f230db25dabb2a20f668f5d3737b2eb2e"
+      "bytes": 1769,
+      "sha256": "f575ed1898cc7734e13d904522ed9458a5efbff19e4103a58dca2b2c494dc8e8"
     },
     {
       "path": "framework/cmake/toolchains/macos.cmake",
       "bytes": 812,
       "sha256": "9823298a1eb7658146e4050630d275b3ce991eb69a3b2983cac20a22fc8f4e30"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CellVst3MacOS.cmake",
+      "bytes": 2047,
+      "sha256": "62663c919cff9609c851d3ce5c2ef536fc1276c1669dfe0a9f93dfdaa0981757"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation.tbd",
+      "bytes": 1169,
+      "sha256": "ee9c949f5d18596f7d077869ca9c0cb8c7df9c531dac82a14677ede32912894a"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CFString.h",
+      "bytes": 119,
+      "sha256": "da19c462d8d1fa38b30f45b547a8003ea786478338d993d46f42b8512efd74b1"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CFStringEncodingExt.h",
+      "bytes": 119,
+      "sha256": "da19c462d8d1fa38b30f45b547a8003ea786478338d993d46f42b8512efd74b1"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CoreFoundation.h",
+      "bytes": 4209,
+      "sha256": "620bcf41ee3052c038d7f019734e01af437d71f53f776c6539c26255f23735da"
     },
     {
       "path": "framework/schemas/cell.ui-theme-pack.v1.schema.json",
@@ -3185,8 +3210,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 12370,
-      "sha256": "13109e5c3f2ef59cfcf7d197fd22dc00b76bd8ee7da3a146dc5085098fd84891"
+      "bytes": 12653,
+      "sha256": "3e9d8e073bd9247918e7003c7638edfc370a79b44c8f8c94e26ec950c711a3d1"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3210,8 +3235,8 @@
     },
     {
       "path": "tests/test_reaper_qualification.py",
-      "bytes": 2285,
-      "sha256": "fd5039047945c535696791c91d52f69239e4a44b5e1f801a99f9a67d69fe7266"
+      "bytes": 2803,
+      "sha256": "bbdcfeb42b31840dd7828f7be25454f92f513d24d738a405ebcee695c02f992b"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -3795,13 +3820,13 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 48395,
-      "sha256": "9713870ef8ee3b5faa12323c44bf2bc3fb3822c319df21e367ca478784a677d6"
+      "bytes": 48663,
+      "sha256": "9cfa75e0cb1e6564041140c04f5d6cd5a83668f90d20b2ede41b2fd947c93eb9"
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 12117,
-      "sha256": "ecffe9bda767463283e9f50ddcfcb9c466a934a3718f5a11e6be53596e2b1a3b"
+      "bytes": 14059,
+      "sha256": "92a12d5dffa3d1b1efcca179dd0f421c68652358c8f6199f253685d0d98f76b7"
     },
     {
       "path": "tools/cell_release.py",
@@ -3850,13 +3875,13 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24061,
-      "sha256": "981faa99a41ca1a012f56d66373408fabae4f28797b63f14c1e7e144269a6c63"
+      "bytes": 24420,
+      "sha256": "5599c66edb90477fec6cdf898cf9dbd2d0181b69dbe401db12d9c1380651ad13"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 20257,
-      "sha256": "458e5561dcaada712d34fb48a6c8e69db9d54bf83947c7269eabab107fd67325"
+      "bytes": 20667,
+      "sha256": "3df981c725cf24d1cbc8cff272a00c5aa2760cd260702aadab4bd877fea69628"
     },
     {
       "path": "tools/project/README.md",
@@ -3920,13 +3945,13 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 8122,
-      "sha256": "b6e81caeede84ddc24106741bc4f07aca13388701bcda1153ad73e4efa5342fd"
+      "bytes": 8159,
+      "sha256": "0c2050ddbdbdef3dff2e86fd785ac527af84cd7903c28ab6ace390c7c14f83c5"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 23075,
-      "sha256": "498ed766f6010620745a1c2bb4e77ef7091ae4d079a5e5296e22ee2a997a2289"
+      "bytes": 24385,
+      "sha256": "0edd092a84278798a0fc4c7eef7762ba3dbc47eb120104e09ba7480279f02894"
     },
     {
       "path": "tools/release_clap.cpp",
