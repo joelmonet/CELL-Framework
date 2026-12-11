@@ -534,6 +534,11 @@
       "sha256": "c9d635c3bb28d4bca424c5c810fb1db3159f653da2d2e58dbfef4ebe5251a740"
     },
     {
+      "path": "examples/sdk_banked/vst3_check.cpp",
+      "bytes": 9709,
+      "sha256": "b1e5de823f6a3510d93d2fd9efcbe491d30252d5b3b22494dc291fd7f61c41da"
+    },
+    {
       "path": "examples/sdk_gain/CMakeLists.txt",
       "bytes": 11910,
       "sha256": "7b70090e9fb41c01d4cb1caaf5caeac0a6df7d4885062146f8e69f534047c5b3"
@@ -685,8 +690,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 78259,
-      "sha256": "4e82dd9c8f0513f021d2a7005c50d11954721a1251f16bb0c8cce94bd1e09cce"
+      "bytes": 78330,
+      "sha256": "7616b406c0c8f606e50b64441e8642b8233bb97d1ebc744521661556d57a6995"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -805,8 +810,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 15153,
-      "sha256": "e522af452b4d01ba72e16f7a9b011d1e4d929c3197be56a351b227682b6675f9"
+      "bytes": 19149,
+      "sha256": "63e37b606a1ed1c77e5ff995fa572c27df3555089f3d5c4f22fff7715381c1aa"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -860,8 +865,8 @@
     },
     {
       "path": "framework/PROJECT-GENERATOR.md",
-      "bytes": 18145,
-      "sha256": "5db5d437720e70f80b507c39b9483f5cbd4bb56f9bb56d69965075fb3755591e"
+      "bytes": 18329,
+      "sha256": "a207ea25cb8e5d571c5a99e542d80bff417c32118efa41702e04e30ef609a22c"
     },
     {
       "path": "framework/PROJECT-STATE.md",
@@ -1000,8 +1005,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 55825,
-      "sha256": "cdacb16d8bc19015af0457a63f7dd79ac766a768849eaa8970834d4e497ef03d"
+      "bytes": 55972,
+      "sha256": "9d839284c81f0355e30bfa8613e8b8fca410c492887fc1ef5f4bf29add1973c1"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -2075,8 +2080,8 @@
     },
     {
       "path": "src/formats/vst3.cpp",
-      "bytes": 91637,
-      "sha256": "7bef5c4624856076b12f93830a2e458e4862ecb0f8fd3fa5df80db907345f376"
+      "bytes": 97759,
+      "sha256": "d75472fa161139a5323bce7e33c1171790a51faed5a7031cc4f4b9d39ec306c1"
     },
     {
       "path": "src/formats/webview2_plugin.hpp",
@@ -3235,8 +3240,8 @@
     },
     {
       "path": "tests/test_reaper_qualification.py",
-      "bytes": 2803,
-      "sha256": "bbdcfeb42b31840dd7828f7be25454f92f513d24d738a405ebcee695c02f992b"
+      "bytes": 3184,
+      "sha256": "9b5ceadb642062ae5dfea561077e77350e9cebb0b1401cb3610638e01406f101"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -3820,8 +3825,8 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 48663,
-      "sha256": "9cfa75e0cb1e6564041140c04f5d6cd5a83668f90d20b2ede41b2fd947c93eb9"
+      "bytes": 48920,
+      "sha256": "afb0955a74d8dd281ee78089692d29a7390033a6d109dbe902fd524fcb03f1aa"
     },
     {
       "path": "tools/cell_macos.py",
@@ -3875,18 +3880,18 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24420,
-      "sha256": "5599c66edb90477fec6cdf898cf9dbd2d0181b69dbe401db12d9c1380651ad13"
+      "bytes": 24458,
+      "sha256": "8f7978f2a23348394ce99508f81eba4c936982e0e0282ab199a396d0add967ba"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 20667,
-      "sha256": "3df981c725cf24d1cbc8cff272a00c5aa2760cd260702aadab4bd877fea69628"
+      "bytes": 22294,
+      "sha256": "bca072d30e2a825af5beb6c4b1ba62a99cab5c1a9fa3fc8c7ea3abbc65d61abf"
     },
     {
       "path": "tools/project/README.md",
-      "bytes": 6619,
-      "sha256": "3a035f2282e64763ec9af1742235dac1d6758017a5bbf709e7ad69b1216e601b"
+      "bytes": 6825,
+      "sha256": "87cb2d0086e2e529d4424b356662a25298cd06b1cc4f56120eb4b6f6800f5bdd"
     },
     {
       "path": "tools/project/check_au_bundle.py",
@@ -3945,13 +3950,13 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 8159,
-      "sha256": "0c2050ddbdbdef3dff2e86fd785ac527af84cd7903c28ab6ace390c7c14f83c5"
+      "bytes": 8540,
+      "sha256": "66797095d03c89488ea4242c47f3284c6088c2c7fe97dacdecc9b7cefc1b3cba"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 24385,
-      "sha256": "0edd092a84278798a0fc4c7eef7762ba3dbc47eb120104e09ba7480279f02894"
+      "bytes": 28507,
+      "sha256": "d48e77d03890c32c5711b54dd9a5e68a0fdc96c0dce280dd6955e39e146d2e4b"
     },
     {
       "path": "tools/release_clap.cpp",

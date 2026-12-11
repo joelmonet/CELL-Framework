@@ -251,7 +251,6 @@ both architectures. The CLAP reference archive also rebuilt byte for byte.
 
 [Native VST3 qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48732359840)
 
-
 ## Qualify BankedTrim VST3
 
 Use the same project source and identity on the build host and each test Mac.
@@ -264,14 +263,16 @@ cell build-macos BankedTrim --format vst3 --vst3-sdk /path/to/vst3sdk \
 ```
 
 On each Mac, build a native baseline and the VST3 ABI probe against an
-installed native Cell SDK. The probe loads the supplied bundle in a small
+installed native Cell SDK. When building the SDK with an older Apple compiler,
+pass `-DCELL_FAST_FLOAT_INCLUDE_DIR=/path/to/fast_float/include` to the SDK
+configure step. The Apple CI uses fast_float v8.2.3. The probe loads the supplied bundle in a small
 VST3 host and verifies 36 factory programs, a recalled preset state round-trip,
 a sample-aligned gain edit, incoming SysEx recall, and the outgoing bank
 dump bytes, bus and sample offset.
 
 ```sh
 cmake -S BankedTrim -B native -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DCell_DIR=/path/to/native-sdk/lib/cmake/Cell -DBUILD_TESTING=ON \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCell_DIR=/path/to/native-sdk/lib/cmake/Cell -DBUILD_TESTING=ON \
   -DCELL_PROJECT_DESIGNER=OFF -DCELL_PROJECT_VST3_SDK=/path/to/vst3sdk
 cmake --build native --target BankedTrim_VST3 project_banked_vst3_check
 unzip BankedTrim-vst3.zip -d linux-built
@@ -314,3 +315,13 @@ applies them at the host-provided sample offset. Keep the factory list order
 stable once users save automation for the program parameter. Programs whose
 recall changes processor-owned resources or opaque state need a separate
 product-specific preset path.
+
+REAPER 7.86 reopened independent native BankedTrim sessions with the same
+Linux-built universal ZIP on Apple Silicon and Intel. The preset-only and
+automated sessions preserved the processor UID and selected preset. Each
+candidate's complete 24,000-frame stereo render matched its native
+baseline sample for sample. The VST3 ABI probe passed on both Macs.
+The installed SDK and Linux CI reproduced the same archive SHA-256.
+
+[Apple Silicon qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48735279831/job/149816195756) ·
+[Intel qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48736835162)
