@@ -722,9 +722,21 @@ function(cell_add_vst3_plugin target)
     if(CELL_MACOS_ZIG)
         add_library(${target} MODULE "${adapters}/vst3.cpp" "${vst3_sdk_root}/public.sdk/source/main/macmain.cpp")
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/toolchains/vst3-macos")
-        set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION vst3 PREFIX ""
-            SUFFIX ".vst3" SMTG_PLUGIN_PACKAGE_PATH "$<TARGET_BUNDLE_DIR:${target}>")
         _cell_configure_plugin_bundle(${target} "${P_ID}" "${P_NAME}")
+        if(CMAKE_HOST_WIN32)
+            # Under Windows, CMake's Ninja Core Foundation bundle rules
+            # emit duplicate module outputs. Lay out the Darwin bundle
+            # explicitly and let Ninja link the executable in place.
+            set(bundle "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${P_NAME}.vst3")
+            set_target_properties(${target} PROPERTIES PREFIX "" SUFFIX ""
+                LIBRARY_OUTPUT_DIRECTORY "${bundle}/Contents/MacOS"
+                SMTG_PLUGIN_PACKAGE_PATH "${bundle}")
+            get_target_property(plist ${target} MACOSX_BUNDLE_INFO_PLIST)
+            file(GENERATE OUTPUT "${bundle}/Contents/Info.plist" INPUT "${plist}")
+        else()
+            set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION vst3 PREFIX ""
+                SUFFIX ".vst3" SMTG_PLUGIN_PACKAGE_PATH "$<TARGET_BUNDLE_DIR:${target}>")
+        endif()
         target_link_options(${target} PRIVATE -shared "LINKER:-install_name,@rpath/${P_ID}.vst3"
             "$<$<CONFIG:Release>:LINKER:-S>")
     else()

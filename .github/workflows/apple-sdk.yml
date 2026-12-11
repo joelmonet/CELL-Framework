@@ -59,6 +59,15 @@ jobs:
           "sha=$sha" >> $env:GITHUB_OUTPUT
           Write-Output "BankedTrim Windows-built ZIP SHA-256 $sha"
           python -c "import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('cell-macos-build.json').decode())" $package
+      - name: Read cross-build output rules
+        if: failure()
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Build/Cross Build'
+          if (Test-Path $root) {
+            Get-ChildItem $root -Recurse -Filter build.ninja | Where-Object FullName -Like '*project-vst3*' | ForEach-Object {
+              Select-String -Path $_.FullName -Pattern 'BankedTrim.vst3|TARGET_IMPLIB'
+            }
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-built-banked-trim-vst3
