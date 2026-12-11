@@ -49,70 +49,23 @@ jobs:
           printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
           ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           hdiutil detach "$RUNNER_TEMP/reaper-image"
-          cat > "$RUNNER_TEMP/reaper-alert.swift" <<'SWIFT'
-          import AppKit
-          import ApplicationServices
-
-          let expectedPath = CommandLine.arguments[1]
-          guard AXIsProcessTrusted() else {
-              print("REAPER audio prompt observer has no Accessibility permission.")
-              exit(0)
-          }
-
-          func value(_ element: AXUIElement, _ attribute: CFString) -> CFTypeRef? {
-              var result: CFTypeRef?
-              return AXUIElementCopyAttributeValue(element, attribute, &result) == .success ? result : nil
-          }
-          func elements(_ parent: AXUIElement, _ attribute: CFString, _ depth: Int) -> [AXUIElement] {
-              guard depth > 0 else { return [] }
-              let children = value(parent, attribute) as? [AXUIElement] ?? []
-              return children + children.flatMap { elements($0, kAXChildrenAttribute as CFString, depth - 1) }
-          }
-          while true {
-              for app in NSWorkspace.shared.runningApplications where app.executableURL?.path == expectedPath {
-                  let ui = AXUIElementCreateApplication(app.processIdentifier)
-                  let windows = value(ui, kAXWindowsAttribute as CFString) as? [AXUIElement] ?? []
-                  for window in windows {
-                      let members = elements(window, kAXChildrenAttribute as CFString, 6)
-                      let audioPrompt = members.contains { item in
-                          [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute].contains { attribute in
-                              (value(item, attribute as CFString) as? String)?.contains("You have not yet selected an audio device") == true
-                          }
-                      }
-                      if audioPrompt, let no = members.first(where: {
-                          value($0, kAXRoleAttribute as CFString) as? String == kAXButtonRole as String &&
-                          value($0, kAXTitleAttribute as CFString) as? String == "No"
-                      }), AXUIElementPerformAction(no, kAXPressAction as CFString) == .success {
-                          print("Continued without selecting an audio device for offline rendering.")
-                          fflush(stdout)
-                      }
-                  }
-              }
-              Thread.sleep(forTimeInterval: 0.75)
-          }
-          SWIFT
-          swiftc "$RUNNER_TEMP/reaper-alert.swift" -o "$RUNNER_TEMP/reaper-alert"
           sw_vers | tee "$RUNNER_TEMP/report/macos.txt"
           system_profiler SPAudioDataType > "$RUNNER_TEMP/report/audio-devices.txt"
       - name: Verify Cell Gain saved automation and render
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          "$RUNNER_TEMP/reaper-alert" "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" > "$RUNNER_TEMP/report/gain-alert.txt" 2>&1 &
-          observer=$!
-          trap 'kill "$observer" 2>/dev/null || true' EXIT
           python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
             --macos-package "$RUNNER_TEMP/packs/CellGain-macos.zip" --sha256 "$GAIN_SHA" \
             --automation --output-dir "$RUNNER_TEMP/report/gain"
+          cat "$RUNNER_TEMP/report/gain/report.json"
       - name: Reopen r39 BankedTrim state and automation in REAPER
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          "$RUNNER_TEMP/reaper-alert" "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" > "$RUNNER_TEMP/report/banked-alert.txt" 2>&1 &
-          observer=$!
-          trap 'kill "$observer" 2>/dev/null || true' EXIT
           for case in saved-state automation; do
             python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
               --macos-package "$RUNNER_TEMP/packs/BankedTrim-macos.zip" --sha256 "$BANKED_SHA" \
               --import-run "$RUNNER_TEMP/packs/baseline/$case" --output-dir "$RUNNER_TEMP/report/$case"
+            cat "$RUNNER_TEMP/report/$case/report.json"
           done
       - uses: actions/checkout@v4
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
@@ -140,14 +93,11 @@ jobs:
           "$RUNNER_TEMP/banked-check" "$binary" "$bundle"
           "$RUNNER_TEMP/build/cell-release-clap" verify "$binary" "$bundle" \
             "$RUNNER_TEMP/packs/baseline/abi" "$RUNNER_TEMP/report/banked-abi.json"
+          cat "$RUNNER_TEMP/report/banked-abi.json"
           printf '%s  %s\n' "$expected" "$binary" | shasum -a 256 -c
       - name: Collect qualification diagnostics
         if: always()
         run: |
-          for alert in gain-alert banked-alert; do
-            file="$RUNNER_TEMP/report/$alert.txt"
-            if [[ -f "$file" ]]; then cat "$file"; fi
-          done
           for run in gain saved-state automation; do
             folder="$RUNNER_TEMP/report/$run"
             if [ -d "$folder" ]; then

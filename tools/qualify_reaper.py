@@ -84,8 +84,9 @@ def render_windows(automation):
 
 def verify_render(path, source, automation=False):
     data = stereo_pcm24(path)
+    windows = render_windows(automation)
     segments = []
-    for start, end, gain_db in render_windows(automation):
+    for start, end, gain_db in windows:
         gain = 10 ** (gain_db / 20)
         errors = [0.0, 0.0]
         for sample in range(2 * start, 2 * end):
