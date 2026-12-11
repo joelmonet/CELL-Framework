@@ -132,6 +132,49 @@ xcrun --sdk macosx clang++ -arch arm64 -std=c++20 -mmacosx-version-min=15.0 \
   -DCELL_VERIFY_XCODE_TYPES -fsyntax-only tools/macos_objc_probe.cpp
 ```
 
+## Standalone Core Audio and Core MIDI
+
+Configure the SDK with `-DCELL_SDK_MACOS_IO=ON`, build it, and install it
+for the desired macOS architecture. A standalone consumer can use
+`find_package(Cell CONFIG REQUIRED COMPONENTS MacOSIO)` and link
+`Cell::MacOSIO`. The public header is `cell/macos_io.hpp`. The existing
+`Cell::AudioDevice` component is also available.
+
+`cell::audio::CoreAudioDevice` uses the system HAL for capture and playback.
+It accepts a numeric device ID, or zero to select the system endpoint.
+`deviceForUid` resolves a device's stable Core Audio UID. It uses the
+device's native rate and float32 stream format. Duplex requires a single
+device for both directions. The callback uses Cell's existing interleaved
+float32 contract. Open prepares channel conversion buffers off the audio
+thread and returns the actual sample rate and buffer size. Reopen the
+stream after a device format change. Device rates and buffer sizes remain
+under the system's control.
+
+`cell::midi::CoreMidiPort` creates a virtual MIDI 2.0 destination and an
+output port. The receive callback delivers Cell UMPs with native host
+timestamps. Send takes an explicit host timestamp, where zero requests
+immediate delivery. Keep audio and MIDI lifecycle calls on a control thread
+and hand received events off to the application without blocking.
+The endpoint is visible to other Core MIDI applications.
+
+The independent SDK consumer under `tests/macos_io_consumer` builds with
+the installed target, tests playback and capture on the current system
+defaults, and routes real UMP events through a Core MIDI virtual destination.
+With a software or bit-transparent digital loopback endpoint, pass
+`--loopback-uid DEVICE_UID` to test an exact stereo waveform through duplex
+I/O. The Xcode ABI check compiles `tests/macos_io_consumer/abi.cpp` with
+`-std=c++20 -fblocks -Iinclude -fsyntax-only` on the Mac.
+
+On Apple Silicon (macOS 26.7.3) and Intel (macOS 15.7.9), the native check
+verified the SDK declarations, the SHA-256 of each Linux-built executable
+and its `libSystem` import. Both Macs passed default-device playback and
+capture with restart. Both received MIDI 2.0 note-on, per-note pressure and
+note-off UMPs with unchanged words and in order. BlackHole 2ch 0.7.1 returned
+all 2,048 stereo frames exactly at 48 kHz on both Macs. BlackHole was a
+qualification fixture on the runners. Physical audio interfaces, microphones
+and MIDI hardware still need device-level qualification.
+[Native I/O qualification](https://github.com/joelmonet/CELL-Framework/actions/runs/48695630428)
+
 ## Validate the artifact on a Mac
 
 Run from a Terminal in a signed-in macOS desktop session with a working REAPER

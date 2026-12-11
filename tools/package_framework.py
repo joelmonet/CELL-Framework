@@ -193,6 +193,8 @@ FILES = {
     'src/read_ahead.cpp', 'tests/read_ahead_tests.cpp',
     'framework/cmake/CellCompilerContract.cmake', 'tests/compiler_contract_tests.cpp',
     'src/audio_device.cpp', 'cmake/CellAudioDevice.cmake', 'licenses/miniaudio.txt',
+    'src/macos/core_audio.cpp', 'src/macos/core_midi.cpp', 'src/macos/io_abi.hpp',
+    'tests/macos_io_consumer/CMakeLists.txt', 'tests/macos_io_consumer/main.cpp', 'tests/macos_io_consumer/abi.cpp',
     'framework/CMakeLists.txt', 'framework/README.md', 'framework/THIRD_PARTY_NOTICES.md', 'framework/wrappers.json', 'framework/INTERACTIONS.md',
     'framework/cmake/CellAddPlugin.cmake', 'framework/cmake/CellConfig.cmake.in', 'framework/cmake/CellAAXInfo.plist.in',
     'framework/cmake/toolchains/macos.cmake', 'framework/cmake/toolchains/macos-zig.cmake', 'framework/MACOS-CROSS.md', 'framework/VST2-EXPERIMENTAL.md',

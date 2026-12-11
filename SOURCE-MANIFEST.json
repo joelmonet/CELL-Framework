@@ -685,8 +685,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 77114,
-      "sha256": "92d6f56d3fde0fdbc47ae37f6aa57232d023f7449ddc609fe53323cfc3597bba"
+      "bytes": 77839,
+      "sha256": "1b9307fc80a3a916b9b551c6d64b97acd605914cdb7e9c409627816e26753491"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -805,8 +805,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 9446,
-      "sha256": "d6ee7a31dbbfe0222822df5b225007a067c525bb5f5361d9cb085a6c4ce52dc6"
+      "bytes": 12015,
+      "sha256": "8f0d4dfee48a6b857133fa08f12c875bfa2c9fe821df603543ddf5f2ae2e1520"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -1010,8 +1010,8 @@
     },
     {
       "path": "framework/cmake/CellConfig.cmake.in",
-      "bytes": 2450,
-      "sha256": "ba62438781c6eb8958a667e18542e5589770ac095c948d43860d19fe49b159f5"
+      "bytes": 2494,
+      "sha256": "f88e83f23c31a9ce96c214229c63ef7c4985b0e9d66557e2a419baba47a0c542"
     },
     {
       "path": "framework/cmake/CellGraphics.cmake",
@@ -1352,6 +1352,11 @@
       "path": "include/cell/loudness.hpp",
       "bytes": 15228,
       "sha256": "e33e4f128d624cc50e443b3506437ce006c312b7e0b51f5cd814f94d6e0def0b"
+    },
+    {
+      "path": "include/cell/macos_io.hpp",
+      "bytes": 1950,
+      "sha256": "96997421bf5ae746ea35f9b0c9538b9df478bbb9f6d121328c61f13947d13881"
     },
     {
       "path": "include/cell/memory.hpp",
@@ -2129,6 +2134,21 @@
       "sha256": "99e108201da752ef260bc81c550433807daf750064fe7f4f5c8a6c6a14bdde1e"
     },
     {
+      "path": "src/macos/core_audio.cpp",
+      "bytes": 13670,
+      "sha256": "7d006155dc7446e05bc534af6c2168314870c7da720669da391dc2afca3e1070"
+    },
+    {
+      "path": "src/macos/core_midi.cpp",
+      "bytes": 5351,
+      "sha256": "19137e90929fb2a0d526ca1891ec23983154ac8b1a955113070f87c724d69a60"
+    },
+    {
+      "path": "src/macos/io_abi.hpp",
+      "bytes": 8950,
+      "sha256": "7dbae2962f2fdc10c9ca02388821d04e3406fd2cbe0204ad12950f1159bc550b"
+    },
+    {
       "path": "src/memory.cpp",
       "bytes": 1760,
       "sha256": "a8df2e8a0b6ba6a8d7ef2a037489dd38abb59349b8d05ec688b84155f3d01c22"
@@ -2774,6 +2794,21 @@
       "sha256": "9f451e434b566c52bb10b03ae2119f23ad86a119c9195f5574b6f6a3d2a79893"
     },
     {
+      "path": "tests/macos_io_consumer/CMakeLists.txt",
+      "bytes": 336,
+      "sha256": "ee291eb35cbac1003babbbcbad72e37b5ca8fa6197e8427e3974c3810c310b27"
+    },
+    {
+      "path": "tests/macos_io_consumer/abi.cpp",
+      "bytes": 109,
+      "sha256": "d62ddc522b79f30f3395fa0abf383ad253434e5e384d2e450f68eda4d1180990"
+    },
+    {
+      "path": "tests/macos_io_consumer/main.cpp",
+      "bytes": 7837,
+      "sha256": "48690969f299159962a23e0fe776a7a5dc778a7649690f6fac60f90faa07a16a"
+    },
+    {
       "path": "tests/macos_native_ui_tests.mm",
       "bytes": 9597,
       "sha256": "010ed595ea44c89b390ae085176def156690ac7374030d5d4fc624d5a5e1bc4e"
@@ -3150,8 +3185,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 11989,
-      "sha256": "85803afe55fced4c3fb6fc7fae8c7e4139706a7e37a751b351219a30d05ffe95"
+      "bytes": 12370,
+      "sha256": "13109e5c3f2ef59cfcf7d197fd22dc00b76bd8ee7da3a146dc5085098fd84891"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3810,8 +3845,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 23823,
-      "sha256": "59f015d908b4b12a9e8cd6d73970847b815983a8bb19e73c021c2b13c6eeeb81"
+      "bytes": 24023,
+      "sha256": "57a914639df89aa716eb4d505c1afa0edd781c4afe94e19e4775bb5b831b13a8"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
