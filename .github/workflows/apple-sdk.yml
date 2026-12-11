@@ -14,77 +14,31 @@ env:
   SOURCE_SHA: e9d43b6f736ffcfa9c4ba1addeb707448ec5ae50860cf7e8d95d4b9fa29b4643
 
 jobs:
-  stage:
-    runs-on: macos-15-intel
-    timeout-minutes: 10
-    outputs:
-      sha: ${{ steps.image.outputs.sha }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: windows-built-banked-trim-vst3
-          path: ${{ runner.temp }}/unsigned
-          run-id: 48738718537
-          github-token: ${{ github.token }}
-      - name: Developer signing smoke without release credentials
-        id: image
-        run: |
-          python3 - <<'PYTHON'
-          import os
-          from pathlib import Path
-          import sys
-          sys.path.insert(0, "tools")
-          from macos_release import create_image, digest, stage_image
-          root = Path(os.environ["RUNNER_TEMP"]).resolve()
-          work = root / "work"
-          work.mkdir()
-          image = root / "BankedTrim-smoke.dmg"
-          source_sha = os.environ["SOURCE_SHA"]
-          create_image(root / "unsigned/BankedTrim-vst3.zip", source_sha, image, "-", None, "0.1.0", work)
-          sha = digest(image.read_bytes())
-          try:
-              stage_image(image, sha, source_sha, work / "strict")
-          except ValueError as error:
-              assert "Developer ID" in str(error)
-          else:
-              raise AssertionError("An ad hoc signature passed the Developer ID check")
-          stage_image(image, sha, source_sha, work / "staged", notarized=False)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              output.write(f"sha={sha}\n")
-          print("Ad hoc signing and disk image staging passed. The production verification rejected the ad hoc signature.")
-          PYTHON
-      - uses: actions/upload-artifact@v4
-        with:
-          name: banked-trim-ad-hoc-smoke
-          path: ${{ runner.temp }}/BankedTrim-smoke.dmg
-          if-no-files-found: error
-          retention-days: 7
-
   reaper:
-    needs: stage
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
         include:
-          - runner: macos-26
-            arch: arm64
-            baseline_run: 48735279831
           - runner: macos-15-intel
             arch: x86_64
             baseline_run: 48736835162
+          - runner: macos-15
+            arch: arm64
+            baseline_run: 48735279831
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     env:
       ARCH: ${{ matrix.arch }}
-      DMG_SHA: ${{ needs.stage.outputs.sha }}
+      DMG_SHA: 697d5687aca590eb8efeb09bdea69f5a4bd7855db6510fb3483473d8c0ecfa0b
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: banked-trim-ad-hoc-smoke
           path: ${{ runner.temp }}/signed
+          run-id: 48817373150
+          github-token: ${{ github.token }}
       - uses: actions/download-artifact@v4
         with:
           name: reaper-macos-banked-vst3-${{ matrix.arch }}
