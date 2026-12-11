@@ -323,6 +323,8 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
         if digest(thin.read_bytes()) != slice_sha:
             raise ValueError(f"The packaged {arch} slice differs from the build receipt")
         thin.unlink()
+    elif receipt["module_sha256"] != slice_sha:
+        raise ValueError("The thin executable differs from the slice digest")
 
     profile = run / "profile/reaper.ini"
     profile.parent.mkdir()
@@ -353,7 +355,10 @@ def qualify_macos(reaper, package, expected_sha, run, automation, profile_source
     if ids != [receipt["plugin_id"]] or result["artifact_sha256"] != receipt["module_sha256"]:
         raise ValueError("REAPER saved the wrong CLAP ID or the plug-in bytes changed")
     report = dict(result, architecture=arch, plugin_id=ids[0], artifact_zip_sha256=expected_sha.lower(),
-                  slice_sha256=slice_sha)
+                  slice_sha256=slice_sha, runtime=sys.platform, sample_rate_hz=RATE, gain_db=GAIN_DB,
+                  max_peak_error=MAX_ERROR, formats={"clap": result})
+    if automation:
+        report.update(automation_steps=AUTOMATION_STEPS, automation_guard_frames=GUARD_FRAMES)
     (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
 
 

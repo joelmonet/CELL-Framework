@@ -7,50 +7,7 @@ defaults:
   run:
     shell: bash
 jobs:
-  ingress:
-    name: Receive exact Linux artifacts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Accept a one-time encrypted transfer into the unpublished draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          stage="$RUNNER_TEMP/cell-ingress"
-          mkdir -m 700 "$stage"
-          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$stage/receiver.pem"
-          openssl pkey -in "$stage/receiver.pem" -pubout -out "$stage/public.pem"
-          gh release edit codex-reaper-qualification-staging --repo "$GITHUB_REPOSITORY" \
-            --notes-file "$stage/public.pem"
-          ref="refs/heads/codex/reaper-transport-$GITHUB_RUN_ID"
-          for attempt in $(seq 50); do
-            if git fetch --no-tags --depth=1 origin "$ref" 2>"$stage/fetch-error.txt"; then break; fi
-            if [[ "$attempt" == 50 ]]; then cat "$stage/fetch-error.txt"; exit 1; fi
-            sleep 8
-          done
-          git show FETCH_HEAD:wrapped-key.bin > "$stage/wrapped-key.bin"
-          git show FETCH_HEAD:payload.bin > "$stage/payload.bin"
-          openssl pkeyutl -decrypt -inkey "$stage/receiver.pem" -in "$stage/wrapped-key.bin" \
-            -out "$stage/passphrase" -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256
-          openssl enc -d -aes-256-cbc -pbkdf2 -pass "file:$stage/passphrase" \
-            -in "$stage/payload.bin" -out "$stage/payload.zip"
-          cd "$stage"
-          for file in CellGain-macos.zip BankedTrim-macos.zip r39-banked-baselines.zip; do
-            unzip -p payload.zip "$file" > "$file"
-          done
-          printf '%s  %s\n' \
-            2c32b984d3076c97d722458b7a35dff567dd49a0e3406332813142f332cf113d CellGain-macos.zip \
-            f6e99593c2f66056028aec8c938dec2a1a4304f0a487cc9bb4612d748870b7e2 BankedTrim-macos.zip \
-            295d8da0080abe13519c065ca7929030ea3f334260851502344c5af645662a3a r39-banked-baselines.zip | shasum -a 256 -c
-          gh release upload codex-reaper-qualification-staging --repo "$GITHUB_REPOSITORY" \
-            CellGain-macos.zip BankedTrim-macos.zip r39-banked-baselines.zip
   qualify:
-    needs: ingress
     name: REAPER and r39 upgrade on macOS (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -87,7 +44,8 @@ jobs:
           )
           curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_universal.dmg -o "$RUNNER_TEMP/reaper.dmg"
           printf '%s  %s\n' 259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
-          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
+          # Use the official REAPER evaluation on this disposable runner.
+          printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
           ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
           hdiutil detach "$RUNNER_TEMP/reaper-image"
           sw_vers | tee "$RUNNER_TEMP/report/macos.txt"
