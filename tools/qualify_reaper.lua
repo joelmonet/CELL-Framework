@@ -22,10 +22,17 @@ local banked_preset = os.getenv("CELL_REAPER_BANKED_PRESET")
 
 local function check_loaded_module()
     if not expected_module then return end
-    local listing = assert(io.popen('/usr/sbin/lsof -a -p "$PPID" -d txt -Fn 2>/dev/null', "r"))
+    local linux = reaper.GetOS():find("Linux") ~= nil
+    local listing
+    if linux then
+        listing = assert(io.open("/proc/self/maps", "r"))
+    else
+        listing = assert(io.popen('/usr/sbin/lsof -a -p "$PPID" -d txt -Fn 2>/dev/null', "r"))
+    end
     local loaded = false
     for line in listing:lines() do
-        if line == "n" .. expected_module then loaded = true end
+        local path = linux and line:match(" (/.+)$") or line:match("^n(.+)$")
+        if path == expected_module then loaded = true end
     end
     listing:close()
     assert(loaded, "REAPER did not map the plug-in executable from " .. expected_module)

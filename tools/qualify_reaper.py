@@ -317,6 +317,36 @@ def qualify(reaper, build, run, wine=None, import_run=None, automation=False):
         raise ValueError(f"REAPER qualification failed. See {report_path}")
 
 
+def qualify_linux_vst3(reaper, bundle, processor_uid, run, automation, reopen_cycles=1):
+    """Exercise the supplied Cell Gain VST3 in a native Linux REAPER process."""
+    script = Path(__file__).resolve().with_suffix(".lua")
+    module = bundle / "Contents" / f"{platform.machine()}-linux" / f"{bundle.stem}.so"
+    if bundle.suffix != ".vst3" or not module.is_file() or not reaper.is_file():
+        raise ValueError("Supply native REAPER and a Cell Gain VST3 bundle for this Linux architecture")
+    before = hashlib.sha256(module.read_bytes()).hexdigest()
+    run.mkdir(parents=True)
+    staged = Path(shutil.copytree(bundle, run / "vst3" / bundle.name)) / module.relative_to(bundle)
+    profile = run / "reaper.ini"
+    profile.write_text(f"[REAPER]\nlinux_audio_mode=2\nlinux_audio_srate={RATE}\nvstpath={staged.parents[3]}\n",
+                       encoding="utf-8")
+    executable = [str(reaper), "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", str(profile)]
+    env = dict(os.environ, CELL_REAPER_RUN=str(run), CELL_REAPER_RATE=str(RATE),
+               CELL_REAPER_DURATION=str(FRAMES / RATE), CELL_REAPER_GAIN_DB=str(GAIN_DB),
+               CELL_REAPER_PLUGIN_MODULE=str(staged), CELL_REAPER_AUTOMATION=(
+                   ",".join(f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else ""))
+    stimulus = stage_stimulus(run / "input.wav")
+    project = run / "vst3.rpp"
+    result = qualify_format("vst3", staged, executable, env, run, stimulus,
+                            map_host_paths(None, (project, script)), script, None, automation,
+                            reopen_cycles=reopen_cycles)
+    ids = saved_plugin_ids("vst3", project.read_text(encoding="utf-8"))
+    if ids != [processor_uid.upper()] or result["artifact_sha256"] != before:
+        raise ValueError("REAPER saved the wrong VST3 processor UID or the staged bytes changed")
+    report = dict(result, architecture=platform.machine(), processor_uid=ids[0],
+                  sample_rate_hz=RATE, max_peak_error=MAX_ERROR, runtime=sys.platform)
+    (run / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
 def saved_plugin_ids(format_name, project):
     if format_name == "clap":
         return re.findall(r'^\s*<CLAP "[^"]*" (\S+)', project, re.MULTILINE)
@@ -468,6 +498,7 @@ def main():
     parser.add_argument("--wine", type=Path, help="Wine loader for running Windows REAPER on Linux")
     artifacts = parser.add_mutually_exclusive_group(required=True)
     artifacts.add_argument("--build-dir", type=Path, help="Cell SDK Release build with the gain examples")
+    artifacts.add_argument("--linux-vst3", type=Path, help="Qualify a native Linux Cell Gain VST3 bundle")
     artifacts.add_argument("--macos-package", type=Path, help="Load the exact headless macOS package")
     artifacts.add_argument("--macos-dmg", type=Path, help="Load a verified, notarized macOS distribution image")
     artifacts.add_argument("--macos-vst3-baseline", type=Path, help="Save a reference session with a native VST3 build")
@@ -483,10 +514,21 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.reopen_cycles <= 25:
         parser.error("--reopen-cycles must be between 1 and 25")
-    if args.reopen_cycles != 1 and not (args.macos_package or args.macos_dmg):
-        parser.error("--reopen-cycles requires a macOS package")
+    if args.reopen_cycles != 1 and not (args.linux_vst3 or args.macos_package or args.macos_dmg):
+        parser.error("--reopen-cycles requires a native VST3 bundle or a macOS package")
     if args.source_zip_sha256 and not args.macos_dmg:
         parser.error("--source-zip-sha256 belongs to --macos-dmg")
+    if args.linux_vst3:
+        if (not sys.platform.startswith("linux") or not os.environ.get("DISPLAY") or args.wine
+                or args.sha256 or args.import_run or args.banked or args.macos_profile
+                or not re.fullmatch(r"[A-Fa-f0-9]{32}", args.processor_uid or "")):
+            parser.error("--linux-vst3 requires native Linux, an X11 display and --processor-uid")
+        try:
+            qualify_linux_vst3(args.reaper.resolve(), args.linux_vst3.resolve(), args.processor_uid,
+                              args.output_dir.resolve(), args.automation, args.reopen_cycles)
+        except (OSError, ValueError, wave.Error, subprocess.CalledProcessError) as error:
+            parser.exit(1, f"{error}\n")
+        return
     if args.macos_dmg:
         if (sys.platform != "darwin" or not args.sha256 or not args.import_run or not args.banked or args.wine
                 or args.processor_uid or not re.fullmatch(r"[a-fA-F0-9]{64}", args.source_zip_sha256 or "")):
