@@ -4,7 +4,7 @@ from contextlib import nullcontext
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import plistlib
 import re
 import shutil
@@ -61,6 +61,55 @@ def runtimes(zig):
         if not path.is_file():
             raise ValueError(f"Missing Zig C++ runtime notice: {path}")
     return files
+
+
+def verify_package_sha(package, expected):
+    if not re.fullmatch(r"[a-fA-F0-9]{64}", expected):
+        raise ValueError("Supply the 64-digit SHA-256 of the macOS package")
+    with package.open("rb") as source:
+        checksum = hashlib.sha256()
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            checksum.update(chunk)
+    actual = checksum.hexdigest()
+    if actual != expected.lower():
+        raise ValueError("Package SHA-256 differs from the expected digest")
+    return actual
+
+
+def extract_package(package, expected_sha, staging):
+    verify_package_sha(package, expected_sha)
+    with zipfile.ZipFile(package) as archive:
+        names = archive.namelist()
+        if len(set(names)) != len(names) or any(
+                PurePosixPath(name).is_absolute() or ".." in PurePosixPath(name).parts or "\\" in name
+                for name in names):
+            raise ValueError("Unsafe member path in the macOS package")
+        receipt = json.loads(archive.read("cell-macos-build.json"))
+        if receipt.get("schema") != "cell.macos-build.v1":
+            raise ValueError("Expected a Cell macOS build receipt")
+        archive.extractall(staging)
+    return receipt
+
+
+def packaged_module(staging, receipt):
+    module_path = PurePosixPath(receipt["module"])
+    if (module_path.is_absolute() or len(module_path.parts) != 4 or ".." in module_path.parts
+            or module_path.parts[1:3] != ("Contents", "MacOS") or "\\" in str(module_path)):
+        raise ValueError("Build receipt does not identify a packaged plug-in executable")
+    bundle = staging / module_path.parts[0]
+    format_name = receipt.get("format")
+    if format_name not in {"clap", "vst3"} or bundle.suffix != f".{format_name}":
+        raise ValueError("Bundle extension differs from the build receipt")
+    module = staging / module_path
+    info = bundle / "Contents/Info.plist"
+    if (not module.is_file() or not info.is_file() or module.resolve() != module or info.resolve() != info):
+        raise ValueError("Expected the packaged module and Info.plist without symlinks")
+    with info.open("rb") as stream:
+        fields = plistlib.load(stream)
+    if (fields.get("CFBundleExecutable") != module.name or fields.get("CFBundleIdentifier") != receipt["plugin_id"]
+            or digest(module.read_bytes()) != receipt["module_sha256"]):
+        raise ValueError("Packaged plug-in name, identity or executable differs from the build receipt")
+    return bundle, module
 
 
 def thin_header(payload, arch, file_types):
