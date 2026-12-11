@@ -155,6 +155,17 @@ if not ok then
     return
 end
 
+local function save_with_automation()
+    if #steps > 0 then write_gain_envelope(track, fx) end
+    return save_project(name)
+end
+
+-- The isolated Mac profile runs with Core Audio inputs and outputs disabled.
+if os.getenv("CELL_REAPER_OFFLINE_SETUP") == "1" then
+    finish(xpcall(save_with_automation, debug.traceback))
+    return
+end
+
 -- Let REAPER deliver the host edit to the processor before saving its state.
 reaper.OnPlayButton()
 local deadline = reaper.time_precise() + 3
@@ -164,10 +175,7 @@ local function wait_for_gain()
     if position >= 0.1 and math.abs(observed - gain_db) < 0.005 then
         reaper.OnStopButton()
         reaper.defer(function()
-            finish(xpcall(function()
-                if #steps > 0 then write_gain_envelope(track, fx) end
-                return save_project(name)
-            end, debug.traceback))
+            finish(xpcall(save_with_automation, debug.traceback))
         end)
     elseif reaper.time_precise() < deadline then
         reaper.defer(wait_for_gain)

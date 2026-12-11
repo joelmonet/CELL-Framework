@@ -15,9 +15,11 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - {runner: macos-26, arch: arm64}
+          - {runner: macos-15-intel, arch: x86_64}
     env:
       ARCH: ${{ matrix.arch }}
       GAIN_SHA: 2c32b984d3076c97d722458b7a35dff567dd49a0e3406332813142f332cf113d
@@ -49,66 +51,66 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/reaper-image"
           sw_vers | tee "$RUNNER_TEMP/report/macos.txt"
           system_profiler SPAudioDataType > "$RUNNER_TEMP/report/audio-devices.txt"
-      - name: Inspect the isolated REAPER launch
+      - name: Verify Cell Gain saved automation and render
         if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
         run: |
-          folder="$RUNNER_TEMP/report"
-          mkdir -p "$folder/probe/profile"
-          printf '[audioconfig]\nmode=4\ndummy_srate=48000\n\n[REAPER]\n' > "$folder/probe/profile/reaper.ini"
-          cat > "$folder/probe/start.lua" <<'LUA'
-          local path = assert(os.getenv("CELL_REAPER_STARTUP_PROBE"))
-          local file = assert(io.open(path, "w"))
-          file:write(reaper.GetAppVersion(), "\n")
-          file:close()
-          reaper.Main_OnCommand(40004, 0)
-          LUA
-          cat > "$folder/probe/windows.swift" <<'SWIFT'
-          import CoreGraphics
-          import Foundation
-          let rows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-          for row in rows where row[kCGWindowOwnerName as String] as? String == "REAPER" {
-              print(row[kCGWindowNumber as String] ?? "?", row[kCGWindowName as String] ?? "(no title)", row[kCGWindowBounds as String] ?? "")
-          }
-          SWIFT
-          CELL_REAPER_STARTUP_PROBE="$folder/probe/ran.txt" /usr/bin/arch "-$ARCH" \
-            "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" -newinst -nosplash -ignoreerrors \
-            -cfgfile "$folder/probe/profile/reaper.ini" -new "$folder/probe/start.lua" > "$folder/probe/launch.log" 2>&1 &
-          pid=$!
-          sleep 8
-          if kill -0 "$pid" 2>/dev/null && [[ ! -f "$folder/probe/ran.txt" ]]; then
-            cat > "$folder/probe/return.swift" <<'SWIFT'
-          import ApplicationServices
-          import Foundation
-          let pid = pid_t(CommandLine.arguments[1])!
-          print("Core Graphics input permission:", CGPreflightPostEventAccess())
-          for pressed in [true, false] {
-              CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: pressed)?.postToPid(pid)
-          }
-          SWIFT
-            swift "$folder/probe/return.swift" "$pid" | tee "$folder/probe/input.txt" || true
-            sleep 5
-          fi
-          if kill -0 "$pid" 2>/dev/null; then
-            swift "$folder/probe/windows.swift" | tee "$folder/probe/windows.txt" || true
-            if /usr/sbin/screencapture -x -t jpg "$folder/probe/window.jpg"; then
-              sips -Z 900 "$folder/probe/window.jpg" >/dev/null
-              printf '%s\n' CELL_WINDOW_IMAGE_START
-              base64 -b 76 -i "$folder/probe/window.jpg"
-              printf '\n%s\n' CELL_WINDOW_IMAGE_END
+          python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
+            --macos-package "$RUNNER_TEMP/packs/CellGain-macos.zip" --sha256 "$GAIN_SHA" \
+            --automation --output-dir "$RUNNER_TEMP/report/gain"
+      - name: Reopen r39 BankedTrim state and automation in REAPER
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          for case in saved-state automation; do
+            python3 tools/qualify_reaper.py --reaper "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" \
+              --macos-package "$RUNNER_TEMP/packs/BankedTrim-macos.zip" --sha256 "$BANKED_SHA" \
+              --import-run "$RUNNER_TEMP/packs/baseline/$case" --output-dir "$RUNNER_TEMP/report/$case"
+          done
+      - uses: actions/checkout@v4
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
+      - name: Verify BankedTrim ABI, SysEx and released preset/state captures
+        if: ${{ !cancelled() && steps.stage.outcome == 'success' }}
+        run: |
+          cmake -S framework -B "$RUNNER_TEMP/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES="$ARCH" -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            "-DCELL_FAST_FLOAT_INCLUDE_DIR=$PWD/ci-fast-float/include"
+          cmake --build "$RUNNER_TEMP/build" --target cell-release-clap --parallel 4
+          xcrun --sdk macosx clang++ -std=c++20 -arch "$ARCH" -mmacosx-version-min=15.0 \
+            -Iinclude -Ithird_party/clap/include -Isrc/formats examples/sdk_banked/clap_check.cpp \
+            "$RUNNER_TEMP/build/libcell_core.a" -o "$RUNNER_TEMP/banked-check"
+          unzip -q "$RUNNER_TEMP/packs/BankedTrim-macos.zip" -d "$RUNNER_TEMP/banked"
+          bundle="$RUNNER_TEMP/banked/BankedTrim.clap"
+          binary="$bundle/Contents/MacOS/BankedTrim"
+          expected=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["module_sha256"])' "$RUNNER_TEMP/banked/cell-macos-build.json")
+          printf '%s  %s\n' "$expected" "$binary" | shasum -a 256 -c
+          chmod u+x "$binary"
+          "$RUNNER_TEMP/banked-check" "$binary" "$bundle"
+          "$RUNNER_TEMP/build/cell-release-clap" verify "$binary" "$bundle" \
+            "$RUNNER_TEMP/packs/baseline/abi" "$RUNNER_TEMP/report/banked-abi.json"
+          printf '%s  %s\n' "$expected" "$binary" | shasum -a 256 -c
+      - name: Collect qualification diagnostics
+        if: always()
+        run: |
+          for run in gain saved-state automation; do
+            folder="$RUNNER_TEMP/report/$run"
+            if [ -d "$folder" ]; then
+              find "$folder" -maxdepth 1 \( -name '*.log' -o -name '*.txt' \) -print -exec tail -n 45 {} \;
             fi
-            kill "$pid"
-          fi
-          wait "$pid" || true
-          if [[ -f "$folder/probe/ran.txt" ]]; then cat "$folder/probe/ran.txt"; fi
-          cat "$folder/probe/profile/reaper.ini"
-          cat "$folder/probe/launch.log"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: reaper-startup-diagnostics
+          name: reaper-macos-${{ matrix.arch }}
           path: |
-            ${{ runner.temp }}/report/probe/*.txt
-            ${{ runner.temp }}/report/probe/*.log
-            ${{ runner.temp }}/report/probe/*.jpg
-            ${{ runner.temp }}/report/probe/profile/reaper.ini
-          retention-days: 5
+            ${{ runner.temp }}/report/*.json
+            ${{ runner.temp }}/report/*.txt
+            ${{ runner.temp }}/report/*/*.json
+            ${{ runner.temp }}/report/*/*.txt
+            ${{ runner.temp }}/report/*/*.rpp
+            ${{ runner.temp }}/report/*/*.wav
+            ${{ runner.temp }}/report/*/*.log
+          retention-days: 14
