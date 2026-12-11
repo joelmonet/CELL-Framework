@@ -2,7 +2,7 @@
 // Runtime test for a macOS executable cross-linked with libSystem alone.
 #include <dlfcn.h>
 #include <objc/runtime.h>
-#include <cstdio>
+#include <stdio.h>
 
 namespace {
 template <class Function>
@@ -11,7 +11,7 @@ Function resolve(void* library, const char* symbol) {
 }
 
 int fail(const char* message) {
-    std::fprintf(stderr, "%s\n", message);
+    fprintf(stderr, "%s\n", message);
     return 1;
 }
 
@@ -20,11 +20,11 @@ void action(id, SEL) {}
 void checkFramework(const char* framework, const char* path, const char* symbol) {
     void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!library) {
-        std::printf("%s: could not load: %s\n", framework, dlerror());
+        printf("%s: could not load: %s\n", framework, dlerror());
         return;
     }
     const bool found = dlsym(library, symbol) != nullptr;
-    std::printf("%s: %s %s\n", framework, symbol, found ? "resolved" : "missing");
+    printf("%s: %s %s\n", framework, symbol, found ? "resolved" : "missing");
 }
 } // namespace
 
@@ -64,7 +64,7 @@ int main() {
     if (!added || duplicate)
         return fail("Objective-C method installation returned an unexpected result");
 
-    std::puts("PASS: Objective-C loader resolved symbols, looked up NSObject, registered a selector, and installed a method.");
+    puts("PASS: Objective-C loader resolved symbols, looked up NSObject, registered a selector, and installed a method.");
     checkFramework("CoreFoundation", "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
                    "CFDataCreate");
     checkFramework("CoreAudio", "/System/Library/Frameworks/CoreAudio.framework/CoreAudio",
