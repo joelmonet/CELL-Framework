@@ -73,8 +73,7 @@ jobs:
             fi
             launcher=$!
             sleep 12
-            printf 'Launcher %s status
-' "$method"
+            printf 'Launcher %s status\n' "$method"
             ps -axo pid,ppid,stat,args | grep -F "$bin" | head -5 || true
             if [[ -f "$testdir/ran.txt" ]]; then cat "$testdir/ran.txt"; fi
             if kill -0 "$launcher" 2>/dev/null; then
