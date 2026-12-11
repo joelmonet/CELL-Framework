@@ -54,7 +54,7 @@ jobs:
         run: |
           folder="$RUNNER_TEMP/report"
           mkdir -p "$folder/probe/profile"
-          printf '[REAPER]\n' > "$folder/probe/profile/reaper.ini"
+          printf '[audioconfig]\nmode=4\ndummy_srate=48000\n\n[REAPER]\n' > "$folder/probe/profile/reaper.ini"
           cat > "$folder/probe/start.lua" <<'LUA'
           local path = assert(os.getenv("CELL_REAPER_STARTUP_PROBE"))
           local file = assert(io.open(path, "w"))
@@ -74,7 +74,20 @@ jobs:
             "$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" -newinst -nosplash -ignoreerrors \
             -cfgfile "$folder/probe/profile/reaper.ini" -new "$folder/probe/start.lua" > "$folder/probe/launch.log" 2>&1 &
           pid=$!
-          sleep 12
+          sleep 8
+          if kill -0 "$pid" 2>/dev/null && [[ ! -f "$folder/probe/ran.txt" ]]; then
+            cat > "$folder/probe/return.swift" <<'SWIFT'
+          import ApplicationServices
+          import Foundation
+          let pid = pid_t(CommandLine.arguments[1])!
+          print("Core Graphics input permission:", CGPreflightPostEventAccess())
+          for pressed in [true, false] {
+              CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: pressed)?.postToPid(pid)
+          }
+          SWIFT
+            swift "$folder/probe/return.swift" "$pid" | tee "$folder/probe/input.txt" || true
+            sleep 5
+          fi
           if kill -0 "$pid" 2>/dev/null; then
             swift "$folder/probe/windows.swift" | tee "$folder/probe/windows.txt" || true
             if /usr/sbin/screencapture -x -t jpg "$folder/probe/window.jpg"; then
@@ -87,11 +100,15 @@ jobs:
           fi
           wait "$pid" || true
           if [[ -f "$folder/probe/ran.txt" ]]; then cat "$folder/probe/ran.txt"; fi
-          ls -l "$folder/probe/profile"
+          cat "$folder/probe/profile/reaper.ini"
           cat "$folder/probe/launch.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: reaper-startup-diagnostics
-          path: ${{ runner.temp }}/report/probe
+          path: |
+            ${{ runner.temp }}/report/probe/*.txt
+            ${{ runner.temp }}/report/probe/*.log
+            ${{ runner.temp }}/report/probe/*.jpg
+            ${{ runner.temp }}/report/probe/profile/reaper.ini
           retention-days: 5
