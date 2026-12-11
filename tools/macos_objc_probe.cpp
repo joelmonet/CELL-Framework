@@ -3,8 +3,30 @@
 #include <dlfcn.h>
 #include <objc/runtime.h>
 #include <stdio.h>
+#include <string.h>
+
+#if defined(CELL_VERIFY_XCODE_TYPES)
+#include <CoreFoundation/CFData.h>
+#include <type_traits>
+#endif
+
+struct __CFAllocator;
+struct __CFData;
 
 namespace {
+// This small public C ABI is checked against the selected Xcode declarations.
+using CreateData = const __CFData* (*)(const __CFAllocator*, const unsigned char*, long);
+using DataLength = long (*)(const __CFData*);
+using DataBytes = const unsigned char* (*)(const __CFData*);
+using ReleaseObject = void (*)(const void*);
+
+#if defined(CELL_VERIFY_XCODE_TYPES)
+static_assert(std::is_same_v<CreateData, decltype(&CFDataCreate)>);
+static_assert(std::is_same_v<DataLength, decltype(&CFDataGetLength)>);
+static_assert(std::is_same_v<DataBytes, decltype(&CFDataGetBytePtr)>);
+static_assert(std::is_same_v<ReleaseObject, decltype(&CFRelease)>);
+#endif
+
 template <class Function>
 Function resolve(void* library, const char* symbol) {
     return reinterpret_cast<Function>(dlsym(library, symbol));
@@ -16,6 +38,29 @@ int fail(const char* message) {
 }
 
 void action(id, SEL) {}
+
+bool checkCoreFoundation() {
+    void* library = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+                           RTLD_NOW | RTLD_LOCAL);
+    if (!library)
+        return false;
+
+    const auto create = resolve<CreateData>(library, "CFDataCreate");
+    const auto length = resolve<DataLength>(library, "CFDataGetLength");
+    const auto bytes = resolve<DataBytes>(library, "CFDataGetBytePtr");
+    const auto release = resolve<ReleaseObject>(library, "CFRelease");
+    if (!create || !length || !bytes || !release)
+        return false;
+
+    constexpr unsigned char input[]{0, 0x5e, 0xff, 0x17};
+    const auto data = create(nullptr, input, sizeof(input));
+    if (!data)
+        return false;
+    const auto copied = bytes(data);
+    const bool equal = length(data) == sizeof(input) && copied && memcmp(copied, input, sizeof(input)) == 0;
+    release(data);
+    return equal;
+}
 
 void checkFramework(const char* framework, const char* path, const char* symbol) {
     void* library = dlopen(path, RTLD_NOW | RTLD_LOCAL);
@@ -65,8 +110,9 @@ int main() {
         return fail("Objective-C method installation returned an unexpected result");
 
     puts("PASS: Objective-C loader resolved symbols, looked up NSObject, registered a selector, and installed a method.");
-    checkFramework("CoreFoundation", "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
-                   "CFDataCreate");
+    if (!checkCoreFoundation())
+        return fail("Could not round-trip data through the dynamically loaded Core Foundation API");
+    puts("PASS: Core Foundation created, read back, and released an exact binary payload.");
     checkFramework("CoreAudio", "/System/Library/Frameworks/CoreAudio.framework/CoreAudio",
                    "AudioObjectGetPropertyData");
     checkFramework("AudioToolbox", "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",

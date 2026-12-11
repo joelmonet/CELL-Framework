@@ -73,6 +73,12 @@ jobs:
           xcrun --sdk macosx --show-sdk-version
           python3 tools/audit_macos_sdk.py --compiler xcode --arch "$ARCH" \
             --compare "$report/zig.json" --report "$report/xcode.json" | tee "$report/comparison.txt"
+      - name: Verify the Core Foundation function types against Xcode
+        run: |
+          xcrun --sdk macosx clang++ -arch "$ARCH" -std=c++20 -mmacosx-version-min=15.0 \
+            -DCELL_VERIFY_XCODE_TYPES -fsyntax-only tools/macos_objc_probe.cpp
+          printf '%s\n' "PASS: All four Core Foundation function signatures match Xcode." |
+            tee "$RUNNER_TEMP/probes/$ARCH/core-foundation-abi.txt"
       - name: Run the unchanged Linux-built Objective-C loader
         run: |
           cd "$RUNNER_TEMP/probes/$ARCH"
