@@ -3,8 +3,52 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    shell: bash
 jobs:
-  inspect:
+  cross:
+    name: Linux cross-build (${{ matrix.arch }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build SDK and installed consumer
+        run: |
+          curl -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o "$RUNNER_TEMP/zig.tar.xz"
+          printf '%s  %s\n' 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 "$RUNNER_TEMP/zig.tar.xz" | sha256sum -c
+          tar -xf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP"
+          args=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+            "-DCMAKE_TOOLCHAIN_FILE=$PWD/framework/cmake/toolchains/macos-zig.cmake"
+            "-DCELL_ZIG_EXECUTABLE=$RUNNER_TEMP/zig-x86_64-linux-0.15.2/zig" "-DCELL_MACOS_ARCH=$ARCH")
+          cmake -S framework -B "$RUNNER_TEMP/sdk-build" "${args[@]}" -DCELL_SDK_MACOS_IO=ON \
+            -DCELL_SDK_STATE=OFF -DCELL_SDK_KSP=OFF -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$RUNNER_TEMP/sdk-build" --parallel 4
+          cmake --install "$RUNNER_TEMP/sdk-build" --prefix "$RUNNER_TEMP/sdk"
+          cmake -S tests/macos_io_consumer -B "$RUNNER_TEMP/consumer" "${args[@]}" \
+            "-DCell_DIR=$RUNNER_TEMP/sdk/lib/cmake/Cell"
+          cmake --build "$RUNNER_TEMP/consumer" --parallel 4
+          cd "$RUNNER_TEMP/consumer"
+          sha256sum cell-macos-io-check > binary.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-io-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/consumer/cell-macos-io-check
+            ${{ runner.temp }}/consumer/binary.sha256
+          retention-days: 14
+  native:
+    name: Core Audio and Core MIDI on macOS (${{ matrix.arch }})
+    needs: cross
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -12,13 +56,58 @@ jobs:
           - {runner: macos-26, arch: arm64}
           - {runner: macos-15-intel, arch: x86_64}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 8
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
-      - name: Inspect the native audio endpoints
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-io-${{ matrix.arch }}
+          path: ${{ runner.temp }}/report
+      - name: Check the ABI against the native Xcode SDK
         run: |
-          uname -m
-          system_profiler SPAudioDataType
-          sw_vers
-          xcodebuild -version
+          mkdir -p "$RUNNER_TEMP/report"
+          sw_vers | tee "$RUNNER_TEMP/report/macos.txt"
+          xcodebuild -version | tee "$RUNNER_TEMP/report/xcode.txt"
           xcrun --sdk macosx --show-sdk-version
-          id
+          xcrun --sdk macosx clang++ -arch "$ARCH" -mmacosx-version-min=15.0 -std=c++20 -fblocks \
+            -Iinclude -fsyntax-only tests/macos_io_consumer/abi.cpp
+      - name: Verify and run the unchanged Linux-built executable
+        run: |
+          cd "$RUNNER_TEMP/report"
+          test "$(uname -m)" = "$ARCH"
+          shasum -a 256 -c binary.sha256
+          xcrun lipo cell-macos-io-check -verify_arch "$ARCH"
+          otool -L cell-macos-io-check | tee dependencies.txt
+          test "$(awk 'NR > 1 {print $1}' dependencies.txt)" = /usr/lib/libSystem.B.dylib
+          chmod u+x cell-macos-io-check
+          ./cell-macos-io-check 2>&1 | tee native-io.txt
+          shasum -a 256 -c binary.sha256
+      - name: Install the pinned test-only Core Audio loopback driver
+        run: |
+          pkg="$RUNNER_TEMP/blackhole.pkg"
+          curl -fsSL --retry 3 https://existential.audio/downloads/BlackHole2ch-0.7.1.pkg -o "$pkg"
+          printf '%s  %s\n' 57b540f27a3e29c37e310e01bee0fdfab76733087e47f997ef9dccf851400dcf "$pkg" | shasum -a 256 -c
+          sudo -n installer -pkg "$pkg" -target /
+          sudo -n killall coreaudiod
+          for attempt in $(seq 15); do
+            system_profiler SPAudioDataType > "$RUNNER_TEMP/report/audio-devices.txt"
+            if grep -q 'BlackHole 2ch' "$RUNNER_TEMP/report/audio-devices.txt"; then exit 0; fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/report/audio-devices.txt"
+          exit 1
+      - name: Verify exact stereo playback and capture through Core Audio
+        run: |
+          cd "$RUNNER_TEMP/report"
+          shasum -a 256 -c binary.sha256
+          ./cell-macos-io-check --loopback-uid BlackHole2ch_UID 2>&1 | tee loopback.txt
+          shasum -a 256 -c binary.sha256
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-io-report-${{ matrix.arch }}
+          path: ${{ runner.temp }}/report
+          retention-days: 14
