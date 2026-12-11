@@ -17,8 +17,9 @@ build=$(realpath -m -- "$1")
 output=$(realpath -m -- "$2")
 sdk=$(realpath -- "$3")
 miniaudio=$(realpath -- "$4")
-archive="$output/CellGain-raspios-bookworm-arm64.tar.gz"
-if [[ -e "$archive" ]]; then
+name=CellGain-raspios-bookworm-arm64
+archive="$output/$name.tar.gz"
+if [[ -e "$archive" || -e "$archive.sha256" ]]; then
     echo "Release archive already exists at $archive" >&2
     exit 1
 fi
@@ -32,7 +33,7 @@ cmake --build "$build" --target CellGain_VST3 cell_gain_standalone --parallel "$
 mkdir -p "$output"
 stage=$(mktemp -d "$output/.cell-pi.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
-root="$stage/CellGain-raspios-bookworm-arm64"
+root="$stage/$name"
 mkdir -p "$root/bin" "$root/tools" "$root/licenses"
 bundle="$build/VST3/Release/Cell Gain Example.vst3"
 module="$bundle/Contents/aarch64-linux/Cell Gain Example.so"
@@ -58,6 +59,14 @@ printf '%s' 'com.example.cell.gain/processor' | sha256sum | cut -c1-32 > "$root/
     cd "$root"
     find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
 )
-tar -C "$stage" -czf "$stage/release.tar.gz" "$(basename "$root")"
-ln -- "$stage/release.tar.gz" "$archive"
-(cd "$output" && sha256sum "$(basename "$archive")") | tee "$archive.sha256"
+(
+    cd "$stage"
+    tar -czf "$name.tar.gz" "$name"
+    sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+)
+ln -- "$stage/$name.tar.gz" "$archive"
+if ! ln -- "$stage/$name.tar.gz.sha256" "$archive.sha256"; then
+    rm -- "$archive"
+    exit 1
+fi
+cat "$archive.sha256"

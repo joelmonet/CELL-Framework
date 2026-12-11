@@ -18,6 +18,7 @@ FILES = {
     ".github/workflows/clap-contracts.yml",
     ".github/workflows/windows-sdk.yml",
     ".github/workflows/raspberry-pi-sdk.yml",
+    ".github/workflows/raspberry-pi-os.yml",
     ".github/workflows/session-compatibility.yml",
     "framework/SESSION-COMPATIBILITY.md",
     "tests/session_compatibility/CMakeLists.txt", "tests/session_compatibility/baseline.json",

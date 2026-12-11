@@ -27,6 +27,8 @@ jobs:
   pi-os:
     runs-on: ${{ inputs.build_vm && fromJSON('["self-hosted","Linux","ARM64","cell-pi-build"]') || 'ubuntu-24.04-arm' }}
     timeout-minutes: 25
+    env:
+      PI_IMAGE: cell-pi-os:bookworm-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,30 +49,41 @@ jobs:
       - name: Import verified Raspberry Pi OS Bookworm userland
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP"
+          image_work="$(mktemp -d "$RUNNER_TEMP/pi-image.XXXXXXXX")"
+          cd "$image_work"
+          loop=
+          cleanup() {
+            if mountpoint -q pi-mount; then sudo umount pi-mount || return; fi
+            if [[ -n "$loop" ]]; then sudo losetup -d "$loop" || return; fi
+            rm -rf -- "$image_work"
+          }
+          trap cleanup EXIT
           image=2025-05-13-raspios-bookworm-arm64-lite.img
           curl -fsSL --retry 3 "https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2025-05-13/$image.xz" -o "$image.xz"
           printf '%s  %s\n' 62d025b9bc7ca0e1facfec74ae56ac13978b6745c58177f081d39fbb8041ed45 "$image.xz" | sha256sum -c
           xz -d "$image.xz"
           loop=$(sudo losetup --find --show --read-only --partscan "$image")
           mkdir pi-mount
-          trap 'if mountpoint -q pi-mount; then sudo umount pi-mount; fi; sudo losetup -d "$loop"' EXIT
           sudo udevadm settle
           sudo mount -o ro,noload "${loop}p2" pi-mount
           cat pi-mount/etc/rpi-issue
-          sudo tar --numeric-owner -C pi-mount -cf - . | docker import --platform linux/arm64 - cell-pi-os:bookworm-arm64
+          sudo tar --numeric-owner -C pi-mount -cf - . | docker import --platform linux/arm64 - "$PI_IMAGE"
       - name: Build and test the release in Pi OS userland
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/pi-work" "$RUNNER_TEMP/pi-source"
-          python3 tools/package_framework.py . "$RUNNER_TEMP/pi-work/source.zip"
-          unzip -q "$RUNNER_TEMP/pi-work/source.zip" -d "$RUNNER_TEMP/pi-source"
-          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_linux_aarch64.tar.xz -o "$RUNNER_TEMP/pi-work/reaper.tar.xz"
-          printf '%s  %s\n' 5b33b51db5dac1f74172b449eb765b9778df4dbdcb164d930a947d8cb3476656 "$RUNNER_TEMP/pi-work/reaper.tar.xz" | sha256sum -c
+          PI_WORK="$(mktemp -d "$RUNNER_TEMP/cell-pi-work.XXXXXXXX")"
+          echo "PI_WORK=$PI_WORK" >> "$GITHUB_ENV"
+          mkdir -p "$PI_WORK/work" "$PI_WORK/source"
+          python3 tools/package_framework.py . "$PI_WORK/work/source.zip"
+          unzip -q "$PI_WORK/work/source.zip" -d "$PI_WORK/source"
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_linux_aarch64.tar.xz -o "$PI_WORK/work/reaper.tar.xz"
+          printf '%s  %s\n' 5b33b51db5dac1f74172b449eb765b9778df4dbdcb164d930a947d8cb3476656 "$PI_WORK/work/reaper.tar.xz" | sha256sum -c
           docker run --rm --platform linux/arm64 \
-            -v "$RUNNER_TEMP/pi-source/Cell-Framework:/cell:ro" \
+            -v "$PI_WORK/source/Cell-Framework:/cell:ro" \
             -v "$GITHUB_WORKSPACE/ci-vst3:/vst3:ro" -v "$GITHUB_WORKSPACE/ci-miniaudio:/miniaudio:ro" \
-            -v "$RUNNER_TEMP/pi-work:/work" cell-pi-os:bookworm-arm64 bash -euo pipefail -c '
+            -v "$PI_WORK/work:/work" -e "CELL_PI_UID=$(id -u)" -e "CELL_PI_GID=$(id -g)" \
+            "$PI_IMAGE" bash -euo pipefail -c '
+              trap "chown -R ${CELL_PI_UID}:${CELL_PI_GID} /work" EXIT
               export DEBIAN_FRONTEND=noninteractive
               apt-get update --allow-releaseinfo-change
               apt-get install -y --no-install-recommends build-essential cmake ninja-build libasound2-dev python3 \
@@ -97,19 +110,26 @@ jobs:
         with:
           name: cell-raspios-bookworm-arm64
           path: |
-            ${{ runner.temp }}/pi-work/dist/*.tar.gz
-            ${{ runner.temp }}/pi-work/dist/*.tar.gz.sha256
+            ${{ env.PI_WORK }}/work/dist/*.tar.gz
+            ${{ env.PI_WORK }}/work/dist/*.tar.gz.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && env.PI_WORK != ''
         with:
           name: cell-raspios-bookworm-userland-evidence
           path: |
-            ${{ runner.temp }}/pi-work/reaper-report/*.log
-            ${{ runner.temp }}/pi-work/reaper-report/*.json
-            ${{ runner.temp }}/pi-work/reaper-report/*.txt
-            ${{ runner.temp }}/pi-work/reaper-report/*.rpp
-            ${{ runner.temp }}/pi-work/standalone-virtual.json
+            ${{ env.PI_WORK }}/work/reaper-report/*.log
+            ${{ env.PI_WORK }}/work/reaper-report/*.json
+            ${{ env.PI_WORK }}/work/reaper-report/*.txt
+            ${{ env.PI_WORK }}/work/reaper-report/*.rpp
+            ${{ env.PI_WORK }}/work/standalone-virtual.json
+
+      - name: Remove this run's temporary container image
+        if: always()
+        run: |
+          if docker image inspect "$PI_IMAGE" >/dev/null 2>&1; then
+            docker image rm "$PI_IMAGE"
+          fi
 
   hardware:
     if: inputs.hardware

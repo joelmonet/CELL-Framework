@@ -76,6 +76,8 @@ with tempfile.TemporaryDirectory() as temporary:
                      'src/macos/io_abi.hpp', 'tests/macos_io_consumer/CMakeLists.txt',
                      'tests/macos_io_consumer/main.cpp', 'tests/macos_io_consumer/abi.cpp'):
             assert 'Cell-Framework/' + name in names, 'missing native macOS I/O input: ' + name
+        for name in ('tools/build_raspberry_pi.sh', 'tools/qualify_raspberry_pi.py', 'framework/RASPBERRY-PI.md'):
+            assert 'Cell-Framework/' + name in names, 'missing Raspberry Pi OS release input: ' + name
         assert 'Cell-Framework/tests/compiler_contract_tests.cpp' in names
         assert 'Cell-Framework/include/cell/midi.hpp' in names
         assert 'Cell-Framework/include/cell/midi_tools.hpp' in names
