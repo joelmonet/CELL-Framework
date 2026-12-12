@@ -28,8 +28,10 @@ directory and writes a JSON timing report there.
   bank, automation, parameter identities, and saved plug-in state belong
   to the shared processor. Generate with `--template banked` alone to use the
   editable Designer layout and its hold-to-recall button with a
-  `CELL_SDK_WEBVIEW=ON` install. Both builds expose the same CLAP presets
-  and accept the SysEx messages below.
+  `CELL_SDK_WEBVIEW=ON` install. CLAP is the default. Add `--format vst3`
+  for the VST3 reference with the same presets and SysEx messages. Use
+  `-DCELL_PROJECT_DESIGNER=OFF` when building a native headless baseline.
+  [Headless macOS VST3 qualification](MACOS-CROSS.md#qualify-bankedtrim-vst3)
 - **Instrument** ships an eight-voice sine synth with velocity, short attack
   and release, and channel-scoped MIDI note off and panic. Its smoke test
   compares overlapping notes with their isolated renders.
@@ -251,7 +253,9 @@ credentials. [Android SDK and toolchain setup](ANDROID.md#run-a-designer-layout-
 
 Use `cell release` to compare a candidate with the previous build or a
 saved baseline. Each starter ships a fixture for identity, automation,
-presets, referenced assets, and offline audio. [Release compatibility guide](SESSION-COMPATIBILITY.md#release-checks-for-generated-projects)
+presets, referenced assets, and offline audio. Banked VST3 projects can
+qualify the shipping bundle with `cell release --format vst3`.
+[Release compatibility guide](SESSION-COMPATIBILITY.md#release-checks-for-generated-projects)
 
 ## Check a project with Cell Doctor
 

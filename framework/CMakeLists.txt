@@ -3,6 +3,10 @@ project(CellFramework VERSION 0.2.0 LANGUAGES CXX)
 
 # This entry point is deliberately independent of the Sound Cell lab project.
 # It does not configure, fetch or link any product or instrument engine.
+if(CELL_MACOS_ZIG)
+    # A reused build directory may still load the old standalone ranlib path.
+    set(CMAKE_RANLIB "")
+endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)
@@ -15,6 +19,7 @@ option(CELL_SDK_AUV3_EXAMPLE "Build the Apple AUv3 reference effect and its cont
 option(CELL_SDK_TESTS "Build framework contract/header checks" OFF)
 option(CELL_SDK_REAPER_SESSION_LINK "Build the optional REAPER JSFX Session Link extension" OFF)
 option(CELL_SDK_AUDIO_DEVICE "Build optional device I/O using a supplied miniaudio header" OFF)
+option(CELL_SDK_MACOS_IO "Build the narrow native macOS audio and MIDI adapters" OFF)
 option(CELL_SDK_NETWORK_AUTH "Build authenticated UDP audio sessions with OpenSSL Crypto" OFF)
 option(CELL_SDK_KSP "Build the independent bounded KSP language runtime" ON)
 option(CELL_SDK_ARA_SOURCE "Build direct ARA source access using a separately supplied ARA SDK" OFF)
@@ -176,6 +181,18 @@ if(CELL_SDK_ARA_SOURCE)
         $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
     target_link_libraries(cell_ara_source PRIVATE Threads::Threads)
     list(APPEND CELL_SDK_EXPORTS cell_ara_source)
+endif()
+if(CELL_SDK_MACOS_IO)
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        message(FATAL_ERROR "CELL_SDK_MACOS_IO requires a macOS target")
+    endif()
+    add_library(cell_macos_io STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/macos/core_audio.cpp"
+        "${CELL_FRAMEWORK_SOURCE_ROOT}/src/macos/core_midi.cpp")
+    add_library(Cell::MacOSIO ALIAS cell_macos_io)
+    set_target_properties(cell_macos_io PROPERTIES EXPORT_NAME MacOSIO POSITION_INDEPENDENT_CODE ON)
+    target_compile_options(cell_macos_io PRIVATE -fblocks)
+    target_link_libraries(cell_macos_io PUBLIC cell_core)
+    list(APPEND CELL_SDK_EXPORTS cell_macos_io)
 endif()
 if(CELL_SDK_AUDIO_DEVICE)
     include("${CELL_FRAMEWORK_SOURCE_ROOT}/cmake/CellAudioDevice.cmake")
@@ -439,6 +456,8 @@ if(CELL_SDK_TESTS)
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_project_generator.py")
             add_test(NAME cell_doctor COMMAND "${Python3_EXECUTABLE}"
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_cell_doctor.py")
+            add_test(NAME cell_reaper_render COMMAND "${Python3_EXECUTABLE}" -B
+                "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_reaper_qualification.py")
             add_test(NAME cell_jsfx_imports COMMAND "${Python3_EXECUTABLE}" -B
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_embed_jsfx.py")
         endif()
@@ -970,6 +989,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-zig.cmake"
+    DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
+install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/vst3-macos"
     DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
@@ -1000,6 +1022,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/audio_effect.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/ladspa.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/reaper_project.hpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/release_vst3.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/allocation_watch.hpp"
     DESTINATION "${CELL_SDK_ADAPTER_DIR}")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/LICENSE" "${CMAKE_CURRENT_LIST_DIR}/THIRD_PARTY_NOTICES.md"
@@ -1040,7 +1063,8 @@ file(RELATIVE_PATH CELL_CLI_TEMPLATE_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${
 file(RELATIVE_PATH CELL_CLI_SDK_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_PREFIX}")
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_release.py"
     "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" COPYONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_macos.py"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.py" "${CMAKE_CURRENT_BINARY_DIR}/cell.py" @ONLY)
 if(WIN32)
     install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/cell.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.cmd"
@@ -1091,6 +1115,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_instrument/processor.c
     DESTINATION "${CELL_CLI_TEMPLATE_DIR}/instrument")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/clap_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/vst3_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_editor.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/layout.json"

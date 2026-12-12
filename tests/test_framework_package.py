@@ -65,6 +65,19 @@ with tempfile.TemporaryDirectory() as temporary:
         for name in ('framework/cmake/toolchains/macos.cmake', 'framework/VST2-EXPERIMENTAL.md',
                      'src/formats/vst2_abi.hpp', 'tests/vst2_host.cpp'):
             assert 'Cell-Framework/'+name in names
+        for name in ('framework/cmake/toolchains/macos-zig.cmake', 'framework/MACOS-CROSS.md',
+                     'tools/cell_macos.py', 'tools/audit_macos_sdk.py', 'tools/macos_objc_probe.cpp',
+                     'tools/macos_release.py', 'tools/reaper_ci_dialogs.swift'):
+            assert 'Cell-Framework/' + name in names, 'missing macOS cross-build input: ' + name
+        for name in ('CellVst3MacOS.cmake', 'CoreFoundation.tbd', 'CoreFoundation/CoreFoundation.h',
+                     'CoreFoundation/CFString.h', 'CoreFoundation/CFStringEncodingExt.h'):
+            assert 'Cell-Framework/framework/cmake/toolchains/vst3-macos/' + name in names
+        for name in ('include/cell/macos_io.hpp', 'src/macos/core_audio.cpp', 'src/macos/core_midi.cpp',
+                     'src/macos/io_abi.hpp', 'tests/macos_io_consumer/CMakeLists.txt',
+                     'tests/macos_io_consumer/main.cpp', 'tests/macos_io_consumer/abi.cpp'):
+            assert 'Cell-Framework/' + name in names, 'missing native macOS I/O input: ' + name
+        for name in ('tools/build_raspberry_pi.sh', 'tools/qualify_raspberry_pi.py', 'framework/RASPBERRY-PI.md'):
+            assert 'Cell-Framework/' + name in names, 'missing Raspberry Pi OS release input: ' + name
         assert 'Cell-Framework/tests/compiler_contract_tests.cpp' in names
         assert 'Cell-Framework/include/cell/midi.hpp' in names
         assert 'Cell-Framework/include/cell/midi_tools.hpp' in names

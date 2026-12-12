@@ -35,6 +35,15 @@ def test(cell, project):
         assert all(render["within_tolerance"] for render in verified["host"]["renders"])
         assert [render["factory_key"] for render in verified["host"]["renders"] if "factory_key" in render] == ["2:4", "5:3"]
 
+        manifest = moved / "baseline.json"
+        original = manifest.read_bytes()
+        other_format = json.loads(original)
+        other_format["scope"] = "shipping-vst3"
+        manifest.write_text(json.dumps(other_format), encoding="utf-8")
+        failed = release(cell, project, build, "--previous", moved, success=False)
+        assert "same compatibility scope" in failed["error"], failed
+        manifest.write_bytes(original)
+
         waveform = project / "release/input.wav"
         original = waveform.read_bytes()
         waveform.unlink()

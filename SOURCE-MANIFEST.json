@@ -10,13 +10,18 @@
     },
     {
       "path": ".github/workflows/apple-sdk.yml",
-      "bytes": 17548,
-      "sha256": "9c11a3a8dfd818485fc028a9290ca5e4d2968e8c4553392e004d2883a39db48f"
+      "bytes": 18582,
+      "sha256": "cc0cdc5134a8628b7df80875109746789e7d5dbeb008dd5cc418cc36d96e5ad6"
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
       "bytes": 6963,
       "sha256": "af8e668acf0db4679a48bcc4984708e8fe942af5f26457c2291da370878c17b6"
+    },
+    {
+      "path": ".github/workflows/raspberry-pi-os.yml",
+      "bytes": 7661,
+      "sha256": "62fa1fc91be8fab3fa6a8b09af37246dae66605672a01f74e1dc4ca786a4d4e9"
     },
     {
       "path": ".github/workflows/raspberry-pi-sdk.yml",
@@ -27,6 +32,11 @@
       "path": ".github/workflows/session-compatibility.yml",
       "bytes": 6199,
       "sha256": "5faf31faa0778d2877ed0435ad482315e7d60c0e4537c02a20598dc205167aab"
+    },
+    {
+      "path": ".github/workflows/vst3-session-compatibility.yml",
+      "bytes": 3966,
+      "sha256": "b2e5ff0f23bce30f5797d7e03ddf2b1197734cff493902d908b1ba9b3d5b3c71"
     },
     {
       "path": ".github/workflows/windows-sdk.yml",
@@ -195,8 +205,8 @@
     },
     {
       "path": "examples/auv3_gain/main.mm",
-      "bytes": 13438,
-      "sha256": "36bf890cb75283bf85ac20d5ec6c8c87903f1f1ca26f0860a01a31b7acd2ba30"
+      "bytes": 14156,
+      "sha256": "b3ceff417efc4a8d580f7b9c967afb6098e7903bd9dfbac23803fcd0da29418e"
     },
     {
       "path": "examples/auv3_gain/midi_check.mm",
@@ -534,6 +544,11 @@
       "sha256": "c9d635c3bb28d4bca424c5c810fb1db3159f653da2d2e58dbfef4ebe5251a740"
     },
     {
+      "path": "examples/sdk_banked/vst3_check.cpp",
+      "bytes": 9709,
+      "sha256": "b1e5de823f6a3510d93d2fd9efcbe491d30252d5b3b22494dc291fd7f61c41da"
+    },
+    {
       "path": "examples/sdk_gain/CMakeLists.txt",
       "bytes": 11910,
       "sha256": "7b70090e9fb41c01d4cb1caaf5caeac0a6df7d4885062146f8e69f534047c5b3"
@@ -570,8 +585,8 @@
     },
     {
       "path": "examples/sdk_gain/standalone.cpp",
-      "bytes": 5625,
-      "sha256": "7527e817349980c92cc9b911c1d70f5c90538ff7759380bf61da4ffaa28fa40c"
+      "bytes": 6731,
+      "sha256": "9b4bb320d1aa26336070ee6299b01da3d1773a6fb9a95c5a56325f8047ab646a"
     },
     {
       "path": "examples/sdk_instrument/main.cpp",
@@ -685,8 +700,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 76993,
-      "sha256": "e3dbe6888171d2ae02e793d0618d6525351c41ca794cbcea1e23883a4fbd5b9a"
+      "bytes": 78389,
+      "sha256": "3c1dc227b6272145d88ede7071901fe59f34730bbd3f8659c7f4076ba552c87b"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -804,6 +819,11 @@
       "sha256": "a4e3e23ad3afe558052acd11214cbb825e1609c12a7484dc6d359afd51835eb0"
     },
     {
+      "path": "framework/MACOS-CROSS.md",
+      "bytes": 24105,
+      "sha256": "2fd9a8722c538521f9b4fa2992a982b363335ca6f68cab2f06fa1c9b68aa82eb"
+    },
+    {
       "path": "framework/MIDI-FILES.md",
       "bytes": 3475,
       "sha256": "6162647d90e4391b7647af655f3c7f6da772f27d543d5c8b25d18b2c6035e260"
@@ -855,8 +875,8 @@
     },
     {
       "path": "framework/PROJECT-GENERATOR.md",
-      "bytes": 18145,
-      "sha256": "5db5d437720e70f80b507c39b9483f5cbd4bb56f9bb56d69965075fb3755591e"
+      "bytes": 18417,
+      "sha256": "7d27a3fd9dcefac436c455d00162bc8b05fa3d8a54efa2f9ebe9b615fcf48bac"
     },
     {
       "path": "framework/PROJECT-STATE.md",
@@ -865,13 +885,13 @@
     },
     {
       "path": "framework/RASPBERRY-PI.md",
-      "bytes": 3091,
-      "sha256": "a77292bf05e22a058932cd2c380695f428a15170f1a961a30ac92e35c67b4df6"
+      "bytes": 6744,
+      "sha256": "6043537729f562bae9e6a506d6d3968476f41439e061c6c31c3921aef228b8d8"
     },
     {
       "path": "framework/README.md",
-      "bytes": 12921,
-      "sha256": "6bac7247c79c83095bead535eb3b37ac520b34b43c42fa56f63f19a07b9be819"
+      "bytes": 13012,
+      "sha256": "0920829cbc363db21426f62eac27e739a6620108fc16ec1bb5c1a31d9ca37a4a"
     },
     {
       "path": "framework/REALTIME-GUARD.md",
@@ -895,8 +915,8 @@
     },
     {
       "path": "framework/SESSION-COMPATIBILITY.md",
-      "bytes": 9250,
-      "sha256": "fd5beec86609191c82cbc266a5fe3846815b3ac3f52e565d8f9caa69fbfd13e3"
+      "bytes": 11366,
+      "sha256": "c85dd244b7a7acb7fb2f58e115cb62562cec79df06975e490ec20e9adbacf1aa"
     },
     {
       "path": "framework/SESSION-LINKS.md",
@@ -995,8 +1015,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 53391,
-      "sha256": "dd8f5f57f28d0b8d228352e58b651ab388d53a87da64e8b5679740eecf7cf347"
+      "bytes": 56685,
+      "sha256": "a16ab6b80ef9c081264da1ac2dc8933f5011c75de87eef889fecbb6b7ff285ff"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -1005,8 +1025,8 @@
     },
     {
       "path": "framework/cmake/CellConfig.cmake.in",
-      "bytes": 2450,
-      "sha256": "ba62438781c6eb8958a667e18542e5589770ac095c948d43860d19fe49b159f5"
+      "bytes": 2494,
+      "sha256": "f88e83f23c31a9ce96c214229c63ef7c4985b0e9d66557e2a419baba47a0c542"
     },
     {
       "path": "framework/cmake/CellGraphics.cmake",
@@ -1039,9 +1059,39 @@
       "sha256": "8c001c7feadb42b94d25be41f084df4efeef91dc92105ed10498ba0c8ccbfc10"
     },
     {
+      "path": "framework/cmake/toolchains/macos-zig.cmake",
+      "bytes": 1769,
+      "sha256": "f575ed1898cc7734e13d904522ed9458a5efbff19e4103a58dca2b2c494dc8e8"
+    },
+    {
       "path": "framework/cmake/toolchains/macos.cmake",
       "bytes": 812,
       "sha256": "9823298a1eb7658146e4050630d275b3ce991eb69a3b2983cac20a22fc8f4e30"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CellVst3MacOS.cmake",
+      "bytes": 2047,
+      "sha256": "62663c919cff9609c851d3ce5c2ef536fc1276c1669dfe0a9f93dfdaa0981757"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation.tbd",
+      "bytes": 1169,
+      "sha256": "ee9c949f5d18596f7d077869ca9c0cb8c7df9c531dac82a14677ede32912894a"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CFString.h",
+      "bytes": 119,
+      "sha256": "da19c462d8d1fa38b30f45b547a8003ea786478338d993d46f42b8512efd74b1"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CFStringEncodingExt.h",
+      "bytes": 119,
+      "sha256": "da19c462d8d1fa38b30f45b547a8003ea786478338d993d46f42b8512efd74b1"
+    },
+    {
+      "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CoreFoundation.h",
+      "bytes": 4209,
+      "sha256": "620bcf41ee3052c038d7f019734e01af437d71f53f776c6539c26255f23735da"
     },
     {
       "path": "framework/schemas/cell.ui-theme-pack.v1.schema.json",
@@ -1342,6 +1392,11 @@
       "path": "include/cell/loudness.hpp",
       "bytes": 15228,
       "sha256": "e33e4f128d624cc50e443b3506437ce006c312b7e0b51f5cd814f94d6e0def0b"
+    },
+    {
+      "path": "include/cell/macos_io.hpp",
+      "bytes": 1950,
+      "sha256": "96997421bf5ae746ea35f9b0c9538b9df478bbb9f6d121328c61f13947d13881"
     },
     {
       "path": "include/cell/memory.hpp",
@@ -2035,8 +2090,8 @@
     },
     {
       "path": "src/formats/vst3.cpp",
-      "bytes": 91637,
-      "sha256": "7bef5c4624856076b12f93830a2e458e4862ecb0f8fd3fa5df80db907345f376"
+      "bytes": 97759,
+      "sha256": "d75472fa161139a5323bce7e33c1171790a51faed5a7031cc4f4b9d39ec306c1"
     },
     {
       "path": "src/formats/webview2_plugin.hpp",
@@ -2117,6 +2172,21 @@
       "path": "src/localization.cpp",
       "bytes": 15171,
       "sha256": "99e108201da752ef260bc81c550433807daf750064fe7f4f5c8a6c6a14bdde1e"
+    },
+    {
+      "path": "src/macos/core_audio.cpp",
+      "bytes": 13670,
+      "sha256": "7d006155dc7446e05bc534af6c2168314870c7da720669da391dc2afca3e1070"
+    },
+    {
+      "path": "src/macos/core_midi.cpp",
+      "bytes": 5351,
+      "sha256": "19137e90929fb2a0d526ca1891ec23983154ac8b1a955113070f87c724d69a60"
+    },
+    {
+      "path": "src/macos/io_abi.hpp",
+      "bytes": 8950,
+      "sha256": "7dbae2962f2fdc10c9ca02388821d04e3406fd2cbe0204ad12950f1159bc550b"
     },
     {
       "path": "src/memory.cpp",
@@ -2764,6 +2834,21 @@
       "sha256": "9f451e434b566c52bb10b03ae2119f23ad86a119c9195f5574b6f6a3d2a79893"
     },
     {
+      "path": "tests/macos_io_consumer/CMakeLists.txt",
+      "bytes": 336,
+      "sha256": "ee291eb35cbac1003babbbcbad72e37b5ca8fa6197e8427e3974c3810c310b27"
+    },
+    {
+      "path": "tests/macos_io_consumer/abi.cpp",
+      "bytes": 109,
+      "sha256": "d62ddc522b79f30f3395fa0abf383ad253434e5e384d2e450f68eda4d1180990"
+    },
+    {
+      "path": "tests/macos_io_consumer/main.cpp",
+      "bytes": 8139,
+      "sha256": "8380eafeeaae534ed9e103ddbe040ca1cb3958e05076b6f4c82843a2b02dce6d"
+    },
+    {
       "path": "tests/macos_native_ui_tests.mm",
       "bytes": 9597,
       "sha256": "010ed595ea44c89b390ae085176def156690ac7374030d5d4fc624d5a5e1bc4e"
@@ -3070,13 +3155,23 @@
     },
     {
       "path": "tests/session_compatibility/qualify.py",
-      "bytes": 7670,
-      "sha256": "871234087c99a8887e50eec2b32ec497d24a6d599b000021522db6725d25ffdd"
+      "bytes": 7766,
+      "sha256": "35f3ac040fb90919bf65e219d3f9ea5bb03ae837a97bbb25f39614802540aee1"
+    },
+    {
+      "path": "tests/session_compatibility/qualify_vst3.py",
+      "bytes": 3001,
+      "sha256": "b1c76f83667855d301e21698f5ea192fbccee771ba6344d5fdfc6dbeffaa1158"
     },
     {
       "path": "tests/session_compatibility/session.cpp",
       "bytes": 15392,
       "sha256": "26a0411200275c8e91bf789b9edda85ebcd0932f34ed1175f35937aec557f302"
+    },
+    {
+      "path": "tests/session_compatibility/vst3-baseline.json",
+      "bytes": 119,
+      "sha256": "a3e49a34bd5b2d6defee257f0dde50a6f04155a8ad683f1fe4f1e6853f0f6ab0"
     },
     {
       "path": "tests/session_link_tests.cpp",
@@ -3120,8 +3215,8 @@
     },
     {
       "path": "tests/test_cell_release.py",
-      "bytes": 4291,
-      "sha256": "a9356f430bb0bc7feb152dd49c43da0cbb9d167dd0ecfaa93bea8b2dfb957525"
+      "bytes": 4731,
+      "sha256": "c2e2622a81e8359f557b4492d98201c5679ec4957799c9a0cab19a324624646c"
     },
     {
       "path": "tests/test_doctor_clap.py",
@@ -3140,8 +3235,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 11694,
-      "sha256": "684a401a5cfdabd533eb851be533802b348723e2fb95add76191e0b4c768de46"
+      "bytes": 12951,
+      "sha256": "c0c6de1baa7c8a5abbbc8b4b5d0ca203c4d3b28fc824b9065328b778db775a73"
     },
     {
       "path": "tests/test_network_audio_devices.py",
@@ -3162,6 +3257,11 @@
       "path": "tests/test_project_generator.py",
       "bytes": 12445,
       "sha256": "134b5157f851220cf03661fb994fd949b8e6f25581d3d43f47ae89c52fb82799"
+    },
+    {
+      "path": "tests/test_reaper_qualification.py",
+      "bytes": 4891,
+      "sha256": "ed18658a32f8c0715d7a0b214bfac1ecd04889a64c043bff109e380d0fb310d6"
     },
     {
       "path": "tests/test_vst3_external_consumer.py",
@@ -3724,6 +3824,11 @@
       "sha256": "f5f022ffbb82cfb8559f1199a970866b8f5a462deb5b6f0f5cdd4091d354e2d8"
     },
     {
+      "path": "tools/audit_macos_sdk.py",
+      "bytes": 8104,
+      "sha256": "4d4c178e0cb0b16234d7c2930d49c07eccf22405058bfe57dd0ab761dc753622"
+    },
+    {
       "path": "tools/audit_wrapper_sources.py",
       "bytes": 5563,
       "sha256": "c06b70d5e9a976bf85087203cca0682269a894cc3ea23175e2ef0f9d0dc69e58"
@@ -3734,19 +3839,29 @@
       "sha256": "3a22c2ee82fc6501848860fbde80642d88293745dc0625b144768c53707ac0f4"
     },
     {
+      "path": "tools/build_raspberry_pi.sh",
+      "bytes": 2918,
+      "sha256": "5f10cf8500550053efb09820545e94f1724aacc532ecca30675b32c19c3a2227"
+    },
+    {
       "path": "tools/cell.cmd",
       "bytes": 137,
       "sha256": "6653718873e670c0f5027942a82249d22bf897f4f048bab652a9eb37118fe9db"
     },
     {
       "path": "tools/cell.py",
-      "bytes": 46825,
-      "sha256": "368be9a1f1defe0a0851a57a17806a5c5b5f4cb5a9688a60fa4582320a723ce6"
+      "bytes": 52240,
+      "sha256": "3c863938cc5da580836578d72b34c4f95dbcccd95d42212b64690c19d2ae98d5"
+    },
+    {
+      "path": "tools/cell_macos.py",
+      "bytes": 16564,
+      "sha256": "90ea0f09d7f16f4ee767e5d91596e33d481ce5a4933f150252be1da8ff18079f"
     },
     {
       "path": "tools/cell_release.py",
-      "bytes": 11013,
-      "sha256": "9606bbf3b113ec3f0622e8f36b36a442257a4a524af4085e7a3de102d2d85575"
+      "bytes": 11409,
+      "sha256": "3b7840a32e4ac58fbb31e0ae06d131f870a2569c191bbf0a5a9478afcf588e41"
     },
     {
       "path": "tools/clap_session.hpp",
@@ -3784,19 +3899,29 @@
       "sha256": "543cda3afeb3dec13eaad40e763653fef5432a4a27f002dc3e87fb55161ddbd2"
     },
     {
+      "path": "tools/macos_objc_probe.cpp",
+      "bytes": 5600,
+      "sha256": "d10d8f7a7a6516d5ca53a304c999903f270e9e3aa415cbdbda9913ab5ca2b353"
+    },
+    {
+      "path": "tools/macos_release.py",
+      "bytes": 10048,
+      "sha256": "15fd65174c42607cc05f6501e87386b082c1d2d74f39fbfc6aebc4ad314a62ca"
+    },
+    {
       "path": "tools/package_framework.py",
-      "bytes": 23668,
-      "sha256": "f718d2f0809e47a1090efffa873752b077f85db249d55d0e5e714981ce8873e7"
+      "bytes": 24813,
+      "sha256": "748d72596229b3b9f61d72f5d9e3ca0c2fd207ce23470b93d5e7fb2bca70c988"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 20257,
-      "sha256": "458e5561dcaada712d34fb48a6c8e69db9d54bf83947c7269eabab107fd67325"
+      "bytes": 23724,
+      "sha256": "a7fe9cb7a948d2fb6cefa2719d193e7c71d4fd335967db07b1d8e6778caa4eab"
     },
     {
       "path": "tools/project/README.md",
-      "bytes": 6619,
-      "sha256": "3a035f2282e64763ec9af1742235dac1d6758017a5bbf709e7ad69b1216e601b"
+      "bytes": 6825,
+      "sha256": "87cb2d0086e2e529d4424b356662a25298cd06b1cc4f56120eb4b6f6800f5bdd"
     },
     {
       "path": "tools/project/check_au_bundle.py",
@@ -3854,19 +3979,34 @@
       "sha256": "c445e6b5c844c5a77e974d733ab80f84d860a3bb842151c769c122a5f414caf3"
     },
     {
+      "path": "tools/qualify_raspberry_pi.py",
+      "bytes": 5878,
+      "sha256": "b3ecb9483096af22e66a739f632198d6222bf836e35bad793ad995db3c380eea"
+    },
+    {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 7356,
-      "sha256": "fbf45645dc3a489fb9bbbe5ae038583c9c8da8b4871dd1ab46f4fac2914d0ea5"
+      "bytes": 8724,
+      "sha256": "e704943041b74054e5a57c1694e6b5219a9441fd1bd5f22812297c8212ef5321"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 14915,
-      "sha256": "1558f1ed36834737f93975329af8e6c43dcc33e1c8d0e419fa71df4512e37603"
+      "bytes": 32625,
+      "sha256": "a5ef96c76b72be1c3ee57ae452745d3ed577e2091e3953e840cd96fb363c2093"
+    },
+    {
+      "path": "tools/reaper_ci_dialogs.swift",
+      "bytes": 5072,
+      "sha256": "73f4bb258fc18351724a5abaceef4d87eb357d6d0ac4fd4350936de9c3bb2c69"
     },
     {
       "path": "tools/release_clap.cpp",
       "bytes": 25577,
       "sha256": "1e7052346f4d829bb1359eb26e5c6a649fb9dc9acab1cc55417be01be7b4d975"
+    },
+    {
+      "path": "tools/release_vst3.cpp",
+      "bytes": 28981,
+      "sha256": "ea524b65639e0787b05f22f74e37f43d992055ccb79941bc439a9e81040014b5"
     }
   ]
 }

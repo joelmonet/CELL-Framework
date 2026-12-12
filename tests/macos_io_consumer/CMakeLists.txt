@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.24)
+project(CellMacOSIOConsumer LANGUAGES CXX)
+find_package(Cell CONFIG REQUIRED COMPONENTS MacOSIO)
+add_executable(cell-macos-io-check main.cpp)
+target_link_libraries(cell-macos-io-check PRIVATE Cell::MacOSIO)
+if(CELL_MACOS_ZIG)
+    target_link_options(cell-macos-io-check PRIVATE "LINKER:-S")
+endif()

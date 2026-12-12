@@ -17,7 +17,7 @@ constexpr unsigned channels = 2;
 constexpr unsigned chunkFrames = 256;
 constexpr double tau = 6.283185307179586;
 constexpr std::string_view usage =
-    "Usage: cell_gain_standalone [duplex|tone] [auto|alsa|pulse|jack] [gain-dB] [seconds]";
+    "Usage: cell_gain_standalone [duplex|tone] [auto|alsa|pulse|jack] [gain-dB] [seconds] [--json]";
 volatile std::sig_atomic_t stopped = 0;
 void interrupt(int) { stopped = 1; }
 
@@ -72,7 +72,8 @@ int main(int argc, char** argv) {
             return 0;
         }
         const std::string_view mode = argc > 1 ? argv[1] : "duplex";
-        if (argc > 5 || (mode != "duplex" && mode != "tone"))
+        const bool json = argc == 6 && std::string_view(argv[5]) == "--json";
+        if ((argc > 5 && !json) || (mode != "duplex" && mode != "tone"))
             throw std::invalid_argument("Expected duplex or tone");
         double gainDb = 0;
         if (argc > 3) {
@@ -118,8 +119,23 @@ int main(int argc, char** argv) {
         const auto stats = device.stats();
         if (!stats.frames && !stopped)
             throw std::runtime_error("The audio endpoint did not deliver any frames");
-        std::cout << cell::audio::backendName(format.backend) << ": " << format.sampleRate
-                  << " Hz, " << stats.callbacks << " callbacks, " << stats.frames << " frames\n";
+        if (json) {
+            std::cout << "{\"backend\":\"" << cell::audio::backendName(format.backend)
+                      << "\",\"sample_rate\":" << format.sampleRate
+                      << ",\"input_channels\":" << format.inputChannels
+                      << ",\"output_channels\":" << format.outputChannels
+                      << ",\"capture_period_frames\":" << format.capturePeriodFrames
+                      << ",\"playback_period_frames\":" << format.playbackPeriodFrames
+                      << ",\"callbacks\":" << stats.callbacks
+                      << ",\"frames\":" << stats.frames
+                      << ",\"missing_input_callbacks\":" << stats.missingInputCallbacks
+                      << ",\"callback_overruns\":" << stats.callbackOverruns
+                      << ",\"maximum_callback_ns\":" << stats.maximumCallbackNanoseconds
+                      << ",\"interrupted\":" << (stats.interrupted || stopped ? "true" : "false") << "}\n";
+        } else {
+            std::cout << cell::audio::backendName(format.backend) << ": " << format.sampleRate
+                      << " Hz, " << stats.callbacks << " callbacks, " << stats.frames << " frames\n";
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n' << usage << '\n';

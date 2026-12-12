@@ -1,0 +1,115 @@
+name: Cell VST3 session compatibility
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-24.04
+    outputs:
+      commit: ${{ steps.pin.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: pin
+        name: Validate the VST3 baseline pin
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          pin = json.loads(Path("tests/session_compatibility/vst3-baseline.json").read_text())
+          commit = pin["commit"]
+          if not re.fullmatch(r"[0-9a-f]{40}", commit):
+              raise SystemExit("The VST3 baseline must be an immutable Git commit.")
+          subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"commit={commit}", file=output)
+          PY
+
+  qualify:
+    name: VST3 session compatibility (${{ matrix.platform }})
+    needs: baseline
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64 }
+          - { runner: ubuntu-24.04-arm, platform: linux-arm64 }
+          - { runner: windows-2022, platform: windows-x64 }
+          - { runner: macos-15, platform: macos-arm64 }
+          - { runner: macos-15-intel, platform: macos-x64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.baseline.outputs.commit }}
+          path: previous
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: vst3
+          persist-credentials: false
+      - name: Checkout the VST3 build and hosting sources
+        run: git -C vst3 submodule update --init --depth=1 base cmake pluginterfaces public.sdk
+      - uses: actions/checkout@v4
+        if: runner.os == 'macOS'
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: fast-float
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Save in the previous VST3 and open it in the candidate
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export CMAKE_GENERATOR="Visual Studio 17 2022" CMAKE_GENERATOR_PLATFORM=x64
+          fi
+          fast_float=()
+          if [[ "$RUNNER_OS" == macOS ]]; then fast_float=(--fast-float fast-float); fi
+          python candidate/tests/session_compatibility/qualify_vst3.py \
+            --previous previous --candidate candidate --vst3 vst3 "${fast_float[@]}" \
+            --output "$RUNNER_TEMP/vst3-compatibility"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vst3-session-report-${{ matrix.platform }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/vst3-compatibility/*report.json
+            ${{ runner.temp }}/vst3-compatibility/candidate/BankedTrim/.cell-release/run-*/*.log
+          if-no-files-found: warn
+
+  vst3-session-compatibility:
+    name: vst3-session-compatibility
+    if: always()
+    needs: [baseline, qualify]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every native VST3 compatibility job
+        env:
+          BASELINE: ${{ needs.baseline.result }}
+          MATRIX: ${{ needs.qualify.result }}
+        run: test "$BASELINE" = success && test "$MATRIX" = success

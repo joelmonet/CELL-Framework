@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -75,9 +76,12 @@ def new_project(args):
     formats = args.format or [defaults.get(args.template, "standalone")]
     banked = args.template == "banked"
     instrument = args.template == "instrument"
-    if (banked or instrument) and (set(formats) != {"clap"} or (instrument and args.ui) or args.designer_dir is not None
-                                  or args.au_subtype or args.au_manufacturer or args.lv2_uri):
-        raise ValueError("Use CLAP for the banked and instrument templates, with their supplied controls")
+    if banked or instrument:
+        allowed_formats = {"clap", "vst3"} if banked else {"clap"}
+        if (set(formats) - allowed_formats or (instrument and args.ui) or args.designer_dir is not None
+                or args.au_subtype or args.au_manufacturer or args.lv2_uri):
+            supported = "CLAP and VST3" if banked else "CLAP"
+            raise ValueError(f"Use {supported} for the {args.template} template, with its supplied controls")
     if args.template == "mobile" and "android" not in formats:
         raise ValueError("The mobile template requires the Android format")
     android_app = "android" in formats
@@ -145,6 +149,8 @@ def new_project(args):
             files["editor/layout.json"] = (banked_source / "layout.json").read_bytes()
         files["banked_check.cpp"] = (banked_source / "check.cpp").read_bytes()
         files["banked_clap_check.cpp"] = (banked_source / "clap_check.cpp").read_bytes()
+        if "vst3" in formats:
+            files["banked_vst3_check.cpp"] = (banked_source / "vst3_check.cpp").read_bytes()
     if android_app:
         android_templates = templates / "android"
         android_example = notices / "examples" / "android_designer"
@@ -527,11 +533,7 @@ def run_project(args):
 TRACE_ENV = ("CELL_DOCTOR_TRACE_DIR", "CELL_DOCTOR_PLUGIN_ID", "CELL_DOCTOR_TRACE_AUDIO")
 
 
-def clap_module(bundle):
-    if bundle.suffix.lower() != ".clap":
-        raise ValueError(f"Expected a built .clap file or bundle: {bundle}")
-    if bundle.is_file():
-        return bundle
+def bundle_module(bundle):
     contents = bundle / "Contents"
     with (contents / "Info.plist").open("rb") as stream:
         name = plistlib.load(stream).get("CFBundleExecutable", "")
@@ -539,8 +541,14 @@ def clap_module(bundle):
         raise ValueError(f"Invalid CFBundleExecutable in {bundle}")
     module = contents / "MacOS" / name
     if not module.is_file():
-        raise ValueError(f"Missing CLAP bundle executable: {module}")
+        raise ValueError(f"Missing plug-in bundle executable: {module}")
     return module
+
+
+def clap_module(bundle):
+    if bundle.suffix.lower() != ".clap":
+        raise ValueError(f"Expected a built .clap file or bundle: {bundle}")
+    return bundle if bundle.is_file() else bundle_module(bundle)
 
 
 def trace_environment():
@@ -629,7 +637,19 @@ def trace_stage(args, build, project, report_dir):
                 "reason": str(error), "log": log.name}
 
 
+def macos_cross_options(parser):
+    parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), default="universal",
+                        help="Select one macOS slice or both")
+    parser.add_argument("--zig", type=Path, help="Path to the Zig compiler")
+
+
 def doctor(args):
+    if args.macos_cross:
+        from cell_macos import TARGETS, doctor as cross_doctor
+        if args.validator or args.record or args.replay:
+            raise ValueError("--macos-cross runs compile and link probes without native host tests")
+        cross_doctor(args.zig, tuple(TARGETS) if args.arch == "universal" else (args.arch,))
+        return 0
     validators = dict(args.validator)
     if len(validators) != len(args.validator) or validators.keys() - {"clap", "vst3"}:
         raise ValueError("Select each validator format at most once (clap or vst3)")
@@ -704,14 +724,60 @@ def doctor(args):
     return 0 if passed else 1
 
 
+def vst3_release_module(bundle):
+    if bundle.suffix.lower() != ".vst3":
+        raise ValueError(f"Expected a built .vst3 file or bundle: {bundle}")
+    if sys.platform == "darwin":
+        module = bundle_module(bundle)
+    elif os.name == "nt":
+        if bundle.is_file():
+            return bundle
+        machine = platform.machine().lower()
+        machine = {"amd64": "x86_64", "i386": "x86", "i686": "x86"}.get(machine, machine)
+        module = bundle / "Contents" / f"{machine}-win" / bundle.name
+    elif sys.platform.startswith("linux"):
+        machine = platform.machine()
+        module = bundle / "Contents" / f"{machine}-linux" / f"{bundle.stem}.so"
+    else:
+        raise ValueError("Run VST3 release from a native desktop build")
+    if not module.is_file() or not module.resolve().is_relative_to(bundle):
+        raise ValueError(f"Missing native VST3 bundle executable: {module}")
+    return module
+
+
+def release_host(args, build):
+    name = f"cell-release-{args.format}" + (".exe" if os.name == "nt" else "")
+    locations = [Path(__file__).resolve().with_name(name)]
+    if args.sdk:
+        locations.append(args.sdk.resolve() / "bin" / name)
+    if args.format == "vst3":
+        receipt = build / "cell-artifacts" / args.config / "vst3-release-host.txt"
+        if receipt.is_file():
+            path = Path(receipt.read_text(encoding="utf-8").strip())
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError("The VST3 build is missing its native release host")
+            locations.insert(0, path)
+    helper = next((path for path in locations if path.is_file()), shutil.which(name))
+    if helper is None:
+        if args.format == "vst3":
+            raise ValueError("The VST3 release host is unavailable. Use an updated banked project and "
+                             "set --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/complete/vst3-sdk")
+        raise ValueError("Install a desktop Cell SDK with the release host")
+    return helper
+
+
 def release(args):
     import cell_release as gate
 
     project = args.project.resolve()
     if not (project / "CMakeLists.txt").is_file():
         raise ValueError(f"No CMakeLists.txt in {project}")
+    vst3 = args.format == "vst3"
+    if args.plugin and not vst3:
+        raise ValueError("--plugin requires --format vst3")
     if args.previous_project and (not args.previous or (args.previous / gate.BASELINE_FILE).is_file()):
-        raise ValueError("--previous-project is for a previous CLAP bundle or build directory")
+        raise ValueError(f"--previous-project is for a previous {args.format.upper()} bundle or build directory")
+    module_path = vst3_release_module if vst3 else clap_module
     if args.timeout <= 0:
         raise ValueError("Release timeout must be positive")
     report_path = args.report.resolve() if args.report else None
@@ -726,28 +792,33 @@ def release(args):
     report_path = report_path or report_dir / "report.json"
     report = {"schema": "cell.project-release.v1", "configuration": args.config,
               "platform": gate.platform_key(), "status": "failed"}
+    if vst3:
+        report["format"] = "vst3"
     print(f"Release logs: {report_dir}", flush=True)
     try:
+        release_options = ("-DCELL_PROJECT_RELEASE_VST3=ON", "-DCELL_PROJECT_VST3=ON") if vst3 else (
+            "-DCELL_PROJECT_RELEASE_CHECK=ON",)
         pipeline = desktop_pipeline(args, project, build, report_dir / "tests.xml",
-                                    extra_configure=("-DCELL_PROJECT_RELEASE_CHECK=ON", "-DBUILD_TESTING=ON"))
+                                    extra_configure=(*release_options, "-DBUILD_TESTING=ON"))
         stages, passed = run_pipeline(pipeline, report_dir)
         report["build_checks"] = [{key: stage[key] for key in ("name", "status", "tests") if key in stage}
                                   for stage in stages]
         if not passed:
+            if vst3 and stages[0]["status"] == "failed":
+                configure_log = (report_dir / stages[0]["log"]).read_text(encoding="utf-8", errors="replace")
+                if "Set CELL_PROJECT_VST3_SDK" in configure_log:
+                    raise ValueError("Set --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/complete/vst3-sdk")
             raise ValueError("Candidate build or project checks failed")
-        scope, artifact, identity_exe = gate.artifact_receipt(build, args.config)
-        module = clap_module(artifact)
+        scope, artifact, identity_exe = gate.artifact_receipt(build, args.config, format_name=args.format)
+        if args.plugin:
+            supplied = args.plugin.resolve()
+            if supplied != artifact:
+                artifact, identity_exe = supplied, None
+        module = module_path(artifact)
         report["scope"] = scope
         report["candidate"] = gate.artifact_fingerprint(artifact, module)
         identity = gate.processor_snapshot(identity_exe, report_dir, run_stage, "candidate-identity")
-
-        helper_name = "cell-release-clap" + (".exe" if os.name == "nt" else "")
-        locations = [Path(__file__).resolve().with_name(helper_name)]
-        if args.sdk:
-            locations.append(args.sdk.resolve() / "bin" / helper_name)
-        helper = next((path for path in locations if path.is_file()), shutil.which(helper_name))
-        if helper is None:
-            raise ValueError("Install a desktop Cell SDK with the release host")
+        helper = release_host(args, build)
         if args.capture:
             baseline = args.capture.resolve()
             fixture = gate.fixture_file(project, args.fixture)
@@ -762,9 +833,12 @@ def release(args):
                     raise ValueError("A captured baseline supplies its own fixtures and tolerances")
                 baseline = previous
             else:
-                previous_scope, previous_bundle, previous_identity = (
-                    ("shipping-clap", previous, None) if previous.suffix.lower() == ".clap"
-                    else gate.artifact_receipt(previous, args.config, previous=True))
+                previous_format = previous.suffix.lower().removeprefix(".")
+                if previous_format in {"clap", "vst3"}:
+                    previous_scope, previous_bundle, previous_identity = f"shipping-{previous_format}", previous, None
+                else:
+                    previous_scope, previous_bundle, previous_identity = gate.artifact_receipt(
+                        previous, args.config, previous=True, format_name=args.format)
                 if previous_scope != scope:
                     raise ValueError("The previous and candidate builds need the same compatibility scope")
                 previous_project = args.previous_project.resolve() if args.previous_project else project
@@ -774,10 +848,16 @@ def release(args):
                     raise ValueError("Supply --previous-project for the previous build's fixture files or use a saved baseline")
                 baseline = report_dir / "previous-baseline"
                 previous_mapping = gate.processor_snapshot(previous_identity, report_dir, run_stage, "previous-identity")
-                gate.capture(helper, clap_module(previous_bundle), previous_bundle, scope, previous_mapping,
+                gate.capture(helper, module_path(previous_bundle), previous_bundle, scope, previous_mapping,
                              previous_project, fixture, baseline, report_dir, args.timeout)
             manifest = gate.validate_baseline(baseline, scope, report)
-            report["processor_identity"] = gate.require_identity(manifest.get("processor_parameters"), identity)
+            if vst3 and identity is None:
+                report["processor_identity"] = {
+                    "status": "unavailable",
+                    "reason": "The candidate bundle has no source-side processor identity snapshot",
+                }
+            else:
+                report["processor_identity"] = gate.require_identity(manifest.get("processor_parameters"), identity)
             gate.check_assets(manifest.get("assets"), project, report)
             result = report_dir / "host-report.json"
             code = gate.native_check(helper, "verify", module, artifact, baseline, result, project,
@@ -813,7 +893,7 @@ def main():
     new = commands.add_parser("new", help="Generate a Cell effect, instrument or mobile app")
     new.add_argument("name")
     new.add_argument("--template", choices=("effect", "banked", "instrument", "mobile"),
-                     help="Select a CLAP effect, banked CLAP effect, polyphonic CLAP instrument or Android app")
+                     help="Select a CLAP effect, banked CLAP or VST3 effect, polyphonic CLAP instrument or Android app")
     new.add_argument("--id", help="Stable reverse-domain plug-in ID")
     new.add_argument("--output", type=Path, help="New directory to create")
     new.add_argument("--format", choices=("standalone", "clap", "vst3", "lv2", "au", "auv3", "android"), action="append",
@@ -826,6 +906,17 @@ def main():
     new.add_argument("--designer-dir", type=Path, help="Bundle the HTML and C++ bindings exported by Cell UI Designer")
     check = commands.add_parser("doctor", help="Configure, build, and test a project")
     build_options(check)
+    check.add_argument("--macos-cross", action="store_true", help="Check the headless macOS cross-toolchain")
+    macos_cross_options(check)
+    cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS plug-in")
+    cross.add_argument("project", nargs="?", type=Path, default=Path("."))
+    cross.add_argument("--cell-source", type=Path, help="Matching full Cell SDK source checkout or package")
+    cross.add_argument("--output", type=Path, help="Destination ZIP archive")
+    cross.add_argument("--build-dir", type=Path, help="Optional reusable out-of-source macOS build directory")
+    cross.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel build jobs")
+    cross.add_argument("--format", choices=("clap", "vst3"), default="clap", help="Plug-in format (default: CLAP)")
+    cross.add_argument("--vst3-sdk", type=Path, help="Official VST3 SDK checkout with submodules")
+    macos_cross_options(cross)
     check.add_argument("--validator", nargs=2, action="append", default=[],
                        metavar=("FORMAT", "EXECUTABLE"),
                        help="Run clap-validator or Steinberg validator on a built bundle (repeatable)")
@@ -847,9 +938,13 @@ def main():
     check.add_argument("--replay-timeout", type=int, default=120, metavar="SECONDS")
     publish = commands.add_parser("release", help="Capture a release baseline or qualify a candidate build")
     build_options(publish)
+    publish.add_argument("--format", choices=("clap", "vst3"), default="clap",
+                         help="Plug-in ABI to qualify (default: clap)")
+    publish.add_argument("--plugin", type=Path, metavar="VST3", help="Qualify an existing VST3 bundle")
     reference = publish.add_mutually_exclusive_group(required=True)
     reference.add_argument("--capture", type=Path, metavar="DIRECTORY", help="Save a portable reference for this build")
-    reference.add_argument("--previous", type=Path, metavar="BASELINE_OR_BUILD", help="Saved baseline, previous build directory, or CLAP bundle")
+    reference.add_argument("--previous", type=Path, metavar="BASELINE_OR_BUILD",
+                           help="Saved baseline, previous build directory, or bundle for the selected format")
     publish.add_argument("--previous-project", type=Path, help="Project containing the previous build's declared assets")
     publish.add_argument("--fixture", type=Path, help="Release fixture for capture or a previous built plug-in")
     publish.add_argument("--report", type=Path, help="Write the portable JSON report to this path")
@@ -866,10 +961,13 @@ def main():
     args = parser.parse_args()
     try:
         if args.command != "new":
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", args.config):
+            if hasattr(args, "config") and not re.fullmatch(r"[A-Za-z0-9_-]+", args.config):
                 raise ValueError("Use a standard CMake configuration name")
             if args.jobs < 1:
                 raise ValueError("--jobs must be positive")
+        if args.command == "build-macos":
+            from cell_macos import build
+            return build(args, artifact_path, template_files()[2])
         if args.command == "doctor":
             return doctor(args)
         if args.command == "run":

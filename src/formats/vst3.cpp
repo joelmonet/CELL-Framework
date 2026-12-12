@@ -255,6 +255,50 @@ struct MidiOutput final:cell::midi::Output {
     }
 };
 
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+constexpr ParamID programParameter = 0x7f6f0000u;
+constexpr std::size_t maxFactoryPrograms = 1024;
+struct FactoryProgram {
+    std::string name;
+    std::vector<cell::ParameterEvent> edits;
+};
+
+std::vector<FactoryProgram> factoryPrograms() {
+    // Opt-in for static, parameter-only programs. Resolve the control-thread
+    // callbacks once, in an isolated engine, before the host starts processing.
+    const auto& descriptor = cell::plugin::descriptor();
+    cell::Engine preview(descriptor, cell::plugin::createProcessor());
+    const auto* parameter = preview.parameters().find(programParameter);
+    auto* memory = dynamic_cast<cell::ProgramMemory*>(&preview.processor());
+    if (parameter || !memory) throw std::invalid_argument("VST3 factory program interface");
+    const auto catalog = memory->programs(preview.parameters());
+    std::vector<FactoryProgram> programs;
+    for (const auto& bank : catalog.banks) {
+        for (const auto& slot : bank.programs) {
+            if (programs.size() == maxFactoryPrograms)
+                throw std::invalid_argument("Too many VST3 factory programs");
+            for (const auto& field : descriptor.parameters)
+                preview.parameters().restorePlain(field.id, field.defaultValue);
+            if (!memory->recallProgram(preview, {bank.number, slot.number}))
+                throw std::invalid_argument("VST3 factory program recall failed");
+            FactoryProgram program{bank.name + " / " + slot.name, {}};
+            cell::ParameterEdit edit;
+            while (preview.pollEdit(edit))
+                if (edit.type == cell::EditType::value) program.edits.push_back({0, edit.id, edit.value});
+            if (program.edits.empty())
+                throw std::invalid_argument("VST3 factory program has no parameter edits");
+            programs.push_back(std::move(program));
+        }
+    }
+    if (programs.empty()) throw std::invalid_argument("Empty VST3 factory program list");
+    return programs;
+}
+
+std::size_t programIndex(ParamValue normalized, std::size_t size) {
+    return static_cast<std::size_t>(std::lround(std::clamp(normalized, 0., 1.) * (size - 1)));
+}
+#endif
+
 class Processor final : public AudioEffect {
 public:
     Processor(){setControllerClass(controllerId);analysis_=dynamic_cast<cell::AnalysisSource*>(&engine_.processor());}
@@ -269,6 +313,9 @@ public:
 #endif
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine_.processor()))extension->nativeHostContext("VST3",context,true);
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine_.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        try { programs_ = factoryPrograms(); } catch (...) { return kResultFalse; }
+#endif
         addAudioInput(STR16("Input"),SpeakerArr::kStereo);addAudioOutput(STR16("Output"),SpeakerArr::kStereo);if(cell::plugin::descriptor().supportsSidechain)addAudioInput(STR16("Sidechain"),SpeakerArr::kStereo,BusTypes::kAux,0);if(cell::plugin::descriptor().acceptsMidi)addEventInput(STR16("MIDI Input"),16);if(cell::plugin::descriptor().producesMidi)addEventOutput(STR16("MIDI Output"),16);return kResultOk;
     }
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in,int32 inputs,SpeakerArrangement* out,int32 outputs) override {
@@ -427,6 +474,28 @@ public:
             return kResultOk;
         }
         auto& events=events_;std::size_t count{},midiCount{};
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        // Stage factory edits first. Regular automation at the same sample
+        // then wins regardless of the order of parameter queues in the host.
+        if (data.inputParameterChanges && !programs_.empty()) {
+            for (int32 q = 0; q < data.inputParameterChanges->getParameterCount(); ++q) {
+                auto* queue = data.inputParameterChanges->getParameterData(q);
+                if (!queue || queue->getParameterId() != programParameter) continue;
+                for (int32 point = 0; point < queue->getPointCount(); ++point) {
+                    int32 frame{};
+                    ParamValue value{};
+                    if (queue->getPoint(point, frame, value) != kResultOk || frame < 0 ||
+                        frame > data.numSamples || !std::isfinite(value)) continue;
+                    const auto& program = programs_[programIndex(value, programs_.size())];
+                    if (program.edits.size() > events.size() - count) return kResultFalse;
+                    for (auto edit : program.edits) {
+                        edit.frame = static_cast<std::uint32_t>(frame);
+                        events[count++] = edit;
+                    }
+                }
+            }
+        }
+#endif
         if(data.inputParameterChanges)for(int32 q=0;q<data.inputParameterChanges->getParameterCount();++q) {
             auto* queue=data.inputParameterChanges->getParameterData(q);if(!queue)continue;
             const auto id=queue->getParameterId();
@@ -623,6 +692,9 @@ private:
 #endif
     };
 #endif
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+    std::vector<FactoryProgram> programs_;
+#endif
     std::array<cell::ParameterEvent,4096> events_{},eventScratch_{};std::array<cell::MidiEvent,2048> midi_{},midiScratch_{};
     InputNotes inputNotes_;
     std::uint32_t channels_=cell::plugin::descriptor().channels;
@@ -648,27 +720,68 @@ public:
 private:const cell::Parameter& parameter_;cell::Parameter display_;cell::ParameterPresentationSource* source_{};
 };
 
-class Controller final : public EditController,public IDataExchangeReceiver,public IMidiMapping,public INoteExpressionController {
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+using ControllerBase = EditControllerEx1;
+#else
+using ControllerBase = EditController;
+#endif
+
+class Controller final : public ControllerBase,public IDataExchangeReceiver,public IMidiMapping,public INoteExpressionController {
 public:
     Controller(){if(auto* source=analysis())source->setAnalysisConnection(cell::AnalysisConnection::waiting);}
     static FUnknown* create(void*){
         return cell::plugin::descriptor().channels ? static_cast<IEditController*>(new Controller) : nullptr;
     }
     tresult PLUGIN_API initialize(FUnknown* context)override {
-        const auto result=EditController::initialize(context);if(result!=kResultOk)return result;
+        const auto result=ControllerBase::initialize(context);if(result!=kResultOk)return result;
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",context,false);
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
         for(const auto& p:cell::plugin::descriptor().parameters){if(cell::plugin::descriptor().acceptsMidi&&(p.id&0xfffff000u)==0x7f700000u)return kResultFalse;parameters.addParameter(new CellParameter(p,dynamic_cast<cell::ParameterPresentationSource*>(&engine.processor())));}
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        try {
+            programs_ = factoryPrograms();
+            auto list = owned(new ProgramList(STR16("Factory Presets"), programParameter, kRootUnitId));
+            for (const auto& program : programs_) {
+                String128 name{};
+                UString(name, 128).fromAscii(program.name.c_str());
+                list->addProgram(name);
+            }
+            addUnit(new Unit(STR16("Root"), kRootUnitId, kNoParentUnitId, programParameter));
+            if (!addProgramList(list.get())) return kResultFalse;
+            list->addRef();
+            auto* parameter = list->getParameter();
+            parameters.addParameter(parameter);
+            syncProgramSelection();
+            parameter->getInfo().defaultNormalizedValue = parameter->getNormalized();
+        } catch (...) {
+            return kResultFalse;
+        }
+#endif
         if(cell::plugin::descriptor().acceptsMidi)for(unsigned channel=0;channel<16;++channel)for(unsigned cc=0;cc<130;++cc){String128 title;const auto text="MIDI "+std::to_string(channel+1)+" / "+(cc<128?"CC "+std::to_string(cc):cc==128?"AFTERTOUCH":"PITCH BEND");UString(title,128).fromAscii(text.c_str());ParameterInfo info{};info.id=0x7f700000u|(channel<<8)|cc;UString(info.title,128).fromAscii(text.c_str());info.stepCount=cc==129?16383:127;info.defaultNormalizedValue=cc==129?.5:0;info.flags=ParameterInfo::kIsHidden;parameters.addParameter(info);}
         return kResultOk;
     }
-    tresult PLUGIN_API terminate()override{if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",nullptr,false);return EditController::terminate();}
+    tresult PLUGIN_API terminate()override{if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",nullptr,false);return ControllerBase::terminate();}
     tresult PLUGIN_API setComponentState(IBStream* state)override {
         try{if(!readState(state,engine))return kResultFalse;productQueries_.clear();refreshParameterPresentation();
             for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+            syncProgramSelection();
+#endif
             return kResultOk;}catch(...){return kResultFalse;}
     }
     tresult PLUGIN_API setParamNormalized(ParamID id,ParamValue value)override {
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        if (id == programParameter) {
+            if (programs_.empty() || !std::isfinite(value)) return kInvalidArgument;
+            const auto& program = programs_[programIndex(value, programs_.size())];
+            for (const auto& edit : program.edits)
+                if (const auto* field = engine.parameters().find(edit.id)) {
+                    engine.parameters().set(edit.id, edit.value);
+                    EditController::setParamNormalized(edit.id, field->toNormalized(edit.value));
+                }
+            return EditController::setParamNormalized(id, value);
+        }
+#endif
         if(cell::plugin::descriptor().acceptsMidi&&(id&0xfffff000u)==0x7f700000u&&(id&255)<130)return EditController::setParamNormalized(id,value);
         const auto* p=engine.parameters().find(id);if(!p)return kInvalidArgument;
         engine.parameters().set(id,p->fromNormalized(value));return EditController::setParamNormalized(id,value);
@@ -950,13 +1063,30 @@ public:
             (id >= registeredStart && id < registeredStart + controllersPerKind) ||
             (id >= assignableStart && id < assignableStart + controllersPerKind));
     }
-    OBJ_METHODS(Controller,EditController)
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+private:
+    void syncProgramSelection() {
+        for (std::size_t index = 0; index < programs_.size(); ++index) {
+            const auto& edits = programs_[index].edits;
+            if (std::ranges::all_of(edits, [this](const auto& edit) {
+                   return std::abs(engine.parameters().get(edit.id) - edit.value) < 1e-8;
+               })) {
+                const auto normalized = programs_.size() > 1 ? double(index) / (programs_.size() - 1) : 0.;
+                EditController::setParamNormalized(programParameter, normalized);
+                return;
+            }
+        }
+    }
+    std::vector<FactoryProgram> programs_;
+public:
+#endif
+    OBJ_METHODS(Controller,ControllerBase)
     DEFINE_INTERFACES
         DEF_INTERFACE(IDataExchangeReceiver)
         DEF_INTERFACE(IMidiMapping)
         DEF_INTERFACE(INoteExpressionController)
-    END_DEFINE_INTERFACES(EditController)
-    REFCOUNT_METHODS(EditController)
+    END_DEFINE_INTERFACES(ControllerBase)
+    REFCOUNT_METHODS(ControllerBase)
     IPlugView* PLUGIN_API createView(FIDString type)override;
     cell::Engine engine{cell::plugin::descriptor(),cell::plugin::createProcessor()};
     std::uint64_t presentationRevision_{};
