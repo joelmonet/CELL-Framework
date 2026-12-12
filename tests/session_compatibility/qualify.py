@@ -18,17 +18,22 @@ def revision(source):
     return subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
 
 
-def build(source, work, args):
+def install_sdk(source, work, args):
     sdk_build = work / "sdk-build"
     sdk = work / "sdk"
-    native_build = work / "reference-build"
-    install = work / "reference"
     flags = ["-DCMAKE_BUILD_TYPE=Release"]
     if args.fast_float:
         flags.append(f"-DCELL_FAST_FLOAT_INCLUDE_DIR={args.fast_float / 'include'}")
     run("cmake", "-S", source / "framework", "-B", sdk_build, *flags)
     run("cmake", "--build", sdk_build, "--config", "Release", "--parallel", str(args.jobs))
     run("cmake", "--install", sdk_build, "--config", "Release", "--prefix", sdk)
+    return sdk
+
+
+def build(source, work, args):
+    sdk = install_sdk(source, work, args)
+    native_build = work / "reference-build"
+    install = work / "reference"
 
     run("cmake", "-S", args.candidate / "tests/session_compatibility", "-B", native_build,
         "-DCMAKE_BUILD_TYPE=Release", f"-DCMAKE_PREFIX_PATH={sdk}",

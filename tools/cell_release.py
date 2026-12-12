@@ -13,7 +13,8 @@ import sys
 
 FIXTURE_SCHEMA = "cell.release-fixture.v1"
 BASELINE_SCHEMA = "cell.release-baseline.v1"
-SCOPES = {"shipping-clap", "processor-reference"}
+CLAP_SCOPES = {"shipping-clap", "processor-reference"}
+SCOPES = CLAP_SCOPES | {"shipping-vst3"}
 BASELINE_FILE = "baseline.json"
 SESSION_FILE = "session.json"
 
@@ -80,27 +81,32 @@ def fixture_file(project, explicit):
     return fixture
 
 
-def artifact_receipt(build, config, previous=False):
+def artifact_receipt(build, config, previous=False, format_name="clap"):
     root = build / "cell-artifacts" / config
     receipt = root / "release.txt"
-    if receipt.is_file() and receipt.stat().st_size:
+    if format_name == "clap" and receipt.is_file() and receipt.stat().st_size:
         lines = receipt.read_text(encoding="utf-8").splitlines()
-        if len(lines) != 3 or lines[0] not in SCOPES:
+        if len(lines) != 3 or lines[0] not in CLAP_SCOPES:
             raise ValueError("Invalid generated release build receipt")
         scope, bundle, identity = lines
         native = Path(identity).resolve()
         if not native.is_file():
             raise ValueError("The release build is missing its parameter identity executable")
-    elif (root / "clap.txt").is_file():
-        scope, bundle = "shipping-clap", (root / "clap.txt").read_text(encoding="utf-8").strip()
+    elif (root / f"{format_name}.txt").is_file():
+        scope = f"shipping-{format_name}"
+        bundle = (root / f"{format_name}.txt").read_text(encoding="utf-8").strip()
         candidates = (build / config, build)
         filename = "project_parameter_identity" + (".exe" if platform.system() == "Windows" else "")
         native = next((directory / filename for directory in candidates if (directory / filename).is_file()), None)
+    elif format_name == "vst3":
+        raise ValueError("Expected a generated VST3 build with a vst3.txt receipt or a .vst3 bundle")
     else:
         raise ValueError("Expected a generated CLAP build or a release compatibility build")
     if not previous and native is None:
         raise ValueError("The release build is missing its parameter identity executable")
     if not bundle or not Path(bundle).is_absolute():
+        if format_name == "vst3":
+            raise ValueError("The build has no release VST3 plug-in")
         raise ValueError("The build has no release compatibility plug-in")
     return scope, Path(bundle).resolve(), native
 
@@ -204,7 +210,7 @@ def platform_key():
 
 def validate_baseline(baseline, scope, report):
     manifest = read_object(baseline / BASELINE_FILE)
-    if manifest.get("schema") != BASELINE_SCHEMA or manifest.get("scope") != scope:
+    if scope not in SCOPES or manifest.get("schema") != BASELINE_SCHEMA or manifest.get("scope") != scope:
         raise ValueError("The previous release must use the same compatibility scope as the candidate")
     if manifest.get("platform") != platform_key():
         raise ValueError("Use a previous baseline for this operating system and architecture")

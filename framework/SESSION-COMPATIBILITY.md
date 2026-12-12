@@ -41,9 +41,9 @@ must fail the gate.
 These are source and forward session guarantees for the named surfaces.
 C++ binary ABI, backward opening in an older SDK, bit-for-bit renders across
 architectures, and product-specific state schemas remain outside this contract.
-Coverage of commercial DAW project formats, other plug-in formats, OS-level
-plug-in signing, mobile session recall, and additional audio file formats
-requires separate fixtures. The qualification host's JSON and preset
+Commercial DAW project formats, OS-level plug-in signing, mobile session
+recall, and additional audio file formats require separate fixtures. The
+shipping VST3 has its own compatibility check below. The qualification host's JSON and preset
 filenames belong to the test fixture and are private to the harness.
 
 ## Release checks for generated projects
@@ -143,3 +143,43 @@ The host and plug-in paths for each platform are listed in
 Use the signed artifact from the candidate tag's successful workflow run
 when promoting a release. Keep it with the release so future qualification
 can identify the exact source revisions, fixtures, and render limits.
+
+## VST3 release checks
+
+Use `cell new BankedTrim --template banked --format vst3` to generate a stereo
+effect with factory programs. Supply the complete official VST3 SDK when
+running the release check. Capture the baseline with the outgoing build and
+keep it with the released configuration.
+
+```sh
+cell release BankedTrim --format vst3 --build-dir build/previous \
+  --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/vst3sdk \
+  --capture releases/vst3-reference
+cell release BankedTrim --format vst3 --build-dir build/candidate \
+  --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/vst3sdk \
+  --previous releases/vst3-reference --report vst3-compatibility.json
+```
+
+The report has scope `shipping-vst3`. An independent native host loads the
+bundle through the VST3 SDK, checks the processor class and controller
+identity and visible parameter mappings, and exercises saved state,
+sample-offset automation, factory program recall, and offline audio.
+The gate checks declared asset bytes and the fixture's peak and RMS
+tolerances. BankedTrim uses the same declared input and 6×6 program
+addresses on each platform.
+
+Use `--previous-project` when comparing against a prior build directory
+or a previous `.vst3` that references assets in another source tree. Use
+`--plugin /path/to/candidate.vst3` to qualify the exact unpacked candidate
+bundle, including an artifact built on another OS. Run the checker on the
+bundle's target OS and architecture. For a standalone bundle, the report
+records the loaded ABI identity and file hashes. The processor-level
+identity snapshot requires the corresponding generated build.
+
+The SDK workflow builds the first VST3 baseline from the pinned
+[BankedTrim reference revision](../tests/session_compatibility/vst3-baseline.json).
+It rebuilds that revision on each target and compares it with the candidate
+from a separate SDK installation. The shipping check covers the stereo
+BankedTrim effect and its VST3 host-visible session behavior. REAPER session
+reopening, cross-built package verification, and signing and notarization
+continue to use their dedicated checks.

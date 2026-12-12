@@ -253,7 +253,9 @@ credentials. [Android SDK and toolchain setup](ANDROID.md#run-a-designer-layout-
 
 Use `cell release` to compare a candidate with the previous build or a
 saved baseline. Each starter ships a fixture for identity, automation,
-presets, referenced assets, and offline audio. [Release compatibility guide](SESSION-COMPATIBILITY.md#release-checks-for-generated-projects)
+presets, referenced assets, and offline audio. Banked VST3 projects can
+qualify the shipping bundle with `cell release --format vst3`.
+[Release compatibility guide](SESSION-COMPATIBILITY.md#release-checks-for-generated-projects)
 
 ## Check a project with Cell Doctor
 

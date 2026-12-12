@@ -1022,6 +1022,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/audio_effect.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/ladspa.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/reaper_project.hpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/release_vst3.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/allocation_watch.hpp"
     DESTINATION "${CELL_SDK_ADAPTER_DIR}")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/LICENSE" "${CMAKE_CURRENT_LIST_DIR}/THIRD_PARTY_NOTICES.md"

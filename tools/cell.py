@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import shutil
@@ -723,14 +724,60 @@ def doctor(args):
     return 0 if passed else 1
 
 
+def vst3_release_module(bundle):
+    if bundle.suffix.lower() != ".vst3":
+        raise ValueError(f"Expected a built .vst3 file or bundle: {bundle}")
+    if sys.platform == "darwin":
+        module = bundle_module(bundle)
+    elif os.name == "nt":
+        if bundle.is_file():
+            return bundle
+        machine = platform.machine().lower()
+        machine = {"amd64": "x86_64", "i386": "x86", "i686": "x86"}.get(machine, machine)
+        module = bundle / "Contents" / f"{machine}-win" / bundle.name
+    elif sys.platform.startswith("linux"):
+        machine = platform.machine()
+        module = bundle / "Contents" / f"{machine}-linux" / f"{bundle.stem}.so"
+    else:
+        raise ValueError("Run VST3 release from a native desktop build")
+    if not module.is_file() or not module.resolve().is_relative_to(bundle):
+        raise ValueError(f"Missing native VST3 bundle executable: {module}")
+    return module
+
+
+def release_host(args, build):
+    name = f"cell-release-{args.format}" + (".exe" if os.name == "nt" else "")
+    locations = [Path(__file__).resolve().with_name(name)]
+    if args.sdk:
+        locations.append(args.sdk.resolve() / "bin" / name)
+    if args.format == "vst3":
+        receipt = build / "cell-artifacts" / args.config / "vst3-release-host.txt"
+        if receipt.is_file():
+            path = Path(receipt.read_text(encoding="utf-8").strip())
+            if not path.is_absolute() or not path.is_file():
+                raise ValueError("The VST3 build is missing its native release host")
+            locations.insert(0, path)
+    helper = next((path for path in locations if path.is_file()), shutil.which(name))
+    if helper is None:
+        if args.format == "vst3":
+            raise ValueError("The VST3 release host is unavailable. Use an updated banked project and "
+                             "set --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/complete/vst3-sdk")
+        raise ValueError("Install a desktop Cell SDK with the release host")
+    return helper
+
+
 def release(args):
     import cell_release as gate
 
     project = args.project.resolve()
     if not (project / "CMakeLists.txt").is_file():
         raise ValueError(f"No CMakeLists.txt in {project}")
+    vst3 = args.format == "vst3"
+    if args.plugin and not vst3:
+        raise ValueError("--plugin requires --format vst3")
     if args.previous_project and (not args.previous or (args.previous / gate.BASELINE_FILE).is_file()):
-        raise ValueError("--previous-project is for a previous CLAP bundle or build directory")
+        raise ValueError(f"--previous-project is for a previous {args.format.upper()} bundle or build directory")
+    module_path = vst3_release_module if vst3 else clap_module
     if args.timeout <= 0:
         raise ValueError("Release timeout must be positive")
     report_path = args.report.resolve() if args.report else None
@@ -745,28 +792,33 @@ def release(args):
     report_path = report_path or report_dir / "report.json"
     report = {"schema": "cell.project-release.v1", "configuration": args.config,
               "platform": gate.platform_key(), "status": "failed"}
+    if vst3:
+        report["format"] = "vst3"
     print(f"Release logs: {report_dir}", flush=True)
     try:
+        release_options = ("-DCELL_PROJECT_RELEASE_VST3=ON", "-DCELL_PROJECT_VST3=ON") if vst3 else (
+            "-DCELL_PROJECT_RELEASE_CHECK=ON",)
         pipeline = desktop_pipeline(args, project, build, report_dir / "tests.xml",
-                                    extra_configure=("-DCELL_PROJECT_RELEASE_CHECK=ON", "-DBUILD_TESTING=ON"))
+                                    extra_configure=(*release_options, "-DBUILD_TESTING=ON"))
         stages, passed = run_pipeline(pipeline, report_dir)
         report["build_checks"] = [{key: stage[key] for key in ("name", "status", "tests") if key in stage}
                                   for stage in stages]
         if not passed:
+            if vst3 and stages[0]["status"] == "failed":
+                configure_log = (report_dir / stages[0]["log"]).read_text(encoding="utf-8", errors="replace")
+                if "Set CELL_PROJECT_VST3_SDK" in configure_log:
+                    raise ValueError("Set --cmake-arg=-DCELL_PROJECT_VST3_SDK=/path/to/complete/vst3-sdk")
             raise ValueError("Candidate build or project checks failed")
-        scope, artifact, identity_exe = gate.artifact_receipt(build, args.config)
-        module = clap_module(artifact)
+        scope, artifact, identity_exe = gate.artifact_receipt(build, args.config, format_name=args.format)
+        if args.plugin:
+            supplied = args.plugin.resolve()
+            if supplied != artifact:
+                artifact, identity_exe = supplied, None
+        module = module_path(artifact)
         report["scope"] = scope
         report["candidate"] = gate.artifact_fingerprint(artifact, module)
         identity = gate.processor_snapshot(identity_exe, report_dir, run_stage, "candidate-identity")
-
-        helper_name = "cell-release-clap" + (".exe" if os.name == "nt" else "")
-        locations = [Path(__file__).resolve().with_name(helper_name)]
-        if args.sdk:
-            locations.append(args.sdk.resolve() / "bin" / helper_name)
-        helper = next((path for path in locations if path.is_file()), shutil.which(helper_name))
-        if helper is None:
-            raise ValueError("Install a desktop Cell SDK with the release host")
+        helper = release_host(args, build)
         if args.capture:
             baseline = args.capture.resolve()
             fixture = gate.fixture_file(project, args.fixture)
@@ -781,9 +833,12 @@ def release(args):
                     raise ValueError("A captured baseline supplies its own fixtures and tolerances")
                 baseline = previous
             else:
-                previous_scope, previous_bundle, previous_identity = (
-                    ("shipping-clap", previous, None) if previous.suffix.lower() == ".clap"
-                    else gate.artifact_receipt(previous, args.config, previous=True))
+                previous_format = previous.suffix.lower().removeprefix(".")
+                if previous_format in {"clap", "vst3"}:
+                    previous_scope, previous_bundle, previous_identity = f"shipping-{previous_format}", previous, None
+                else:
+                    previous_scope, previous_bundle, previous_identity = gate.artifact_receipt(
+                        previous, args.config, previous=True, format_name=args.format)
                 if previous_scope != scope:
                     raise ValueError("The previous and candidate builds need the same compatibility scope")
                 previous_project = args.previous_project.resolve() if args.previous_project else project
@@ -793,10 +848,16 @@ def release(args):
                     raise ValueError("Supply --previous-project for the previous build's fixture files or use a saved baseline")
                 baseline = report_dir / "previous-baseline"
                 previous_mapping = gate.processor_snapshot(previous_identity, report_dir, run_stage, "previous-identity")
-                gate.capture(helper, clap_module(previous_bundle), previous_bundle, scope, previous_mapping,
+                gate.capture(helper, module_path(previous_bundle), previous_bundle, scope, previous_mapping,
                              previous_project, fixture, baseline, report_dir, args.timeout)
             manifest = gate.validate_baseline(baseline, scope, report)
-            report["processor_identity"] = gate.require_identity(manifest.get("processor_parameters"), identity)
+            if vst3 and identity is None:
+                report["processor_identity"] = {
+                    "status": "unavailable",
+                    "reason": "The candidate bundle has no source-side processor identity snapshot",
+                }
+            else:
+                report["processor_identity"] = gate.require_identity(manifest.get("processor_parameters"), identity)
             gate.check_assets(manifest.get("assets"), project, report)
             result = report_dir / "host-report.json"
             code = gate.native_check(helper, "verify", module, artifact, baseline, result, project,
@@ -877,9 +938,13 @@ def main():
     check.add_argument("--replay-timeout", type=int, default=120, metavar="SECONDS")
     publish = commands.add_parser("release", help="Capture a release baseline or qualify a candidate build")
     build_options(publish)
+    publish.add_argument("--format", choices=("clap", "vst3"), default="clap",
+                         help="Plug-in ABI to qualify (default: clap)")
+    publish.add_argument("--plugin", type=Path, metavar="VST3", help="Qualify an existing VST3 bundle")
     reference = publish.add_mutually_exclusive_group(required=True)
     reference.add_argument("--capture", type=Path, metavar="DIRECTORY", help="Save a portable reference for this build")
-    reference.add_argument("--previous", type=Path, metavar="BASELINE_OR_BUILD", help="Saved baseline, previous build directory, or CLAP bundle")
+    reference.add_argument("--previous", type=Path, metavar="BASELINE_OR_BUILD",
+                           help="Saved baseline, previous build directory, or bundle for the selected format")
     publish.add_argument("--previous-project", type=Path, help="Project containing the previous build's declared assets")
     publish.add_argument("--fixture", type=Path, help="Release fixture for capture or a previous built plug-in")
     publish.add_argument("--report", type=Path, help="Write the portable JSON report to this path")

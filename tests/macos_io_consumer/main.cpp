@@ -154,12 +154,17 @@ void checkMidi() {
 int main(int argc, char** argv) try {
     if (argc == 3 && std::string_view(argv[1]) == "--loopback-uid") {
         checkLoopback(argv[2]);
+    } else if (argc == 2 && std::string_view(argv[1]) == "--smoke") {
+        cell::audio::CoreAudioDevice device;
+        const auto output = device.defaultDevice(false);
+        std::cout << "PASS Core Audio HAL queried the default output device (" << output << ")\n";
+        checkMidi();
     } else if (argc == 1) {
         checkMidi();
         checkAudio(false);
         checkAudio(true);
     } else {
-        throw std::invalid_argument("Use cell-macos-io-check [--loopback-uid UID]");
+        throw std::invalid_argument("Use cell-macos-io-check [--smoke | --loopback-uid UID]");
     }
     return 0;
 } catch (const std::exception& error) {
