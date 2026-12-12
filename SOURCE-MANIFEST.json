@@ -205,8 +205,8 @@
     },
     {
       "path": "examples/auv3_gain/main.mm",
-      "bytes": 13438,
-      "sha256": "36bf890cb75283bf85ac20d5ec6c8c87903f1f1ca26f0860a01a31b7acd2ba30"
+      "bytes": 14156,
+      "sha256": "b3ceff417efc4a8d580f7b9c967afb6098e7903bd9dfbac23803fcd0da29418e"
     },
     {
       "path": "examples/auv3_gain/midi_check.mm",

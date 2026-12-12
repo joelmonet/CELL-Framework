@@ -133,32 +133,47 @@ NSString* verifyRecalledUnit(AUAudioUnit* unit, NSDictionary<NSString*, id>* sta
     return failure;
 }
 
-void instantiate(AudioComponentDescription component, NSString* name, void (^complete)(AUAudioUnit*, NSString*)) {
+void discover(AudioComponentDescription component, NSString* name, void (^complete)(AUAudioUnit*, NSString*),
+              unsigned discoveryAttempts = 20) {
+    void (^retry)(void) = ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4),
+            dispatch_get_main_queue(), ^{ discover(component, name, complete, discoveryAttempts - 1); });
+    };
+    if (!AudioComponentFindNext(nullptr, &component)) {
+        if (discoveryAttempts) retry();
+        else complete(nil, [NSString stringWithFormat:@"Core Audio did not discover %@", name]);
+        return;
+    }
+
     NSLog(@"Instantiating %@", name);
     [AUAudioUnit instantiateWithComponentDescription:component options:instantiationOptions
         completionHandler:^(AUAudioUnit* unit, NSError* error) {
             // Core Audio controls the callback queue. Release it before making further AU calls.
             dispatch_async(dispatch_get_main_queue(), ^{
-                NSString* failure = unit ? nil :
-                    (error.localizedDescription ?: [NSString stringWithFormat:@"Could not load %@", name]);
-                NSLog(@"%@ %@", unit ? @"Instantiated" : @"Failed to instantiate", name);
-                complete(unit, failure);
+                if (unit) {
+                    NSLog(@"Instantiated %@", name);
+                    complete(unit, nil);
+                    return;
+                }
+#if TARGET_OS_OSX
+                // PlugInKit discovery can precede a usable Audio Component registration.
+                constexpr NSInteger invalidComponentId = -3000; // Component Manager invalidComponentID.
+                if (discoveryAttempts && [error.domain isEqualToString:NSOSStatusErrorDomain] &&
+                    error.code == invalidComponentId) {
+                    NSLog(@"%@ reported %@ %ld; waiting for Core Audio registration",
+                          name, error.domain, static_cast<long>(error.code));
+                    retry();
+                    return;
+                }
+#endif
+                NSString* failure = error ?
+                    [NSString stringWithFormat:@"Could not load %@ (%@ %ld): %@",
+                     name, error.domain, static_cast<long>(error.code), error.localizedDescription] :
+                    [NSString stringWithFormat:@"Could not load %@", name];
+                NSLog(@"%@", failure);
+                complete(nil, failure);
             });
         }];
-}
-
-void discover(AudioComponentDescription component, NSString* name, void (^complete)(AUAudioUnit*, NSString*),
-              unsigned discoveryAttempts = 20) {
-    if (!AudioComponentFindNext(nullptr, &component)) {
-        if (discoveryAttempts == 0) {
-            complete(nil, [NSString stringWithFormat:@"Core Audio did not discover %@", name]);
-        } else {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4),
-                dispatch_get_main_queue(), ^{ discover(component, name, complete, discoveryAttempts - 1); });
-        }
-        return;
-    }
-    instantiate(component, name, complete);
 }
 
 void runGainCheck(void (^complete)(NSString*)) {
@@ -174,7 +189,7 @@ void runGainCheck(void (^complete)(NSString*)) {
         parameter.value = -6;
         NSDictionary<NSString*, id>* state = unit.fullState;
         if (!state[@"Cell.EngineState"]) { complete(@"The effect did not save state"); return; }
-        instantiate(effect, @"second AUv3 effect instance", ^(AUAudioUnit* reopened, NSString* failure) {
+        discover(effect, @"second AUv3 effect instance", ^(AUAudioUnit* reopened, NSString* failure) {
             if (!reopened) { complete(failure); return; }
             if (NSString* failure = verifyRecalledUnit(reopened, state)) { complete(failure); return; }
             NSLog(@"Rendered the recalled AUv3 effect");
@@ -191,7 +206,7 @@ void runGainCheck(void (^complete)(NSString*)) {
 #else
             complete(nil);
 #endif
-        });
+        }, 0);
     });
 }
 
