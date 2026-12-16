@@ -270,8 +270,8 @@
     },
     {
       "path": "examples/jsfx_effect/CMakeLists.txt",
-      "bytes": 14027,
-      "sha256": "34ce3b220751088ab160f249b831e9a5cfe1d5d868be8f805310b016ecbc4a58"
+      "bytes": 13939,
+      "sha256": "d6cc7aaa3c09841825f2511dd66e395009545fd63013b1f6f3571dce3c10bb41"
     },
     {
       "path": "examples/jsfx_effect/CellMidiVelocity.jsfx",
@@ -705,8 +705,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 78903,
-      "sha256": "2af343427a22fb7f7b55709caea4c5156551fe95e7f5466502b741d8b04483e8"
+      "bytes": 78806,
+      "sha256": "cf3b9839083c39d340eeb7d2b132636b71dc186b90d53821205809170ca757bb"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -1020,8 +1020,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 56685,
-      "sha256": "a16ab6b80ef9c081264da1ac2dc8933f5011c75de87eef889fecbb6b7ff285ff"
+      "bytes": 56732,
+      "sha256": "13c329a91cdb3fccc44c14fbcc6149607b208997aa60063fab3ad584ec58661e"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -3925,8 +3925,8 @@
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 23724,
-      "sha256": "a7fe9cb7a948d2fb6cefa2719d193e7c71d4fd335967db07b1d8e6778caa4eab"
+      "bytes": 23519,
+      "sha256": "c7e241fd1f19ffc17089fdaab0038aba347d125b038fc53467b5a19b3b11f379"
     },
     {
       "path": "tools/project/README.md",
