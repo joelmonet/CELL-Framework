@@ -132,6 +132,7 @@ def new_project(args):
         "cell-project.json": (json.dumps({
             "schema": "cell.project.v1", "name": args.name, "plugin_id": plugin_id,
             "template": args.template or "effect", "formats": formats,
+            "editor": "native" if args.ui else "designer" if args.designer_dir is not None else "default",
         }, indent=2) + "\n").encode("utf-8"),
     }
     # The SDK configures this Python file on installation. Keep the Turtle
@@ -641,15 +642,21 @@ def macos_cross_options(parser):
     parser.add_argument("--arch", choices=("arm64", "x86_64", "universal"), default="universal",
                         help="Select one macOS slice or both")
     parser.add_argument("--zig", type=Path, help="Path to the Zig compiler")
+    parser.add_argument("--editor", choices=("headless", "native", "designer"),
+                        help="Require an editor mode from the local macOS toolchain")
 
 
 def doctor(args):
     if args.macos_cross:
-        from cell_macos import TARGETS, doctor as cross_doctor
+        from cell_macos import TARGETS, doctor as cross_doctor, require_editor
         if args.validator or args.record or args.replay:
             raise ValueError("--macos-cross runs compile and link probes without native host tests")
+        require_editor(args.editor or "headless")
         cross_doctor(args.zig, tuple(TARGETS) if args.arch == "universal" else (args.arch,))
+        print("Local macOS targets: headless CLAP and VST3. Native and Designer editors require the native SDK build.")
         return 0
+    if args.editor:
+        raise ValueError("Use --editor with doctor --macos-cross")
     validators = dict(args.validator)
     if len(validators) != len(args.validator) or validators.keys() - {"clap", "vst3"}:
         raise ValueError("Select each validator format at most once (clap or vst3)")

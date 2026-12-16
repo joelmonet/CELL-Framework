@@ -62,9 +62,15 @@ and copy the VST3 CMake block and processor UID receipt from its
 `CMakeLists.txt`. Keep your existing processor and identity files.
 
 The command builds the existing processor with the selected format's Cell
-adapter and disables the native and Designer editors in the artifact. Parameter
-IDs and VST3 processor/controller UIDs come from the same code used for native
-builds. Headless CLAP BankedTrim retains its program memory, automation and
+adapter. A project generated with an explicit `--ui` or `--designer-dir`
+request needs a native macOS SDK build. The local build reports that
+requirement before compiling. Use `--editor headless` to deliberately
+produce a headless package from that project. To check an editor
+requirement without attempting a build, use
+`cell doctor --macos-cross --editor native` or `--editor designer`.
+The default BankedTrim template supplies a Designer export for native builds
+and uses headless mode through `cell build-macos`. Parameter IDs and VST3
+processor/controller UIDs come from the same code used for native builds. Headless CLAP BankedTrim retains its program memory, automation and
 SysEx contracts.
 
 The ZIP contains the plug-in bundle, the applicable licenses and runtime notices,
@@ -75,6 +81,38 @@ at the end of the build with the file. Cell writes its own universal container,
 validates the architecture headers and matching bundle resources, and preserves
 the bytes of each slice. ZIP entries use fixed timestamps and permissions.
 The toolchain and packager run locally without needing a build service.
+
+## Compile an existing headless VST3 target
+
+A consumer with its own CMake project can use the Zig toolchain directly
+with a matching Cell SDK install for each target slice. Reuse the
+consumer's existing processor library and its published factory IDs.
+The toolchain supplies the Zig-specific VST3 platform entry when the
+consumer passes the local Steinberg checkout as `VST3_SDK`.
+
+```cmake
+find_package(Cell CONFIG REQUIRED COMPONENTS Core DSP)
+
+# Existing consumer target and its released identity values.
+target_link_libraries(my_processor PUBLIC Cell::DSP)
+cell_add_vst3_plugin(MyPlugin_VST3 PROCESSOR my_processor
+    ID "${released_id}" NAME "${product_name}"
+    VST3_SDK "${steinberg_sdk}"
+    VST3_PROCESSOR_UID "${released_processor_uid}"
+    VST3_CONTROLLER_UID "${released_controller_uid}")
+get_target_property(bundle MyPlugin_VST3 SMTG_PLUGIN_PACKAGE_PATH)
+get_target_property(processor_uid MyPlugin_VST3 CELL_VST3_PROCESSOR_UID)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/vst3-$<CONFIG>.txt"
+    CONTENT "${bundle}\n${processor_uid}\n")
+```
+
+Use `VST3_SDK` in the `CELL_MACOS_ZIG` configuration. With native Xcode,
+add the official VST3 SDK with its CMake setup before calling
+`cell_add_vst3_plugin`. Keep the same `ID`, processor FUID and controller
+FUID in both paths. Supply each FUID as 32 hexadecimal digits in the
+SDK constructor's four-word order. Configure the consumer with
+`CMAKE_TOOLCHAIN_FILE`, the same `CELL_MACOS_ARCH` and Zig executable used
+for its SDK slice, and that slice's `Cell_DIR`.
 
 ## Dependency inventory
 

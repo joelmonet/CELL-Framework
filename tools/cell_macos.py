@@ -305,6 +305,28 @@ def stage_source(source, work):
     return root, work
 
 
+def require_editor(editor):
+    if editor in ("native", "designer"):
+        raise ValueError(f"The local Zig macOS builder cannot package a {editor} editor. "
+                         "Use a native macOS SDK build, or explicitly request --editor headless.")
+    if editor != "headless":
+        raise ValueError(f"Unknown macOS editor mode: {editor}")
+
+
+def project_editor(project, manifest):
+    editor = manifest.get("editor")
+    if editor not in (None, "default"):
+        return editor
+    # Detect a CMake editor choice in default and older generated projects.
+    config = (project / "CMakeLists.txt").read_text(encoding="utf-8")
+    if re.search(r'^option\(CELL_PROJECT_UI "[^"]*" ON\)$', config, re.MULTILINE):
+        return "native"
+    if manifest.get("template") != "banked" and re.search(
+            r'^option\(CELL_PROJECT_DESIGNER "[^"]*" ON\)$', config, re.MULTILINE):
+        return "designer"
+    return "headless"
+
+
 def build(args, artifact_path, default_source):
     project = args.project.resolve()
     source = args.cell_source.resolve() if args.cell_source else default_source
@@ -313,6 +335,7 @@ def build(args, artifact_path, default_source):
     format_label = format_name.upper()
     if manifest.get("schema") != "cell.project.v1" or format_name not in manifest.get("formats", []):
         raise ValueError(f"Use a generated Cell desktop project that enables {format_label}")
+    require_editor(args.editor or project_editor(project, manifest))
     vst3_sdk = args.vst3_sdk.resolve() if args.vst3_sdk else None
     if format_name == "vst3":
         required = ("CMakeLists.txt", "LICENSE.txt", "base/source/fstring.cpp",

@@ -705,8 +705,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 78806,
-      "sha256": "cf3b9839083c39d340eeb7d2b132636b71dc186b90d53821205809170ca757bb"
+      "bytes": 79033,
+      "sha256": "d9c6996b32eb0bee79bbee4a220cfc85eecadae551597a3426b07298be43f29f"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -825,8 +825,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 25019,
-      "sha256": "b715b20f93a4568bbdfd6d7f13100a814a400d2ac96dadbc788ff2a6a7712390"
+      "bytes": 26995,
+      "sha256": "effe144d7ddb40661f004a0f0ebf2a229f20a5b01e68bdea30acb8fcd5342b13"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -3244,6 +3244,11 @@
       "sha256": "c0c6de1baa7c8a5abbbc8b4b5d0ca203c4d3b28fc824b9065328b778db775a73"
     },
     {
+      "path": "tests/test_macos_editor.py",
+      "bytes": 2902,
+      "sha256": "3d2e9b8be80235e469cb16ebdaf7c9622100eb27886cc38ebf618485d2d2fc58"
+    },
+    {
       "path": "tests/test_macos_source_zip.py",
       "bytes": 2654,
       "sha256": "42070a5055f4a422a5dc80d5db9ed70afd299e95085cb6fcfd3ebcab265b8671"
@@ -3860,13 +3865,13 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 52403,
-      "sha256": "d3a98716a025a53bd1c872277b76be8ec7436577a243ccc2a10aeb0cb7ff4863"
+      "bytes": 52949,
+      "sha256": "5d71af51e3511dd3273047538dcea2736fe446c61309260512928c3f9b4f59ea"
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 19951,
-      "sha256": "a57ff2bd8ab7c6b08231000019bd82363a13502f8c1649c10eef991464abba0f"
+      "bytes": 20958,
+      "sha256": "4e5da11f2add64f233d955d110666073551e4cf96871eaebacb1fb3c8bdfddd7"
     },
     {
       "path": "tools/cell_release.py",
@@ -3920,13 +3925,13 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24898,
-      "sha256": "fd709857995095f6f422c64cdaf07740aed88073c6be9a726b2bcb495878a9c9"
+      "bytes": 24928,
+      "sha256": "df064cd8e9b21dfea74af942f24857d22763ccdeedc15fd65f0ed9c75637f1cd"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 23519,
-      "sha256": "c7e241fd1f19ffc17089fdaab0038aba347d125b038fc53467b5a19b3b11f379"
+      "bytes": 23770,
+      "sha256": "3baf5e8cfa2a606b155378e391c5f84e109ded19699e671f57d76a69a31a3f29"
     },
     {
       "path": "tools/project/README.md",

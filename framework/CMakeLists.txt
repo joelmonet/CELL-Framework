@@ -28,6 +28,10 @@ set(CELL_FAST_FLOAT_INCLUDE_DIR "" CACHE PATH "Optional fast_float include direc
 set(CELL_SDK_MACOS_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching Cell source ZIP for the installed local macOS builder")
 set(CELL_MINIAUDIO_INCLUDE_DIR "" CACHE PATH "Directory containing the separately licensed miniaudio.h")
 
+if(CELL_MACOS_ZIG AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
+    message(FATAL_ERROR "The Cell Zig macOS toolchain does not build the native UI or WebView components. Use the native macOS SDK build for these components.")
+endif()
+
 if((ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
     message(FATAL_ERROR "Cell's desktop UI and WebView targets are unavailable on ${CMAKE_SYSTEM_NAME}. Provide the presentation layer in your mobile app.")
 endif()
