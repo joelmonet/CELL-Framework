@@ -1095,8 +1095,8 @@
     },
     {
       "path": "framework/cmake/toolchains/macos-ui/CellAppKit.hpp",
-      "bytes": 12025,
-      "sha256": "2a833b20fcf7e91b984ca2f948f70e3642ae4e50cbc325ac9a77597bdded917b"
+      "bytes": 12089,
+      "sha256": "17265d767b3a7a7273127d309e3e18e103e261239b353e0783d067d3eefaab31"
     },
     {
       "path": "framework/cmake/toolchains/macos-ui/CoreGraphics.tbd",

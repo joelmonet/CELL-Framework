@@ -182,7 +182,7 @@ __attribute__((objc_root_class))
 @property(readonly) NSWindow* window;
 @property(readonly) NSRect bounds;
 @property(readonly) CALayer* layer;
-@property BOOL hidden;
+@property(getter=isHidden) BOOL hidden;
 @property BOOL wantsLayer;
 @property NSViewLayerContentsRedrawPolicy layerContentsRedrawPolicy;
 - (void)addSubview:(NSView*)view;
@@ -197,14 +197,14 @@ __attribute__((objc_root_class))
 - (instancetype)initWithContentRect:(NSRect)rect styleMask:(NSWindowStyleMask)mask
                             backing:(NSBackingStoreType)backing defer:(BOOL)defer;
 @property(readonly) const NSRect frame;
-@property(readonly) BOOL visible;
+@property(readonly, getter=isVisible) BOOL visible;
 @property(readonly) CGFloat backingScaleFactor;
 @property(readonly) NSScreen* screen;
 @property(readonly) NSResponder* firstResponder;
 @property(weak) id<NSWindowDelegate> delegate;
 @property(strong) NSView* contentView;
 @property(copy) NSString* title;
-@property BOOL releasedWhenClosed;
+@property(getter=isReleasedWhenClosed) BOOL releasedWhenClosed;
 @property NSSize contentMinSize;
 @property NSSize contentMaxSize;
 - (void)center;
