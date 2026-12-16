@@ -1,0 +1,125 @@
+name: Cell BankedTrim quickstart
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  quickstart:
+    name: BankedTrim quickstart (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux-x64 }
+          - { runner: windows-2022, platform: windows-x64 }
+          - { runner: macos-15, platform: macos-arm64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: ci-vst3
+          persist-credentials: false
+      - name: Checkout the VST3 build and hosting sources
+        run: git -C ci-vst3 submodule update --init --depth=1 base cmake pluginterfaces public.sdk
+      - uses: actions/checkout@v4
+        if: runner.os == 'macOS'
+        with:
+          repository: fastfloat/fast_float
+          ref: 01ce95dfe46abccf3264fbccf9f5139ea9016cd2
+          path: ci-fast-float
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Prepare Linux REAPER
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_linux_x86_64.tar.xz -o "$RUNNER_TEMP/reaper.tar.xz"
+          printf '%s  %s\n' c2f9d8616bd1dc6175993b82451e1c6e352c6761e7ae6d72400a3f3dfb03bedb "$RUNNER_TEMP/reaper.tar.xz" | sha256sum -c
+          tar -xJf "$RUNNER_TEMP/reaper.tar.xz" -C "$RUNNER_TEMP"
+          if ! command -v xvfb-run >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth
+          fi
+          echo "CELL_QUICKSTART_REAPER=$RUNNER_TEMP/reaper_linux_x86_64/REAPER/reaper" >> "$GITHUB_ENV"
+
+      - name: Prepare Windows REAPER
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'reaper-install.exe'
+          curl.exe -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_x64-install.exe -o $installer
+          if ($LASTEXITCODE -ne 0) { throw 'REAPER download failed' }
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne '02af50cc5c5417b92efde1e8fbdb4f37564e8545c3da409782ecbe7c0e90df76') { throw 'Incorrect REAPER installer digest' }
+          $target = Join-Path $env:RUNNER_TEMP 'REAPER'
+          & "$env:ProgramFiles/7-Zip/7z.exe" x "-o$target" $installer -y
+          if ($LASTEXITCODE -ne 0) { throw 'Could not extract REAPER' }
+          $reaper = Get-ChildItem -LiteralPath $target -Filter reaper.exe -Recurse | Select-Object -First 1
+          if (!$reaper) { throw 'The extracted REAPER executable is missing' }
+          "CELL_QUICKSTART_REAPER=$($reaper.FullName)" >> $env:GITHUB_ENV
+          'CMAKE_GENERATOR=Visual Studio 17 2022' >> $env:GITHUB_ENV
+          'CMAKE_GENERATOR_PLATFORM=x64' >> $env:GITHUB_ENV
+
+      - name: Prepare macOS REAPER
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p "$RUNNER_TEMP/reaper-image"
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_universal.dmg -o "$RUNNER_TEMP/reaper.dmg"
+          printf '%s  %s\n' 259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
+          printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
+          trap 'hdiutil detach "$RUNNER_TEMP/reaper-image"' EXIT
+          ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          swiftc tools/reaper_ci_dialogs.swift -o "$RUNNER_TEMP/reaper-alert"
+          echo "CELL_QUICKSTART_REAPER=$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER" >> "$GITHUB_ENV"
+
+      - name: Build the SDK for installation
+        shell: bash
+        run: |
+          options=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            options=(-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 "-DCELL_FAST_FLOAT_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-fast-float/include")
+          fi
+          cmake -S framework -B "$RUNNER_TEMP/quickstart-sdk-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_LIBDIR=lib "${options[@]}"
+          cmake --build "$RUNNER_TEMP/quickstart-sdk-build" --config Release --parallel 4
+
+      - name: Time install through verified REAPER render
+        shell: bash
+        run: |
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run -a); fi
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            "$RUNNER_TEMP/reaper-alert" "$CELL_QUICKSTART_REAPER" > "$RUNNER_TEMP/quickstart-reaper-alert.log" 2>&1 &
+            observer=$!
+            trap 'kill "$observer" 2>/dev/null || true' EXIT
+          fi
+          "${display[@]}" python tools/qualify_quickstart.py \
+            --sdk-build "$RUNNER_TEMP/quickstart-sdk-build" --vst3-sdk ci-vst3 \
+            --reaper "$CELL_QUICKSTART_REAPER" --output-dir "$RUNNER_TEMP/quickstart"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: banked-quickstart-${{ matrix.platform }}
+          include-hidden-files: true
+          path: |
+            ${{ runner.temp }}/quickstart/report.json
+            ${{ runner.temp }}/quickstart/*.log
+            ${{ runner.temp }}/quickstart/BankedTrim/.cell-run/run-*/*.log
+            ${{ runner.temp }}/quickstart/BankedTrim/.cell-run/run-*/report.json
+            ${{ runner.temp }}/quickstart/reaper/vst3*
+            ${{ runner.temp }}/quickstart-reaper-alert.log
+          if-no-files-found: warn

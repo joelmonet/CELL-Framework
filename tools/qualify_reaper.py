@@ -14,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 import wave
 import zipfile
 
@@ -209,10 +210,13 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
             "artifact_sha256": prior_result.get("artifact_sha256"),
             "project_sha256": copy_project_for_render(prior_run / project.name, project),
         }
+    started = time.monotonic()
     host, effect = run_project_script(name, executable, env, run, host_paths[project], host_paths[script],
                                       inspect=bool(origin), phase="setup")
+    setup_seconds = time.monotonic() - started
     if not project.is_file():
         raise ValueError(f"Missing saved project {project}")
+    started = time.monotonic()
     completed_cycles = int(bool(origin))
     if origin or automation or banked or reopen_cycles > 1:
         for cycle in range(completed_cycles + 1, reopen_cycles + 1):
@@ -220,12 +224,16 @@ def qualify_format(name, artifact, executable, env, run, stimulus, host_paths, s
             host, effect = run_project_script(name, executable, env, run, host_paths[project], host_paths[script],
                                               inspect=True, phase=phase)
             completed_cycles += 1
+    reopen_seconds = time.monotonic() - started
+    started = time.monotonic()
     run_reaper(executable, ["-renderproject", host_paths[project]], env, run / f"{name}-render.log")
     measured = verify_render(run / f"{name}.wav", stimulus, automation, gain_db)
     action = "imported, reopened" if origin else "saved, reopened"
     print(f"{name}: {action} and rendered {measured['frames']} frames in REAPER {host}", flush=True)
     result = dict(measured, passed=True, effect=effect, host=host, reopen_quit_cycles=completed_cycles,
-                  artifact_sha256=hashlib.sha256(artifact.read_bytes()).hexdigest())
+                  artifact_sha256=hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                  timings_seconds={"setup": round(setup_seconds, 3), "reopen": round(reopen_seconds, 3),
+                                   "render_and_verify": round(time.monotonic() - started, 3)})
     if provenance:
         if prior_report.get("release"):
             provenance["release"] = prior_report["release"]

@@ -502,8 +502,11 @@ def run_project(args):
     if mobile:
         stages, passed = run_mobile(args, project, manifest, report_dir)
     else:
-        if "clap" not in manifest["formats"]:
-            raise ValueError("The reference host needs a CLAP project. Generate with --format clap.")
+        format_name = "clap"
+        if format_name not in manifest["formats"]:
+            if not args.build_only or "vst3" not in manifest["formats"]:
+                raise ValueError("The reference host needs a CLAP project. Generate with --format clap.")
+            format_name = "vst3"
         fallback = (Path("/Applications/REAPER.app/Contents/MacOS/REAPER"),
                     Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "REAPER (x64)/reaper.exe")
         host = None if args.build_only else executable(args.host, "reaper", fallback)
@@ -512,7 +515,7 @@ def run_project(args):
             raise ValueError("Use an out-of-source build directory")
         stages, passed = run_pipeline(desktop_pipeline(args, project, build, report_dir / "tests.xml"), report_dir)
         if passed:
-            artifact = artifact_path(build, args.config, "clap")
+            artifact = artifact_path(build, args.config, format_name)
             stages[1]["artifact"] = str(artifact)
             print(f"Built {artifact}", flush=True)
             if host:
