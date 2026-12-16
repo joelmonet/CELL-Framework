@@ -249,6 +249,30 @@ Set the app label, version name, and Android version code in
 `bundleRelease` and configure release signing with your Android signing
 credentials. [Android SDK and toolchain setup](ANDROID.md#run-a-designer-layout-in-an-android-app)
 
+## Measure the BankedTrim quickstart
+
+The BankedTrim workflow measures a clean Release SDK install, project generation,
+plug-in build and tests, and a verified render in REAPER. It uses the headless
+VST3 variant and the `Bank C / -28 dB Trim` factory preset. The probe saves and
+reopens the session and checks the plug-in identity and both rendered channels.
+SDK compilation and prerequisite downloads happen before the five-minute
+measurement begins. The report includes timings for individual build and host
+stages, and failures retain the logs. [GitHub Actions workflow](../.github/workflows/banked-quickstart.yml)
+
+Run the same check from a source checkout with an already built desktop SDK,
+the complete official VST3 SDK, and the native REAPER executable.
+
+```sh
+python tools/qualify_quickstart.py --sdk-build /path/to/sdk-build \
+  --vst3-sdk /path/to/vst3sdk --reaper /path/to/reaper \
+  --output-dir /path/to/new-quickstart-report
+```
+
+REAPER needs a display on Linux. Prefix the command with `xvfb-run -a` to
+run it on a virtual display. Read `report.json` in the output directory for
+the elapsed time and render error. The probe verifies offline audio at
+48 kHz and runs with a dedicated REAPER profile.
+
 ## Qualify a release
 
 Use `cell release` to compare a candidate with the previous build or a
