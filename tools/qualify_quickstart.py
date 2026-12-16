@@ -52,7 +52,7 @@ def qualify_host(reaper, artifact, processor_uid, folder):
                CELL_REAPER_RATE=str(RATE), CELL_REAPER_DURATION=str(FRAMES / RATE),
                CELL_REAPER_GAIN_DB=str(BANKED_GAIN_DB), CELL_REAPER_BANKED_PRESET=BANKED_PRESET,
                CELL_REAPER_PLUGIN_NAME=f"VST3: {PROJECT} (Cell Project)",
-               CELL_REAPER_AUTOMATION="", CELL_REAPER_OFFLINE_SETUP="1" if sys.platform == "darwin" else "0")
+               CELL_REAPER_AUTOMATION="", CELL_REAPER_PRIME_PRESET="1", CELL_REAPER_OFFLINE_SETUP="1" if sys.platform == "darwin" else "0")
     env.pop("CELL_REAPER_PLUGIN_MODULE", None)
     if sys.platform != "win32":
         env["CELL_REAPER_PLUGIN_MODULE"] = str(module)
