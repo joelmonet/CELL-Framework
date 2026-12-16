@@ -39,6 +39,11 @@
       "sha256": "b2e5ff0f23bce30f5797d7e03ddf2b1197734cff493902d908b1ba9b3d5b3c71"
     },
     {
+      "path": ".github/workflows/windows-offline-macos.yml",
+      "bytes": 8947,
+      "sha256": "3f7bc00fd43a1e0e8b30ea3f89563e9e9c51e4604ba49ac812733eb145a7cd6c"
+    },
+    {
       "path": ".github/workflows/windows-sdk.yml",
       "bytes": 4770,
       "sha256": "074d1fac893365f78f79387cd7adf70ffe2971040c8657d5d8e6ce004c10f253"
@@ -3915,8 +3920,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24847,
-      "sha256": "677242d263bd92d0efac0b80941e0f21425e88fedc7b4d18ea745b212f5596d9"
+      "bytes": 24898,
+      "sha256": "fd709857995095f6f422c64cdaf07740aed88073c6be9a726b2bcb495878a9c9"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
@@ -3990,13 +3995,13 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 8724,
-      "sha256": "e704943041b74054e5a57c1694e6b5219a9441fd1bd5f22812297c8212ef5321"
+      "bytes": 9477,
+      "sha256": "3868325a4793c1cc1e8d067f48e47abb6d05843f209d0066eafe4127e1c91ef3"
     },
     {
       "path": "tools/qualify_reaper.py",
-      "bytes": 32625,
-      "sha256": "a5ef96c76b72be1c3ee57ae452745d3ed577e2091e3953e840cd96fb363c2093"
+      "bytes": 32671,
+      "sha256": "987e25c42fe1050f46d69a814fa2ccfe6444a5dd0276b3fda4f449dc6a64639c"
     },
     {
       "path": "tools/reaper_ci_dialogs.swift",

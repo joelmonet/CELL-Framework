@@ -126,7 +126,7 @@ local function create_project()
     return track, fx, name
 end
 
-local function save_project(name)
+local function set_render_options(pattern)
     reaper.GetSetProjectInfo(0, "RENDER_SRATE", rate, true)
     reaper.GetSetProjectInfo(0, "RENDER_CHANNELS", 2, true)
     reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 0, true)
@@ -136,7 +136,11 @@ local function save_project(name)
     reaper.GetSetProjectInfo(0, "RENDER_DITHER", 0, true)
     assert(reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", "ZXZhdxgAAA==", true))
     assert(reaper.GetSetProjectInfo_String(0, "RENDER_FILE", root, true))
-    assert(reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", format, true))
+    assert(reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", pattern, true))
+end
+
+local function save_project(name)
+    set_render_options(format)
     -- Assign the filename, then perform a normal host save to refresh plug-in state.
     reaper.Main_SaveProjectEx(0, root .. "/" .. format .. ".rpp", 8)
     reaper.MarkProjectDirty(0)
@@ -173,7 +177,19 @@ end
 
 -- The isolated Mac profile runs with Core Audio inputs and outputs disabled.
 if os.getenv("CELL_REAPER_OFFLINE_SETUP") == "1" then
-    finish(xpcall(save_with_automation, debug.traceback))
+    if banked_preset and os.getenv("CELL_REAPER_PRIME_PRESET") == "1" then
+        -- With no audio device, let the offline render deliver the preset edit to the processor.
+        local function apply_preset_and_save()
+            local pattern = format .. "-preset-prime"
+            set_render_options(pattern)
+            reaper.Main_OnCommand(42230, 0) -- Render using current settings and close the render dialog.
+            assert(reaper.file_exists(root .. "/" .. pattern .. ".wav"), "Preset priming render did not complete")
+            return save_with_automation()
+        end
+        finish(xpcall(apply_preset_and_save, debug.traceback))
+    else
+        finish(xpcall(save_with_automation, debug.traceback))
+    end
     return
 end
 

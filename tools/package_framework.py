@@ -21,6 +21,7 @@ FILES = {
     ".github/workflows/raspberry-pi-os.yml",
     ".github/workflows/session-compatibility.yml",
     ".github/workflows/vst3-session-compatibility.yml",
+    ".github/workflows/windows-offline-macos.yml",
     "framework/SESSION-COMPATIBILITY.md",
     "tests/session_compatibility/CMakeLists.txt", "tests/session_compatibility/baseline.json",
     "tests/session_compatibility/qualify_vst3.py", "tests/session_compatibility/vst3-baseline.json",
