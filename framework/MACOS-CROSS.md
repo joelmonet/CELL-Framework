@@ -8,8 +8,8 @@ the exact archive produced by the build host.
 ## Build an existing project
 
 Use Python 3.9 or newer, CMake 3.24 or newer, Ninja, and Zig 0.15.2. Use a
-Cell SDK source checkout or extracted source package that matches the installed
-CLI. A native SDK installation contains libraries for the build host, so the
+Cell SDK source checkout, extracted source package, or source ZIP that matches
+the installed CLI. A native SDK installation contains libraries for the build host, so the
 command compiles target libraries from source for each slice.
 
 ```sh
@@ -17,6 +17,25 @@ cell doctor --macos-cross
 cell new CellGain --template effect --id org.example.cell.gain
 cell build-macos CellGain --cell-source /path/to/Cell-Framework --output CellGain-macos.zip
 ```
+
+A downloaded Cell source ZIP also works directly with `--cell-source`.
+To include it with an SDK you distribute or install locally, point the SDK
+configuration at the matching ZIP.
+
+```sh
+python3 tools/package_framework.py . /path/to/Cell-Framework-source.zip
+cmake -S framework -B sdk-build -DCMAKE_BUILD_TYPE=Release \
+  -DCELL_SDK_MACOS_SOURCE_ARCHIVE=/path/to/Cell-Framework-source.zip
+cmake --build sdk-build --config Release
+cmake --install sdk-build --config Release --prefix /path/to/cell-sdk
+```
+
+The installed `cell build-macos` finds the bundled source automatically.
+The complete VST3 SDK, when needed, can live in any local directory passed
+with `--vst3-sdk`. With these inputs and the toolchain already on disk, the
+build compiles, links, and packages both Mac slices offline. A reusable build
+directory keeps the expanded source and the built slices together by source
+archive digest.
 
 If you are using `python3 tools/cell.py` from the source checkout, the command
 can infer `--cell-source`. Use `--zig` to select a compiler outside PATH.
