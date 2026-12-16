@@ -202,6 +202,36 @@ native sheet, choose a WAV/AIFF and repeat with Cancel. Check first resize,
 input focus, Retina changes and app shutdown. Test the plug-in's editor in
 REAPER with the same archive hash recorded at build time.
 
+## Build HTTPS dependencies from local sources
+
+Products that use `CURL::libcurl`, `OpenSSL::SSL` and `OpenSSL::Crypto` can
+build those static target libraries on Linux before configuring the
+application. Install Perl and Make, and stage OpenSSL 3.5.9 and curl 8.24.0
+sources locally. Curl's commit is `e84766b621302deca6061aa5687a24e73bfaabbe`.
+The official `openssl-3.5.9.tar.gz` has SHA-256
+`603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a`.
+
+```sh
+for arch in x86_64 arm64; do
+  python3 "$cell_source/tools/build_macos_https.py" --arch "$arch" --zig "$zig" \
+    --openssl-source /path/to/openssl-3.5.9 --curl-source /path/to/curl \
+    --work-dir "$PWD/https-build-$arch" --prefix "$darwin_deps/$arch"
+done
+```
+
+Set the consumer's `CMAKE_PREFIX_PATH` to the corresponding target prefix,
+`CMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`, and
+`CMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE`. Keep the Cell SDK source and
+dependency paths available at link time so the imported targets can resolve
+their macOS framework stubs. Pass OpenSSL's `LICENSE.txt` and curl's
+`COPYING` to `cell package-macos` via separate `--notice` flags.
+
+This profile builds HTTP/HTTPS and retains IPv6, native DNS resolution,
+and certificate verification using the Mac's `/etc/ssl/cert.pem`.
+The link stubs use the OS's CommonCrypto, Core Foundation and
+SystemConfiguration entry points. Asset transfers, certificate failures,
+and authorization still need runtime checks on the target Macs.
+
 ## Dependency inventory
 
 | Needed by this build | Source and distribution boundary |

@@ -825,8 +825,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 31580,
-      "sha256": "b1d1fc7fb2fd549b31f079ff9b5f57fcbd38a468dd57298922f996651c0a901d"
+      "bytes": 33055,
+      "sha256": "f541a14e503881e50e63be71576383d61de127322251fce935b5a00e8c36d285"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -1062,6 +1062,31 @@
       "path": "framework/cmake/CellWindowsVersion.rc.in",
       "bytes": 667,
       "sha256": "8c001c7feadb42b94d25be41f084df4efeef91dc92105ed10498ba0c8ccbfc10"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-net/CommonCrypto/CommonCryptoError.h",
+      "bytes": 77,
+      "sha256": "851708246c9b52d4568a93f7fc007e1489508c9c0117e0669b9277cbe1a6d24c"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-net/CommonCrypto/CommonRandom.h",
+      "bytes": 209,
+      "sha256": "1f203cdffea8f7ce71edf6ccb3159d225083638db6a0425bc5588db42c85ec4a"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-net/CoreServices.tbd",
+      "bytes": 160,
+      "sha256": "05db655dfd5db885305b1d67c565b1a91a8584c2aa5b38b32d55bcdede897fec"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-net/SystemConfiguration.tbd",
+      "bytes": 270,
+      "sha256": "c877e0a87751643e57ee7485c64aece69222c87d438aa86b0776d072a507c180"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-net/SystemConfiguration/SCDynamicStoreCopySpecific.h",
+      "bytes": 287,
+      "sha256": "6b1a7691dd752ce99f90613550ad449083bde9c47f694cc3e1aa38d317855a1b"
     },
     {
       "path": "framework/cmake/toolchains/macos-ui/AppKit.tbd",
@@ -3889,6 +3914,11 @@
       "sha256": "3a22c2ee82fc6501848860fbde80642d88293745dc0625b144768c53707ac0f4"
     },
     {
+      "path": "tools/build_macos_https.py",
+      "bytes": 5252,
+      "sha256": "ae6e1a25309ea1dbc9a702617e37bb3398dddf3e87631ad10418ef809812bc94"
+    },
+    {
       "path": "tools/build_raspberry_pi.sh",
       "bytes": 2918,
       "sha256": "5f10cf8500550053efb09820545e94f1724aacc532ecca30675b32c19c3a2227"
@@ -3960,8 +3990,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 25303,
-      "sha256": "b7fbad64b2bf2d7bcb3e71755f8388d52930f58dc0e689d33903ba86cdec1677"
+      "bytes": 25704,
+      "sha256": "6347b50f9844446cbbbd3ae71712aabf12907f2d245e8208f66655f8a50964c8"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
