@@ -469,6 +469,7 @@ def qualify_macos_bundle(reaper, bundle, module, receipt, arch, run, automation,
                    f"{step['frame']}:{step['gain_db']}" for step in AUTOMATION_STEPS) if automation else "")
     if banked:
         env["CELL_REAPER_BANKED_PRESET"] = BANKED_PRESET
+        env["CELL_REAPER_PRIME_PRESET"] = "1"
     stimulus = stage_stimulus(run / "input.wav", import_run / "input.wav" if origin else None)
     result = qualify_format(format_name, module, executable, env, run, stimulus, paths, script, origin, automation, gain_db, reopen_cycles)
     saved_project = project.read_text(encoding="utf-8")

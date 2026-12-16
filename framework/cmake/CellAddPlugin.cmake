@@ -501,6 +501,25 @@ function(_cell_configure_plugin_bundle target id name)
         MACOSX_BUNDLE_GUI_IDENTIFIER "${id}" MACOSX_BUNDLE_INFO_PLIST "${plist}")
 endfunction()
 
+function(_cell_configure_zig_macos_bundle target id name format package_property)
+    _cell_configure_plugin_bundle(${target} "${id}" "${name}")
+    if(CMAKE_HOST_WIN32)
+        # CMake's Ninja bundle rules on Windows emit the module output twice.
+        set(bundle "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${name}.${format}")
+        set_target_properties(${target} PROPERTIES PREFIX "" SUFFIX ""
+            LIBRARY_OUTPUT_DIRECTORY "${bundle}/Contents/MacOS"
+            ${package_property} "${bundle}")
+        get_target_property(plist ${target} MACOSX_BUNDLE_INFO_PLIST)
+        file(GENERATE OUTPUT "${bundle}/Contents/Info.plist" INPUT "${plist}")
+    else()
+        set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION "${format}" PREFIX ""
+            SUFFIX ".${format}" ${package_property} "$<TARGET_BUNDLE_DIR:${target}>")
+    endif()
+    # Strip the Release debug map, which can contain build-host object paths.
+    target_link_options(${target} PRIVATE -shared "LINKER:-install_name,@rpath/${id}.${format}"
+        "$<$<CONFIG:Release>:LINKER:-S>")
+endfunction()
+
 function(_cell_embed_designer_resources target format html bindings)
     cmake_path(ABSOLUTE_PATH html NORMALIZE)
     cmake_path(ABSOLUTE_PATH bindings NORMALIZE)
@@ -637,15 +656,14 @@ function(cell_add_clap_plugin target)
     if(UNIX AND NOT APPLE)
         target_link_options(${target} PRIVATE "-Wl,--exclude-libs,ALL")
     endif()
-    if(APPLE)
-        set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap)
+    if(CELL_MACOS_ZIG)
+        _cell_configure_zig_macos_bundle(${target} "${P_ID}" "${P_NAME}" clap CELL_CLAP_PACKAGE_PATH)
+    elseif(APPLE)
+        set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION clap
+            CELL_CLAP_PACKAGE_PATH "$<TARGET_BUNDLE_DIR:${target}>")
         _cell_configure_plugin_bundle(${target} "${P_ID}" "${P_NAME}")
-        if(CELL_MACOS_ZIG)
-            # Zig emits a loadable Mach-O dylib inside the standard CLAP bundle.
-            target_link_options(${target} PRIVATE -shared "LINKER:-install_name,@rpath/${P_ID}.clap"
-                # The Release debug map would record temporary object paths.
-                "$<$<CONFIG:Release>:LINKER:-S>")
-        endif()
+    else()
+        set_property(TARGET ${target} PROPERTY CELL_CLAP_PACKAGE_PATH "$<TARGET_FILE:${target}>")
     endif()
 endfunction()
 
@@ -722,23 +740,7 @@ function(cell_add_vst3_plugin target)
     if(CELL_MACOS_ZIG)
         add_library(${target} MODULE "${adapters}/vst3.cpp" "${vst3_sdk_root}/public.sdk/source/main/macmain.cpp")
         target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/toolchains/vst3-macos")
-        _cell_configure_plugin_bundle(${target} "${P_ID}" "${P_NAME}")
-        if(CMAKE_HOST_WIN32)
-            # Under Windows, CMake's Ninja Core Foundation bundle rules
-            # emit duplicate module outputs. Lay out the Darwin bundle
-            # explicitly and let Ninja link the executable in place.
-            set(bundle "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/${P_NAME}.vst3")
-            set_target_properties(${target} PROPERTIES PREFIX "" SUFFIX ""
-                LIBRARY_OUTPUT_DIRECTORY "${bundle}/Contents/MacOS"
-                SMTG_PLUGIN_PACKAGE_PATH "${bundle}")
-            get_target_property(plist ${target} MACOSX_BUNDLE_INFO_PLIST)
-            file(GENERATE OUTPUT "${bundle}/Contents/Info.plist" INPUT "${plist}")
-        else()
-            set_target_properties(${target} PROPERTIES BUNDLE TRUE BUNDLE_EXTENSION vst3 PREFIX ""
-                SUFFIX ".vst3" SMTG_PLUGIN_PACKAGE_PATH "$<TARGET_BUNDLE_DIR:${target}>")
-        endif()
-        target_link_options(${target} PRIVATE -shared "LINKER:-install_name,@rpath/${P_ID}.vst3"
-            "$<$<CONFIG:Release>:LINKER:-S>")
+        _cell_configure_zig_macos_bundle(${target} "${P_ID}" "${P_NAME}" vst3 SMTG_PLUGIN_PACKAGE_PATH)
     else()
         # Steinberg variables live in its add_subdirectory() scope. Resolve the
         # official SDK's source directory locally when called by an outside consumer;

@@ -1,0 +1,192 @@
+name: Cell Windows offline macOS builds
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-offline-macos.yml'
+      - 'tools/cell_macos.py'
+      - 'tools/qualify_reaper.py'
+      - 'tools/qualify_reaper.lua'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Build macOS bundles offline in Windows
+    runs-on: windows-2022
+    timeout-minutes: 35
+    outputs:
+      clap_sha: ${{ steps.cross.outputs.clap_sha }}
+      vst3_sha: ${{ steps.cross.outputs.vst3_sha }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: steinbergmedia/vst3sdk
+          ref: 3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96
+          path: ci-vst3
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Stage all local build inputs
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git -C ci-vst3 -c core.autocrlf=false submodule update --init --depth=1 base pluginterfaces public.sdk
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Offline'
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $zigArchive = Join-Path $root 'zig.zip'
+          curl.exe -fsSL --retry 3 https://ziglang.org/download/0.15.2/zig-x86_64-windows-0.15.2.zip -o $zigArchive
+          $zigSha = (Get-FileHash -Algorithm SHA256 -LiteralPath $zigArchive).Hash.ToLowerInvariant()
+          if ($zigSha -ne '3a0ed1e8799a2f8ce2a6e6290a9ff22e6906f8227865911fb7ddedc3cc14cb0c') { throw 'Incorrect Windows Zig digest' }
+          python -m zipfile -e $zigArchive $root
+          $source = Join-Path $root 'cell-source.zip'
+          python tools/package_framework.py . $source
+          python -m zipfile -e $source "$root/source"
+          cmake -S "$root/source/Cell-Framework/framework" -B "$root/sdk-build" -G 'Visual Studio 17 2022' -A x64 `
+            -DBUILD_TESTING=OFF -DCMAKE_INSTALL_LIBDIR=lib "-DCELL_SDK_MACOS_SOURCE_ARCHIVE=$source"
+          cmake --build "$root/sdk-build" --config Release --parallel 4
+          cmake --install "$root/sdk-build" --config Release --prefix "$root/Installed SDK"
+          Move-Item -LiteralPath "$root/Installed SDK" -Destination "$root/Relocated SDK"
+          $staged = "$root/Relocated SDK/share/cell/macos-source.zip"
+          if ((Get-FileHash -LiteralPath $source).Hash -ne (Get-FileHash -LiteralPath $staged).Hash) {
+            throw 'Installed Cell source ZIP differs from the staged source'
+          }
+
+      - name: Cross-build both ZIPs with outbound access blocked
+        id: cross
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $root = Join-Path $env:RUNNER_TEMP 'Cell Offline'
+          $python = (Get-Command python.exe -CommandType Application).Source
+          $cell = Join-Path $root 'Relocated SDK/bin/cell.py'
+          $zig = Join-Path $root 'zig-x86_64-windows-0.15.2/zig.exe'
+          $sdk = (Resolve-Path ci-vst3).Path
+          $packages = Join-Path $root 'packages'
+          New-Item -ItemType Directory -Path $packages | Out-Null
+          $programs = @($python, $zig)
+          $programs += @(Get-Command cmake.exe,ninja.exe,git.exe,curl.exe,cmd.exe -CommandType Application -All |
+            Select-Object -ExpandProperty Source)
+          $programs = @($programs | Sort-Object -Unique)
+
+          $address = & $python -c "import socket; print(socket.gethostbyname('github.com'))"
+          $reachable = "import socket,sys; socket.create_connection((sys.argv[1],443),5).close()"
+          & $python -c $reachable $address
+          $blocked = @'
+          import socket
+          import sys
+
+          try:
+              socket.create_connection((sys.argv[1], 443), 5).close()
+          except OSError as error:
+              print(f"Outbound connection blocked: {error}")
+          else:
+              sys.exit("Offline control failed: the build interpreter can connect")
+          '@
+          $group = "Cell offline build $env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          try {
+            foreach ($program in $programs) {
+              New-NetFirewallRule -DisplayName "Cell offline $program" -Group $group -Program $program `
+                -Direction Outbound -Action Block -Profile Any | Out-Null
+            }
+            & $python -c $blocked $address
+            & $python $cell new BankedTrim --template banked --format clap --format vst3 `
+              --id org.cell.cross.banked --output "$root/BankedTrim"
+            foreach ($format in @('clap', 'vst3')) {
+              $options = @()
+              if ($format -eq 'vst3') { $options += @('--vst3-sdk', $sdk) }
+              & $python $cell build-macos "$root/BankedTrim" --format $format --zig $zig --jobs 4 `
+                --build-dir "$root/Cross Build" --output "$packages/BankedTrim-$format.zip" @options
+            }
+            & $python -c $blocked $address
+          } finally {
+            Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+          }
+          & $python -c $reachable $address
+          foreach ($format in @('clap', 'vst3')) {
+            $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath "$packages/BankedTrim-$format.zip").Hash.ToLowerInvariant()
+            "${format}_sha=$sha" >> $env:GITHUB_OUTPUT
+            Write-Output "Windows-built BankedTrim $format SHA-256 $sha"
+          }
+          [ordered]@{ programs = $programs; network_probe = $address; blocked_before_and_after_build = $true } |
+            ConvertTo-Json | Set-Content "$packages/offline-evidence.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-offline-macos-bundles
+          path: ${{ runner.temp }}/Cell Offline/packages/
+          if-no-files-found: error
+          retention-days: 30
+
+  reaper:
+    name: REAPER native macOS (${{ matrix.arch }})
+    needs: windows
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: macos-15, arch: arm64 }
+          - { runner: macos-15-intel, arch: x86_64 }
+    env:
+      ARCH: ${{ matrix.arch }}
+      CLAP_SHA: ${{ needs.windows.outputs.clap_sha }}
+      VST3_SHA: ${{ needs.windows.outputs.vst3_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-offline-macos-bundles
+          path: ${{ runner.temp }}/windows-build
+      - name: Stage native REAPER
+        run: |
+          test "$(uname -m)" = "$ARCH"
+          mkdir -p "$RUNNER_TEMP/report" "$RUNNER_TEMP/reaper-image"
+          curl -fsSL --retry 3 https://www.reaper.fm/files/7.x/reaper786_universal.dmg -o "$RUNNER_TEMP/reaper.dmg"
+          printf '%s  %s\n' 259f140eccd919b57d1faf5b2851a35ca077dd9993ca7cc5eb28d6d57b777866 "$RUNNER_TEMP/reaper.dmg" | shasum -a 256 -c
+          printf 'Y\n' | hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/reaper-image" "$RUNNER_TEMP/reaper.dmg"
+          trap 'hdiutil detach "$RUNNER_TEMP/reaper-image"' EXIT
+          ditto "$RUNNER_TEMP/reaper-image/REAPER.app" "$RUNNER_TEMP/REAPER.app"
+          swiftc tools/reaper_ci_dialogs.swift -o "$RUNNER_TEMP/reaper-alert"
+      - name: Reopen and render the original Windows ZIPs
+        run: |
+          reaper="$RUNNER_TEMP/REAPER.app/Contents/MacOS/REAPER"
+          "$RUNNER_TEMP/reaper-alert" "$reaper" > "$RUNNER_TEMP/report/reaper-alert.txt" 2>&1 &
+          observer=$!
+          trap 'kill "$observer" 2>/dev/null || true' EXIT
+          result=0
+          python3 tools/qualify_reaper.py --reaper "$reaper" \
+            --macos-package "$RUNNER_TEMP/windows-build/BankedTrim-clap.zip" --sha256 "$CLAP_SHA" \
+            --automation --reopen-cycles 2 --output-dir "$RUNNER_TEMP/report/clap" || result=1
+          python3 tools/qualify_reaper.py --reaper "$reaper" \
+            --macos-package "$RUNNER_TEMP/windows-build/BankedTrim-vst3.zip" --sha256 "$VST3_SHA" \
+            --banked --reopen-cycles 2 --output-dir "$RUNNER_TEMP/report/vst3" || result=1
+          for format in clap vst3; do
+            if [[ -f "$RUNNER_TEMP/report/$format/report.json" ]]; then
+              cat "$RUNNER_TEMP/report/$format/report.json"
+            fi
+          done
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: offline-macos-reaper-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/report/*.txt
+            ${{ runner.temp }}/report/*/*.json
+            ${{ runner.temp }}/report/*/*.txt
+            ${{ runner.temp }}/report/*/*.rpp
+            ${{ runner.temp }}/report/*/*.wav
+            ${{ runner.temp }}/report/*/*.log
+          if-no-files-found: warn
