@@ -41,7 +41,7 @@ def qualify_host(reaper, artifact, processor_uid, folder):
 
     profile = folder / "reaper.ini"
     if sys.platform == "darwin":
-        settings = "[REAPER]\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\nuserewire=0\n"
+        settings = "[REAPER]\ncoreaudiobs=512\ncoreaudioindevnew=<none>\ncoreaudiooutdevnew=<none>\nuserewire=0\n"
     elif sys.platform == "win32":
         settings = f"[audioconfig]\nmode=4\ndummy_srate={RATE}\n\n[REAPER]\n"
     else:
@@ -57,6 +57,8 @@ def qualify_host(reaper, artifact, processor_uid, folder):
     if sys.platform != "win32":
         env["CELL_REAPER_PLUGIN_MODULE"] = str(module)
     executable = [str(reaper), "-newinst", "-nosplash", "-ignoreerrors", "-cfgfile", str(profile)]
+    if sys.platform == "darwin":
+        executable[:0] = ["/usr/bin/arch", f"-{platform.machine()}"]
     stimulus = stage_stimulus(folder / "input.wav")
     script = Path(__file__).with_name("qualify_reaper.lua").resolve()
     project = folder / "vst3.rpp"

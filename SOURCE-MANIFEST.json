@@ -16,7 +16,7 @@
     {
       "path": ".github/workflows/banked-quickstart.yml",
       "bytes": 5775,
-      "sha256": "1514f89667e3e3880a562ea9050320b938a36db9dc2f68923f061e4d79acff1b"
+      "sha256": "ca351ba99acc791fb35cc46b8a19aed3778baa313877bbdf4604bb37f7196937"
     },
     {
       "path": ".github/workflows/clap-contracts.yml",
@@ -3985,8 +3985,8 @@
     },
     {
       "path": "tools/qualify_quickstart.py",
-      "bytes": 8568,
-      "sha256": "1e9fa7c959b25ba5c6e5b24b6879944056c53ba1f588ff6cb49972f2ccb2ae1e"
+      "bytes": 8687,
+      "sha256": "cf0d182b5f1ca0825b380ff44e963b6e71c40b5d946caec5244ecfacf00b8499"
     },
     {
       "path": "tools/qualify_raspberry_pi.py",
