@@ -700,8 +700,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 78389,
-      "sha256": "3c1dc227b6272145d88ede7071901fe59f34730bbd3f8659c7f4076ba552c87b"
+      "bytes": 78903,
+      "sha256": "2af343427a22fb7f7b55709caea4c5156551fe95e7f5466502b741d8b04483e8"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -820,8 +820,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 24105,
-      "sha256": "2fd9a8722c538521f9b4fa2992a982b363335ca6f68cab2f06fa1c9b68aa82eb"
+      "bytes": 25019,
+      "sha256": "b715b20f93a4568bbdfd6d7f13100a814a400d2ac96dadbc788ff2a6a7712390"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -3239,6 +3239,11 @@
       "sha256": "c0c6de1baa7c8a5abbbc8b4b5d0ca203c4d3b28fc824b9065328b778db775a73"
     },
     {
+      "path": "tests/test_macos_source_zip.py",
+      "bytes": 2654,
+      "sha256": "42070a5055f4a422a5dc80d5db9ed70afd299e95085cb6fcfd3ebcab265b8671"
+    },
+    {
       "path": "tests/test_network_audio_devices.py",
       "bytes": 20037,
       "sha256": "4abf9d0988f02c86939bef351cb71f2c3c8856fe989f308a02a8449b61bbd570"
@@ -3850,13 +3855,13 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 52240,
-      "sha256": "3c863938cc5da580836578d72b34c4f95dbcccd95d42212b64690c19d2ae98d5"
+      "bytes": 52403,
+      "sha256": "d3a98716a025a53bd1c872277b76be8ec7436577a243ccc2a10aeb0cb7ff4863"
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 16564,
-      "sha256": "90ea0f09d7f16f4ee767e5d91596e33d481ce5a4933f150252be1da8ff18079f"
+      "bytes": 19951,
+      "sha256": "a57ff2bd8ab7c6b08231000019bd82363a13502f8c1649c10eef991464abba0f"
     },
     {
       "path": "tools/cell_release.py",
@@ -3910,8 +3915,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24813,
-      "sha256": "748d72596229b3b9f61d72f5d9e3ca0c2fd207ce23470b93d5e7fb2bca70c988"
+      "bytes": 24847,
+      "sha256": "677242d263bd92d0efac0b80941e0f21425e88fedc7b4d18ea745b212f5596d9"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

@@ -2,6 +2,7 @@
 """Build and package headless macOS plug-ins using Zig."""
 from contextlib import nullcontext
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -247,12 +248,66 @@ def package(bundles, plugin_id, output, zig, version, source, format_name="clap"
     return report
 
 
+def stage_source(source, work):
+    """Expand a Cell SDK source ZIP once per archive digest and build directory."""
+    if source.is_dir():
+        return source, work
+    if source.suffix.lower() != ".zip" or not source.is_file():
+        raise ValueError("Supply --cell-source with a matching Cell source directory or ZIP, "
+                         "or install the SDK with CELL_SDK_MACOS_SOURCE_ARCHIVE")
+    limit = 128 * 1024 * 1024
+    with source.open("rb") as stream:
+        payload = stream.read(limit + 1)
+    if len(payload) > limit:
+        raise ValueError("The Cell source ZIP exceeds the 128 MiB size limit")
+    work = work / ("source-" + digest(payload))
+    root = work / "Cell-Framework"
+    if root.is_dir():
+        return root, work
+
+    manifest_name = "Cell-Framework/SOURCE-MANIFEST.json"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive, tempfile.TemporaryDirectory(dir=work) as staging:
+            names = set(archive.namelist())
+            if (manifest_name not in names or len(names) != len(archive.infolist())
+                    or sum(item.file_size for item in archive.infolist()) > limit):
+                raise ValueError("Invalid Cell source ZIP file inventory or unpacked size")
+            manifest_bytes = archive.read(manifest_name)
+            manifest = json.loads(manifest_bytes)
+            if not isinstance(manifest, dict) or manifest.get("schema") != "cell.framework-source.v1":
+                raise ValueError("Expected a cell.framework-source.v1 manifest")
+            files = manifest.get("files")
+            if not isinstance(files, list) or len(files) != len(names) - 1:
+                raise ValueError("The Cell source manifest does not match its ZIP inventory")
+            expected = {manifest_name.casefold()}
+            staged_root = Path(staging) / "Cell-Framework"
+            for record in files:
+                name = record.get("path") if isinstance(record, dict) else None
+                if not isinstance(name, str):
+                    raise ValueError("Invalid Cell source file record")
+                path = PurePosixPath(name)
+                member = f"Cell-Framework/{name}"
+                if (not path.parts or path.is_absolute() or name != path.as_posix() or ".." in path.parts
+                        or "\\" in name or ":" in name or member.casefold() in expected or member not in names):
+                    raise ValueError(f"Unsafe or missing Cell source ZIP member: {name}")
+                expected.add(member.casefold())
+                data = archive.read(member)
+                if len(data) != record.get("bytes") or digest(data) != record.get("sha256"):
+                    raise ValueError(f"Source ZIP contents differ from the manifest: {name}")
+                target = staged_root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(data)
+            (staged_root / "SOURCE-MANIFEST.json").write_bytes(manifest_bytes)
+            staged_root.rename(root)
+    except (zipfile.BadZipFile, RuntimeError, UnicodeDecodeError) as error:
+        raise ValueError(f"Could not read the Cell source ZIP: {error}") from error
+    return root, work
+
+
 def build(args, artifact_path, default_source):
     project = args.project.resolve()
     source = args.cell_source.resolve() if args.cell_source else default_source
-    toolchain = source / "framework/cmake/toolchains/macos-zig.cmake"
-    if not toolchain.is_file():
-        raise ValueError("Supply --cell-source with a matching Cell SDK source checkout or extracted source package")
     manifest = json.loads((project / "cell-project.json").read_text(encoding="utf-8"))
     format_name = args.format
     format_label = format_name.upper()
@@ -273,18 +328,22 @@ def build(args, artifact_path, default_source):
         raise ValueError("The generated project manifest and stable plug-in ID disagree")
 
     arches = tuple(TARGETS) if args.arch == "universal" else (args.arch,)
-    zig, version = doctor(args.zig, arches)
     suffix = "-vst3" if format_name == "vst3" else ""
     output = args.output.resolve() if args.output else project / f"{name}-macos-{args.arch}{suffix}.zip"
     if output.suffix.lower() != ".zip":
         raise ValueError("Use a .zip destination for --output")
-    print(f"Building headless {format_label} for macOS", flush=True)
     workspace = (nullcontext(args.build_dir.resolve()) if args.build_dir
                  else tempfile.TemporaryDirectory(prefix="cell-macos-"))
     with workspace as directory:
         directory = Path(directory)
         if directory in {project, source, source / "framework"}:
             raise ValueError("Use an out-of-source macOS build directory")
+        source, directory = stage_source(source, directory)
+        toolchain = source / "framework/cmake/toolchains/macos-zig.cmake"
+        if not toolchain.is_file() or not (source / "framework/CMakeLists.txt").is_file():
+            raise ValueError("The Cell source must contain the SDK build files and macOS Zig toolchain")
+        zig, version = doctor(args.zig, arches)
+        print(f"Building headless {format_label} for macOS", flush=True)
         bundles = {}
         processor_uid = None
         for arch in arches:

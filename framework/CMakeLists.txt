@@ -25,6 +25,7 @@ option(CELL_SDK_KSP "Build the independent bounded KSP language runtime" ON)
 option(CELL_SDK_ARA_SOURCE "Build direct ARA source access using a separately supplied ARA SDK" OFF)
 set(CELL_ARA_SDK_PATH "" CACHE PATH "Root containing ARA_API/ARAInterface.h")
 set(CELL_FAST_FLOAT_INCLUDE_DIR "" CACHE PATH "Optional fast_float include directory for toolchains without floating-point from_chars")
+set(CELL_SDK_MACOS_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching Cell source ZIP for the installed local macOS builder")
 set(CELL_MINIAUDIO_INCLUDE_DIR "" CACHE PATH "Directory containing the separately licensed miniaudio.h")
 
 if((ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
@@ -1061,6 +1062,13 @@ set(CELL_CLI_TEMPLATE_DIR "${CMAKE_INSTALL_DATADIR}/cell/project")
 get_filename_component(cell_cli_template_full "${CELL_CLI_TEMPLATE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
 file(RELATIVE_PATH CELL_CLI_TEMPLATE_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${cell_cli_template_full}")
 file(RELATIVE_PATH CELL_CLI_SDK_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_PREFIX}")
+if(CELL_SDK_MACOS_SOURCE_ARCHIVE)
+    if(NOT EXISTS "${CELL_SDK_MACOS_SOURCE_ARCHIVE}" OR IS_DIRECTORY "${CELL_SDK_MACOS_SOURCE_ARCHIVE}")
+        message(FATAL_ERROR "CELL_SDK_MACOS_SOURCE_ARCHIVE must name a locally available Cell source ZIP")
+    endif()
+    install(FILES "${CELL_SDK_MACOS_SOURCE_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_DATADIR}/cell"
+        RENAME macos-source.zip)
+endif()
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_release.py"
     "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" COPYONLY)
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_macos.py"

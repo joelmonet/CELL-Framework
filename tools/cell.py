@@ -910,7 +910,7 @@ def main():
     macos_cross_options(check)
     cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS plug-in")
     cross.add_argument("project", nargs="?", type=Path, default=Path("."))
-    cross.add_argument("--cell-source", type=Path, help="Matching full Cell SDK source checkout or package")
+    cross.add_argument("--cell-source", type=Path, help="Matching Cell SDK source checkout, extracted package, or source ZIP")
     cross.add_argument("--output", type=Path, help="Destination ZIP archive")
     cross.add_argument("--build-dir", type=Path, help="Optional reusable out-of-source macOS build directory")
     cross.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="Parallel build jobs")
@@ -967,7 +967,9 @@ def main():
                 raise ValueError("--jobs must be positive")
         if args.command == "build-macos":
             from cell_macos import build
-            return build(args, artifact_path, template_files()[2])
+            templates, _, source = template_files()
+            default_source = templates.parent / "macos-source.zip" if installed_sdk() else source
+            return build(args, artifact_path, default_source)
         if args.command == "doctor":
             return doctor(args)
         if args.command == "run":
