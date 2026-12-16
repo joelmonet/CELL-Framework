@@ -705,8 +705,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 79033,
-      "sha256": "d9c6996b32eb0bee79bbee4a220cfc85eecadae551597a3426b07298be43f29f"
+      "bytes": 80718,
+      "sha256": "733d45742ab35cc3036fde28b5ef9657acdf168b49dc7120dacad0b55a98bd2b"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -825,8 +825,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 26995,
-      "sha256": "effe144d7ddb40661f004a0f0ebf2a229f20a5b01e68bdea30acb8fcd5342b13"
+      "bytes": 31580,
+      "sha256": "b1d1fc7fb2fd549b31f079ff9b5f57fcbd38a468dd57298922f996651c0a901d"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -1020,8 +1020,8 @@
     },
     {
       "path": "framework/cmake/CellAddPlugin.cmake",
-      "bytes": 56732,
-      "sha256": "13c329a91cdb3fccc44c14fbcc6149607b208997aa60063fab3ad584ec58661e"
+      "bytes": 56735,
+      "sha256": "33afd5e50d9c8203a410259a9095b1c6bc1e472290f17f64a6c313e925cce854"
     },
     {
       "path": "framework/cmake/CellCompilerContract.cmake",
@@ -1030,8 +1030,8 @@
     },
     {
       "path": "framework/cmake/CellConfig.cmake.in",
-      "bytes": 2494,
-      "sha256": "f88e83f23c31a9ce96c214229c63ef7c4985b0e9d66557e2a419baba47a0c542"
+      "bytes": 2825,
+      "sha256": "5f654cf2a729066a58ad16b4c66fb9da41daaf6bd3d03527bee84bc9861cc6cc"
     },
     {
       "path": "framework/cmake/CellGraphics.cmake",
@@ -1064,9 +1064,34 @@
       "sha256": "8c001c7feadb42b94d25be41f084df4efeef91dc92105ed10498ba0c8ccbfc10"
     },
     {
+      "path": "framework/cmake/toolchains/macos-ui/AppKit.tbd",
+      "bytes": 1520,
+      "sha256": "f672c3e741951c196e98971883d3fcd1adcbb48423c3d022f9f512027100d5a5"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-ui/CellAppKit.hpp",
+      "bytes": 12025,
+      "sha256": "2a833b20fcf7e91b984ca2f948f70e3642ae4e50cbc325ac9a77597bdded917b"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-ui/CoreGraphics.tbd",
+      "bytes": 550,
+      "sha256": "5858093a36ce3b86af0ffc3ce23c5b499daad7a88c9ff9bd5e1e48d52214af8c"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-ui/Foundation.tbd",
+      "bytes": 601,
+      "sha256": "c4772fbcbb1ca1d7768cc05730b067ddc6f666c5ecff0085ebcd5bf1d21331bd"
+    },
+    {
+      "path": "framework/cmake/toolchains/macos-ui/libobjc.tbd",
+      "bytes": 783,
+      "sha256": "8b698d1b7c90418ba39f6e17a24d3a49f081e80a117271fa5acce498dab61115"
+    },
+    {
       "path": "framework/cmake/toolchains/macos-zig.cmake",
-      "bytes": 1769,
-      "sha256": "f575ed1898cc7734e13d904522ed9458a5efbff19e4103a58dca2b2c494dc8e8"
+      "bytes": 2047,
+      "sha256": "492fd942ecd9f0a96c8e73a214df0a2a28c5e05064aa44439caaa97ac485e834"
     },
     {
       "path": "framework/cmake/toolchains/macos.cmake",
@@ -1075,8 +1100,8 @@
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CellVst3MacOS.cmake",
-      "bytes": 2047,
-      "sha256": "62663c919cff9609c851d3ce5c2ef536fc1276c1669dfe0a9f93dfdaa0981757"
+      "bytes": 2074,
+      "sha256": "326cfc7f2507aa4c674682385e72d73137448d631c2ec91122b333cb21898e5c"
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation.tbd",
@@ -2365,13 +2390,13 @@
     },
     {
       "path": "src/ui/file_dialog.cpp",
-      "bytes": 9680,
-      "sha256": "767530b818180442dd8fc41da7457e406e1639627330b577535b4295836af5fe"
+      "bytes": 9897,
+      "sha256": "b7a5faec778b3ef2fc0e1db705d35d8f1be9ef7d6c7f838784cb29f9858c8a00"
     },
     {
       "path": "src/ui/file_dialog_macos.mm",
-      "bytes": 2776,
-      "sha256": "de8853d8d4b40b4d19b0274c74585797a32140594cb64ca809d9cef347fdf261"
+      "bytes": 3674,
+      "sha256": "321ac5d8452df41f1a2d2495fce60680d3b1ac2dcfe55f907e3dd7eee6e14fc2"
     },
     {
       "path": "src/ui/gl_context_linux.cpp",
@@ -2530,8 +2555,8 @@
     },
     {
       "path": "src/ui/window_macos.mm",
-      "bytes": 26524,
-      "sha256": "693016dfb26bca6e1cbf2608b30772f3fc5ee3372e1f6a4bb61689bb16a65c44"
+      "bytes": 26815,
+      "sha256": "5a5832d5c8b34149ac6d94cbf98f89908b718bde543bc8684a2432c494fbeea6"
     },
     {
       "path": "src/ui/window_wayland.cpp",
@@ -2857,6 +2882,16 @@
       "path": "tests/macos_native_ui_tests.mm",
       "bytes": 9597,
       "sha256": "010ed595ea44c89b390ae085176def156690ac7374030d5d4fc624d5a5e1bc4e"
+    },
+    {
+      "path": "tests/macos_window_consumer/CMakeLists.txt",
+      "bytes": 541,
+      "sha256": "22f05523dabed3e29d3bfa91e4e423481366b8ee7a17a91e7af442b838fb7df9"
+    },
+    {
+      "path": "tests/macos_window_consumer/main.cpp",
+      "bytes": 2226,
+      "sha256": "a9065c2117ea565af04d7d35ecaf81b3ce30a4a5efa173e5ce1465787b13a1a8"
     },
     {
       "path": "tests/midi_control_tests.cpp",
@@ -3245,8 +3280,8 @@
     },
     {
       "path": "tests/test_macos_editor.py",
-      "bytes": 2902,
-      "sha256": "3d2e9b8be80235e469cb16ebdaf7c9622100eb27886cc38ebf618485d2d2fc58"
+      "bytes": 7165,
+      "sha256": "114f37cf8c0748b4a93285eec72ea50a1f3a37e65fcf7db81d4bee35bcd19c75"
     },
     {
       "path": "tests/test_macos_source_zip.py",
@@ -3865,13 +3900,13 @@
     },
     {
       "path": "tools/cell.py",
-      "bytes": 52949,
-      "sha256": "5d71af51e3511dd3273047538dcea2736fe446c61309260512928c3f9b4f59ea"
+      "bytes": 54468,
+      "sha256": "bc380fe5d06073f22a850a55bf4245caf4b50e668e2b60e7e170e114f26820b2"
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 20958,
-      "sha256": "4e5da11f2add64f233d955d110666073551e4cf96871eaebacb1fb3c8bdfddd7"
+      "bytes": 28694,
+      "sha256": "79d6859fba4c7c790a37900a24db0b1ad5e1ac71c192e54fe1ce70476b681a03"
     },
     {
       "path": "tools/cell_release.py",
@@ -3925,13 +3960,13 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 24928,
-      "sha256": "df064cd8e9b21dfea74af942f24857d22763ccdeedc15fd65f0ed9c75637f1cd"
+      "bytes": 25303,
+      "sha256": "b7fbad64b2bf2d7bcb3e71755f8388d52930f58dc0e689d33903ba86cdec1677"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",
-      "bytes": 23770,
-      "sha256": "3baf5e8cfa2a606b155378e391c5f84e109ded19699e671f57d76a69a31a3f29"
+      "bytes": 23738,
+      "sha256": "4933feccaa2816a31e35115f1e96cdae596c388ca16cdab79a8f2de703c8b937"
     },
     {
       "path": "tools/project/README.md",

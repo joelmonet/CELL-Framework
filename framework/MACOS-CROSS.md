@@ -1,9 +1,10 @@
 # Local macOS plug-in cross-builds
 
-Cell builds headless macOS CLAP and VST3 plug-ins on Linux using Zig. It also
-builds headless macOS VST3 plug-ins on Windows x64. Both paths package Apple
-Silicon and Intel slices by default. REAPER qualification runs on a Mac using
-the exact archive produced by the build host.
+Cell builds macOS CLAP and VST3 plug-ins locally using Zig. Linux builds
+support native Cell editors through AppKit and CoreGraphics. Headless builds
+have been qualified from Linux and Windows x64. Both build hosts package
+Apple Silicon and Intel slices by default. REAPER qualification runs on
+Macs using the exact archive produced by the build host.
 
 ## Build an existing project
 
@@ -62,12 +63,10 @@ and copy the VST3 CMake block and processor UID receipt from its
 `CMakeLists.txt`. Keep your existing processor and identity files.
 
 The command builds the existing processor with the selected format's Cell
-adapter. A project generated with an explicit `--ui` or `--designer-dir`
-request needs a native macOS SDK build. The local build reports that
-requirement before compiling. Use `--editor headless` to deliberately
-produce a headless package from that project. To check an editor
-requirement without attempting a build, use
-`cell doctor --macos-cross --editor native` or `--editor designer`.
+adapter. A project generated with `--ui` selects native-editor mode and
+requires a local Darwin Blend2D installation for each selected architecture.
+Projects with `--designer-dir` require a native macOS build for their WebView
+editor. Use `--editor headless` to explicitly request a headless package.
 The default BankedTrim template supplies a Designer export for native builds
 and uses headless mode through `cell build-macos`. Parameter IDs and VST3
 processor/controller UIDs come from the same code used for native builds. Headless CLAP BankedTrim retains its program memory, automation and
@@ -82,7 +81,55 @@ validates the architecture headers and matching bundle resources, and preserves
 the bytes of each slice. ZIP entries use fixed timestamps and permissions.
 The toolchain and packager run locally without needing a build service.
 
-## Compile an existing headless VST3 target
+## Build a plug-in with a native editor
+
+Prepare one static, position-independent Blend2D installation per Mac
+architecture. The verified build uses Blend2D revision
+`58ca9460b4138af6e793184682e9324e0a8053b2` and disables its JIT. Once the
+sources and toolchain are on disk, the following commands run offline on Linux.
+
+```sh
+cell_source=/path/to/Cell-Framework
+blend2d_source=/path/to/blend2d
+zig=/path/to/zig
+darwin_deps="$PWD/darwin-deps"
+
+for arch in x86_64 arm64; do
+  cmake -S "$blend2d_source" -B "blend-build-$arch" -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+    -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_INSTALL_PREFIX="$darwin_deps/$arch" \
+    -DCMAKE_TOOLCHAIN_FILE="$cell_source/framework/cmake/toolchains/macos-zig.cmake" \
+    -DCELL_ZIG_EXECUTABLE="$zig" -DCELL_MACOS_ARCH="$arch" \
+    -DBLEND2D_STATIC=ON -DBLEND2D_NO_JIT=ON
+  cmake --build "blend-build-$arch"
+  cmake --install "blend-build-$arch"
+done
+
+cell doctor --macos-cross --editor native --zig "$zig" \
+  --blend2d-sdk x86_64 "$darwin_deps/x86_64" --blend2d-sdk arm64 "$darwin_deps/arm64"
+cell new BankedUI --template banked --format vst3 --format clap --ui \
+  --id org.example.banked-ui
+cell build-macos BankedUI --format vst3 --vst3-sdk /path/to/vst3sdk \
+  --cell-source "$cell_source" --zig "$zig" --build-dir BankedUI-mac-build \
+  --blend2d-sdk x86_64 "$darwin_deps/x86_64" --blend2d-sdk arm64 "$darwin_deps/arm64" \
+  --output BankedUI-vst3.zip
+```
+
+Repeat with `--format clap`, omitting `--vst3-sdk`, to build the CLAP bundle
+with the same processor and parameter IDs. The receipt records
+`"editor": "native"`. The package includes Blend2D and embedded font notices.
+
+The Zig build uses Cell's existing window, input, accessibility and file
+dialog implementation with software presentation. Cell supplies narrow
+Objective-C and CoreGraphics declarations and symbol-only link stubs. The
+bundle uses the OS frameworks at runtime. Native Xcode builds continue to
+offer Metal. This route has passed compilation and linking for both plug-in
+formats on both Mac architectures. Native window behavior, including plug-in
+attachment, Retina scaling, orientation changes and file-panel lifecycle,
+requires verification on both Macs. WebView and Metal are unavailable in
+the Zig editor build.
+
+## Compile an existing VST3 target
 
 A consumer with its own CMake project can use the Zig toolchain directly
 with a matching Cell SDK install for each target slice. Reuse the
@@ -112,7 +159,48 @@ add the official VST3 SDK with its CMake setup before calling
 FUID in both paths. Supply each FUID as 32 hexadecimal digits in the
 SDK constructor's four-word order. Configure the consumer with
 `CMAKE_TOOLCHAIN_FILE`, the same `CELL_MACOS_ARCH` and Zig executable used
-for its SDK slice, and that slice's `Cell_DIR`.
+for its SDK slice, and that slice's `Cell_DIR`. For a native editor, configure
+the target SDK with `CELL_SDK_UI=ON` and `blend2d_DIR` pointing to the matching
+Darwin installation's `lib/cmake/blend2d`. Make the same package directory
+available to the consumer, request the `UI` component, and pass your existing
+editor factory through `cell::plugin::createEditor` and the `UI` flag of
+`cell_add_vst3_plugin`. Reuse the published
+processor and controller FUIDs in both configurations.
+
+## Package an existing CMake target
+
+Build the two thin bundles with the same bundle metadata and resources.
+Standalone apps use a `MACOSX_BUNDLE` executable with `MACOSX_BUNDLE_GUI_IDENTIFIER`
+set to the product's existing bundle ID. Install or embed any required assets
+at their normal relative paths before packaging.
+
+The standalone reference in `tests/macos_window_consumer` uses the installed
+`Cell::UI` target. Configure it for each slice with the same toolchain flags,
+`Cell_DIR`, and `blend2d_DIR` used for a plug-in consumer. Build both, then run:
+
+```sh
+cell package-macos --editor native --zig "$zig" --cell-source "$cell_source" \
+  --id org.cell.tests.window-probe \
+  --slice x86_64 'window-x86_64/Cell Window Probe.app' \
+  --slice arm64 'window-arm64/Cell Window Probe.app' \
+  --output CellWindowProbe.zip
+```
+
+The command also accepts thin `.vst3` and `.clap` bundles. For VST3, pass
+`--vst3-sdk` and `--vst3-processor-uid` with the published processor FUID.
+The DAW qualification checks that FUID from the loaded factory. Attach
+additional notices with `--notice NAME FILE`. The packager expects one
+architecture-specific executable and byte-identical resources, validates
+the bundle ID and both Mach-O headers, and records the archive and executable
+digests. Stage additional architecture-specific runtime code separately
+before adding support for packaging it. The ZIP is a development artifact
+for testing and subsequent signing.
+
+On each Mac, open the exact packaged test app. Press **R** to switch between
+wide and portrait orientations. Click **Open audio file** to exercise a
+native sheet, choose a WAV/AIFF and repeat with Cancel. Check first resize,
+input focus, Retina changes and app shutdown. Test the plug-in's editor in
+REAPER with the same archive hash recorded at build time.
 
 ## Dependency inventory
 
@@ -141,8 +229,9 @@ appropriately licensed sources, preserve provenance, and compare the output on
 the real Mac runtime. Adding unused system declarations would increase the
 surface Cell has to maintain. The headless VST3 bundle exports
 `GetPluginFactory`, `bundleEntry` and `bundleExit`. Scan the bundle in a
-macOS VST3 host to read the factory metadata. Cocoa and WebKit editors, Audio Units and AUv3 require separate
-qualification. Use the [release check](#sign-notarize-and-qualify-bankedtrim)
+macOS VST3 host to read the factory metadata. The AppKit editor cross-build
+uses the CoreGraphics path above. WebView editors, Audio Units and AUv3
+remain outside the local Zig build. Use the [release check](#sign-notarize-and-qualify-bankedtrim)
 for Developer ID distribution.
 
 ## Cross-build from the installed SDK on Windows

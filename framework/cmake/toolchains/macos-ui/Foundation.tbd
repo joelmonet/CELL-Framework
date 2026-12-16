@@ -1,0 +1,21 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [
+      _NSDefaultRunLoopMode,
+      _NSRunLoopCommonModes,
+      _OBJC_CLASS_$_NSArray,
+      _OBJC_CLASS_$_NSDate,
+      _OBJC_CLASS_$_NSDictionary,
+      _OBJC_CLASS_$_NSMutableArray,
+      _OBJC_CLASS_$_NSMutableDictionary,
+      _OBJC_CLASS_$_NSNumber,
+      _OBJC_CLASS_$_NSRunLoop,
+      _OBJC_CLASS_$_NSString,
+      _OBJC_CLASS_$_NSTimer,
+      _OBJC_CLASS_$_NSURL
+    ]
+...

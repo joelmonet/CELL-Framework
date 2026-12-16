@@ -28,8 +28,8 @@ set(CELL_FAST_FLOAT_INCLUDE_DIR "" CACHE PATH "Optional fast_float include direc
 set(CELL_SDK_MACOS_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching Cell source ZIP for the installed local macOS builder")
 set(CELL_MINIAUDIO_INCLUDE_DIR "" CACHE PATH "Directory containing the separately licensed miniaudio.h")
 
-if(CELL_MACOS_ZIG AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
-    message(FATAL_ERROR "The Cell Zig macOS toolchain does not build the native UI or WebView components. Use the native macOS SDK build for these components.")
+if(CELL_MACOS_ZIG AND CELL_SDK_WEBVIEW)
+    message(FATAL_ERROR "The Cell Zig macOS toolchain does not build the WebView component. Use the native macOS SDK build for Designer editors.")
 endif()
 
 if((ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
@@ -231,7 +231,14 @@ if(CELL_SDK_UI)
     # Consumers choose/install the renderer independently. This path never
     # fetches dependencies or silently configures the Sound Cell products.
     if(NOT TARGET blend2d::blend2d)
-        find_package(blend2d CONFIG REQUIRED)
+        if(CELL_MACOS_ZIG)
+            if(NOT IS_DIRECTORY "${blend2d_DIR}")
+                message(FATAL_ERROR "Set blend2d_DIR to a local Blend2D CMake package built for this macOS slice")
+            endif()
+            find_package(blend2d CONFIG REQUIRED PATHS "${blend2d_DIR}" NO_DEFAULT_PATH)
+        else()
+            find_package(blend2d CONFIG REQUIRED)
+        endif()
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_library(cell_ui STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/canvas.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/instrument_controller.cpp"
@@ -245,11 +252,33 @@ if(CELL_SDK_UI)
     target_link_libraries(cell_ui PUBLIC cell_core PRIVATE blend2d::blend2d)
     cell_add_native_ui(cell_ui "${CELL_FRAMEWORK_SOURCE_ROOT}")
     if(APPLE)
-        enable_language(OBJCXX)
-        set_target_properties(cell_ui PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
-        target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm")
-        set_source_files_properties("${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-        target_link_libraries(cell_ui PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework Metal" "-framework QuartzCore")
+        set(window_source "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm")
+        target_sources(cell_ui PRIVATE "${window_source}")
+        set_source_files_properties("${window_source}" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        if(CELL_MACOS_ZIG)
+            # Zig's Clang frontend compiles these static objects. CMake's
+            # OBJCXX tool discovery also requires Apple's install_name_tool,
+            # which this build does not use.
+            set_source_files_properties("${window_source}" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/file_dialog_macos.mm"
+                PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc -fblocks")
+            set(appkit_abi "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-ui")
+            set(installed_appkit_abi "${CMAKE_INSTALL_LIBDIR}/cmake/Cell/toolchains/macos-ui")
+            target_compile_definitions(cell_ui PRIVATE CELL_MACOS_ZIG_UI=1)
+            target_include_directories(cell_ui PRIVATE "${appkit_abi}")
+            foreach(stub IN ITEMS AppKit Foundation CoreGraphics libobjc)
+                target_link_libraries(cell_ui PRIVATE
+                    "$<BUILD_INTERFACE:${appkit_abi}/${stub}.tbd>"
+                    "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${installed_appkit_abi}/${stub}.tbd>")
+            endforeach()
+            install(DIRECTORY "${appkit_abi}/" DESTINATION "${installed_appkit_abi}" FILES_MATCHING PATTERN "*.tbd")
+        else()
+            enable_language(OBJCXX)
+            set_target_properties(cell_ui PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+            set(metal_source "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm")
+            target_sources(cell_ui PRIVATE "${metal_source}")
+            set_source_files_properties("${metal_source}" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+            target_link_libraries(cell_ui PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework Metal" "-framework QuartzCore")
+        endif()
     elseif(WIN32)
         target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_windows.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/platform_transfer_windows.cpp"
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_d3d11.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/uia_bridge.cpp")

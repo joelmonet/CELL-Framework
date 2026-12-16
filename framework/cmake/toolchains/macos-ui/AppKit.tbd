@@ -1,0 +1,43 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [
+      _NSAccessibilityAnnouncementKey,
+      _NSAccessibilityAnnouncementRequestedNotification,
+      _NSAccessibilityButtonRole,
+      _NSAccessibilityCheckBoxRole,
+      _NSAccessibilityFocusedUIElementChangedNotification,
+      _NSAccessibilityFrameInView,
+      _NSAccessibilityGroupRole,
+      _NSAccessibilityLayoutChangedNotification,
+      _NSAccessibilityMovedNotification,
+      _NSAccessibilityPostNotification,
+      _NSAccessibilityPostNotificationWithUserInfo,
+      _NSAccessibilityPriorityKey,
+      _NSAccessibilityRadioButtonRole,
+      _NSAccessibilitySliderRole,
+      _NSAccessibilityTextFieldRole,
+      _NSAccessibilityTitleChangedNotification,
+      _NSAccessibilityUIElementDestroyedNotification,
+      _NSAccessibilityUnknownRole,
+      _NSAccessibilityValueChangedNotification,
+      _NSApp,
+      _NSAppearanceNameAqua,
+      _NSAppearanceNameDarkAqua,
+      _OBJC_CLASS_$_NSAccessibilityElement,
+      _OBJC_CLASS_$_NSAppearance,
+      _OBJC_CLASS_$_NSApplication,
+      _OBJC_CLASS_$_NSGraphicsContext,
+      _OBJC_CLASS_$_NSOpenPanel,
+      _OBJC_CLASS_$_NSSavePanel,
+      _OBJC_CLASS_$_NSScreen,
+      _OBJC_CLASS_$_NSView,
+      _OBJC_CLASS_$_NSWindow,
+      _OBJC_CLASS_$_NSWorkspace,
+      _OBJC_METACLASS_$_NSAccessibilityElement,
+      _OBJC_METACLASS_$_NSView
+    ]
+...

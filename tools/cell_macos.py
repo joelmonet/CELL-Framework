@@ -1,5 +1,5 @@
 # Original Cell Framework implementation; see LICENSE.
-"""Build and package headless macOS plug-ins using Zig."""
+"""Build and package macOS bundles using Zig."""
 from contextlib import nullcontext
 import hashlib
 import io
@@ -43,7 +43,7 @@ def zig_path(value):
                     "CPPFLAGS", "LDFLAGS")
     overrides = [name for name in environments if os.environ.get(name)]
     if overrides:
-        raise ValueError("Clear these toolchain overrides for the headless macOS build: " + ", ".join(overrides))
+        raise ValueError("Clear these toolchain overrides for the local macOS build: " + ", ".join(overrides))
     return Path(zig).resolve()
 
 
@@ -123,20 +123,20 @@ def thin_header(payload, arch, file_types):
     return cpu, subtype
 
 
-def universal_macho(slices):
+def universal_macho(slices, file_types):
     """Write Darwin fat_arch records with 16 KiB alignment and intact Mach-O slices."""
     if slices.keys() != TARGETS.keys():
-        raise ValueError("A universal plug-in requires both Intel and Apple Silicon slices")
+        raise ValueError("A universal bundle requires both Intel and Apple Silicon slices")
     exponent = 14
     alignment = 1 << exponent
     output = bytearray(struct.pack(">II", 0xCAFEBABE, len(TARGETS)))
     output.extend(bytes(20 * len(TARGETS)))
     for index, arch in enumerate(TARGETS):
         payload = slices[arch]
-        cpu, subtype = thin_header(payload, arch, {6, 8})
+        cpu, subtype = thin_header(payload, arch, file_types)
         offset = (len(output) + alignment - 1) & -alignment
         if offset + len(payload) > 0xFFFFFFFF:
-            raise ValueError("Plug-in exceeds the 32-bit Mach-O universal file limit")
+            raise ValueError("Bundle exceeds the 32-bit Mach-O universal file limit")
         struct.pack_into(">IIIII", output, 8 + index * 20, cpu, subtype, offset, len(payload), exponent)
         output.extend(bytes(offset - len(output)))
         output.extend(payload)
@@ -170,6 +170,46 @@ def doctor(zig, arches):
     return zig, version
 
 
+def check_macos_imports(payload):
+    count, commands_size = struct.unpack_from("<II", payload, 16)
+    offset, end = 32, 32 + commands_size
+    if end > len(payload) or count > commands_size // 8:
+        raise ValueError("Invalid Mach-O load command table")
+    target = None
+    dylib_commands = {0x0C, 0x80000018, 0x8000001F, 0x20, 0x80000023}
+    for _ in range(count):
+        if offset + 8 > end:
+            raise ValueError("Truncated Mach-O load command")
+        kind, size = struct.unpack_from("<II", payload, offset)
+        if size < 8 or size % 8 or offset + size > end:
+            raise ValueError("Invalid Mach-O load command size")
+        if kind == 0x32:  # LC_BUILD_VERSION
+            if size < 24 or target is not None:
+                raise ValueError("Invalid Mach-O platform declaration")
+            target = struct.unpack_from("<II", payload, offset + 8)
+        elif kind in dylib_commands:
+            if size < 24:
+                raise ValueError("Truncated Mach-O library import")
+            start, = struct.unpack_from("<I", payload, offset + 8)
+            if start < 24 or start >= size:
+                raise ValueError("Invalid Mach-O library path")
+            name, terminator, _ = payload[offset + start:offset + size].partition(b"\0")
+            path = PurePosixPath(os.fsdecode(name))
+            if (not terminator or ".." in path.parts
+                    or not path.is_relative_to("/usr/lib") and not path.is_relative_to("/System/Library")):
+                raise ValueError(f"Expected a macOS system library import. Link this dependency statically: {path}")
+        elif kind == 0x8000001C:  # LC_RPATH
+            raise ValueError("This macOS ZIP format requires static third-party dependencies and no runtime search paths")
+        offset += size
+    major, minor = map(int, MIN_VERSION.split("."))
+    if offset != end or target != (1, major << 16 | minor << 8):
+        raise ValueError(f"Expected the Mach-O to target macOS {MIN_VERSION}")
+
+
+def bundle_file_types(format_name):
+    return {2} if format_name == "app" else {6, 8}
+
+
 def bundle_payload(bundle, plugin_id, arch, format_name):
     if not bundle.is_dir() or bundle.suffix != f".{format_name}":
         raise ValueError(f"Expected a macOS {format_name.upper()} bundle: {bundle}")
@@ -182,6 +222,8 @@ def bundle_payload(bundle, plugin_id, arch, format_name):
     if "Contents/Info.plist" not in files:
         raise ValueError(f"Missing Info.plist: {bundle}")
     info = plistlib.loads(files["Contents/Info.plist"])
+    if format_name == "app" and info.get("CFBundlePackageType") != "APPL":
+        raise ValueError(f"Expected an APPL bundle: {bundle}")
     executable = info.get("CFBundleExecutable")
     if (info.get("CFBundleIdentifier") != plugin_id or not isinstance(executable, str)
             or not executable or executable in {".", ".."} or "/" in executable or "\\" in executable):
@@ -190,13 +232,15 @@ def bundle_payload(bundle, plugin_id, arch, format_name):
     if executable not in files:
         raise ValueError(f"Missing bundle executable: {bundle / executable}")
     payload = files.pop(executable)
-    thin_header(payload, arch, {6, 8})
+    thin_header(payload, arch, bundle_file_types(format_name))
+    check_macos_imports(payload)
     return bundle.name, executable, files, payload
 
 
-def package(bundles, plugin_id, output, zig, version, source, format_name="clap", vst3_sdk=None, processor_uid=None):
+def package(bundles, plugin_id, output, zig, version, source, format_name="clap",
+            vst3_sdk=None, processor_uid=None, editor="headless", extra_notices=None):
     if not bundles:
-        raise ValueError("Expected at least one plug-in bundle")
+        raise ValueError("Expected at least one macOS bundle")
     reference = None
     slices = {}
     for arch, bundle in bundles.items():
@@ -204,14 +248,17 @@ def package(bundles, plugin_id, output, zig, version, source, format_name="clap"
         if reference is not None and (name, executable, files) != reference:
             raise ValueError("The slice bundles disagree on their identity, executable name or resources")
         reference = (name, executable, files)
-    image = universal_macho(slices) if len(slices) > 1 else next(iter(slices.values()))
+    image = universal_macho(slices, bundle_file_types(format_name)) if len(slices) > 1 else next(iter(slices.values()))
     module = f"{name}/{executable}"
     report = {
-        "schema": "cell.macos-build.v1", "format": format_name, "editor": "headless",
-        "plugin_id": plugin_id, "minimum_macos": MIN_VERSION, "zig": version,
+        "schema": "cell.macos-build.v1", "format": format_name,
+        "bundle_id" if format_name == "app" else "plugin_id": plugin_id,
+        "minimum_macos": MIN_VERSION, "zig": version,
         "module": module, "module_sha256": digest(image),
         "slice_sha256": {arch: digest(payload) for arch, payload in slices.items()},
     }
+    if editor == "native":
+        report["editor"] = "native"
     if processor_uid:
         report["processor_uid"] = processor_uid
     entries = {f"{name}/{path}": data for path, data in files.items()}
@@ -219,15 +266,25 @@ def package(bundles, plugin_id, output, zig, version, source, format_name="clap"
     entries["cell-macos-build.json"] = (json.dumps(report, sort_keys=True, indent=2) + "\n").encode("utf-8")
     notices = runtimes(zig)
     notices.update({"cell": source / "LICENSE", "cell-NOTICE": source / "NOTICE"})
+    if editor == "native":
+        notices["blend2d"] = source / "licenses/Blend2D.txt"
+        for font, notice in (("inter", "OFL.txt"), ("dejavu", "DejaVu-LICENSE.txt"),
+                             ("space-grotesk", "SpaceGrotesk-OFL.txt"), ("rajdhani", "Rajdhani-OFL.txt")):
+            notices[font] = source / "assets" / notice
     if format_name == "clap":
         notices["clap"] = source / "third_party/clap/LICENSE"
-    else:
+    elif format_name == "vst3":
         notices["vst3"] = vst3_sdk / "LICENSE.txt"
         sdk_notice = notices["vst3"].read_bytes()
         for component in ("base", "pluginterfaces", "public.sdk"):
             notice = vst3_sdk / component / "LICENSE.txt"
             if notice.is_file() and notice.read_bytes() != sdk_notice:
                 notices[f"vst3-{component}"] = notice
+    for component, path in extra_notices or ():
+        component = component.lower()
+        if component in notices or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", component):
+            raise ValueError(f"Invalid or duplicate notice name: {component}")
+        notices[component] = Path(path)
     for component, license_path in notices.items():
         entries[f"licenses/{component}.txt"] = license_path.read_bytes()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -246,6 +303,38 @@ def package(bundles, plugin_id, output, zig, version, source, format_name="clap"
         staging.unlink(missing_ok=True)
     print(f"{output}  SHA-256 {digest(output.read_bytes())}", flush=True)
     return report
+
+
+def package_existing(args, default_source):
+    bundles = {}
+    for arch, bundle in args.slice:
+        if arch not in TARGETS or arch in bundles:
+            raise ValueError("Supply each --slice architecture once (x86_64 or arm64)")
+        bundles[arch] = Path(bundle).resolve()
+    formats = {bundle.suffix for bundle in bundles.values()}
+    if len(formats) != 1 or formats - {".app", ".clap", ".vst3"}:
+        raise ValueError("Supply matching .app, .clap or .vst3 bundles")
+    format_name = next(iter(formats))[1:]
+    vst3_sdk = args.vst3_sdk.resolve() if args.vst3_sdk else None
+    processor_uid = args.vst3_processor_uid
+    if format_name == "vst3":
+        if not vst3_sdk or not (vst3_sdk / "LICENSE.txt").is_file():
+            raise ValueError("Supply --vst3-sdk to package its license")
+        if not processor_uid or not re.fullmatch(r"[a-fA-F0-9]{32}", processor_uid):
+            raise ValueError("Supply the existing 32-digit --vst3-processor-uid")
+    elif vst3_sdk or processor_uid:
+        raise ValueError("VST3 SDK and UID options require .vst3 bundles")
+    output = args.output.resolve()
+    if output.suffix.lower() != ".zip" or any(bundle in output.parents for bundle in bundles.values()):
+        raise ValueError("Use a .zip destination outside the input bundles")
+    zig = zig_path(args.zig)
+    version = run([zig, "version"], "Zig version check", capture=True).strip()
+    with tempfile.TemporaryDirectory(prefix="cell-macos-package-") as workspace:
+        source, _ = stage_source(args.cell_source.resolve() if args.cell_source else default_source,
+                                 Path(workspace))
+        package(bundles, args.id, output, zig, version, source, format_name,
+                vst3_sdk, processor_uid, args.editor, args.notice)
+    return 0
 
 
 def stage_source(source, work):
@@ -306,11 +395,67 @@ def stage_source(source, work):
 
 
 def require_editor(editor):
-    if editor in ("native", "designer"):
-        raise ValueError(f"The local Zig macOS builder cannot package a {editor} editor. "
+    if editor == "designer":
+        raise ValueError("The local Zig macOS builder cannot package a designer editor. "
                          "Use a native macOS SDK build, or explicitly request --editor headless.")
-    if editor != "headless":
+    if editor not in ("headless", "native"):
         raise ValueError(f"Unknown macOS editor mode: {editor}")
+
+
+def check_macos_archive(archive, arch):
+    data = archive.read_bytes()
+    if not data.startswith(b"!<arch>\n"):
+        raise ValueError(f"Expected a Darwin static library: {archive}")
+    offset = 8
+    objects = 0
+    while offset < len(data):
+        header = data[offset:offset + 60]
+        if len(header) != 60 or header[58:] != b"`\n":
+            raise ValueError(f"Invalid static library member in {archive}")
+        size = int(header[48:58])
+        start, end = offset + 60, offset + 60 + size
+        if end > len(data) or size <= 0:
+            raise ValueError(f"Truncated static library member in {archive}")
+        name = header[:16].rstrip()
+        if name.startswith(b"#1/"):
+            name_size = int(name[3:])
+            if name_size > size or name_size <= 0:
+                raise ValueError(f"Invalid static library name in {archive}")
+            name = data[start:start + name_size].rstrip(b"\0")
+            start += name_size
+        if name not in (b"/", b"//", b"/SYM64/") and not name.startswith(b"__.SYMDEF"):
+            try:
+                thin_header(data[start:end], arch, {1})
+            except ValueError as error:
+                raise ValueError(f"Expected {arch} Darwin object members in {archive}: {error}") from error
+            objects += 1
+        offset = end + (size % 2)
+    if not objects:
+        raise ValueError(f"No Darwin object members in {archive}")
+
+
+def editor_dependencies(editor, arches, dependencies):
+    require_editor(editor)
+    if editor == "headless":
+        if dependencies:
+            raise ValueError("--blend2d-sdk requires a native editor")
+        return {}
+    prefixes = {}
+    for arch, prefix in dependencies or ():
+        if arch not in arches or arch in prefixes:
+            raise ValueError("Supply one --blend2d-sdk per selected macOS architecture")
+        prefixes[arch] = Path(prefix).resolve()
+    packages = {}
+    for arch in arches:
+        if arch not in prefixes:
+            raise ValueError(f"The native macOS editor needs --blend2d-sdk {arch} PATH with a local Darwin Blend2D install")
+        package_dir = prefixes[arch] / "lib/cmake/blend2d"
+        archive = prefixes[arch] / "lib/libblend2d.a"
+        if not (package_dir / "blend2d-config.cmake").is_file() or not archive.is_file():
+            raise ValueError(f"Expected a static Blend2D install for {arch}: {prefixes[arch]}")
+        check_macos_archive(archive, arch)
+        packages[arch] = package_dir
+    return packages
 
 
 def project_editor(project, manifest):
@@ -335,7 +480,9 @@ def build(args, artifact_path, default_source):
     format_label = format_name.upper()
     if manifest.get("schema") != "cell.project.v1" or format_name not in manifest.get("formats", []):
         raise ValueError(f"Use a generated Cell desktop project that enables {format_label}")
-    require_editor(args.editor or project_editor(project, manifest))
+    editor = args.editor or project_editor(project, manifest)
+    arches = tuple(TARGETS) if args.arch == "universal" else (args.arch,)
+    blend2d = editor_dependencies(editor, arches, args.blend2d_sdk)
     vst3_sdk = args.vst3_sdk.resolve() if args.vst3_sdk else None
     if format_name == "vst3":
         required = ("CMakeLists.txt", "LICENSE.txt", "base/source/fstring.cpp",
@@ -350,7 +497,6 @@ def build(args, artifact_path, default_source):
     if not isinstance(plugin_id, str) or plugin_id != (project / "plugin-id.txt").read_text().strip():
         raise ValueError("The generated project manifest and stable plug-in ID disagree")
 
-    arches = tuple(TARGETS) if args.arch == "universal" else (args.arch,)
     suffix = "-vst3" if format_name == "vst3" else ""
     output = args.output.resolve() if args.output else project / f"{name}-macos-{args.arch}{suffix}.zip"
     if output.suffix.lower() != ".zip":
@@ -366,7 +512,7 @@ def build(args, artifact_path, default_source):
         if not toolchain.is_file() or not (source / "framework/CMakeLists.txt").is_file():
             raise ValueError("The Cell source must contain the SDK build files and macOS Zig toolchain")
         zig, version = doctor(args.zig, arches)
-        print(f"Building headless {format_label} for macOS", flush=True)
+        print(f"Building {format_label} for macOS with editor mode {editor}", flush=True)
         bundles = {}
         processor_uid = None
         for arch in arches:
@@ -376,16 +522,19 @@ def build(args, artifact_path, default_source):
                      f"-DCMAKE_TOOLCHAIN_FILE={toolchain}", f"-DCELL_ZIG_EXECUTABLE={zig}",
                      f"-DCELL_MACOS_ARCH={arch}", f"-DCELL_MACOS_MIN_VERSION={MIN_VERSION}"]
             jobs = ["--parallel", args.jobs]
-            run(["cmake", "-S", source / "framework", "-B", sdk, *flags,
+            native_ui = editor == "native"
+            editor_flags = [f"-Dblend2d_DIR={blend2d[arch]}"] if native_ui else []
+            run(["cmake", "-S", source / "framework", "-B", sdk, *flags, *editor_flags,
+                 f"-DCELL_SDK_UI={'ON' if native_ui else 'OFF'}",
                  "-DCMAKE_INSTALL_LIBDIR=lib", f"-DCMAKE_INSTALL_PREFIX={install}"], f"{arch} SDK configure")
             run(["cmake", "--build", sdk, *jobs], f"{arch} SDK build")
             run(["cmake", "--install", sdk], f"{arch} SDK install")
-            run(["cmake", "-S", project, "-B", build_dir, *flags,
+            run(["cmake", "-S", project, "-B", build_dir, *flags, *editor_flags,
                  f"-DCell_DIR={install / 'lib/cmake/Cell'}",
                  f"-DCELL_PROJECT_CLAP={'ON' if format_name == 'clap' else 'OFF'}",
                  f"-DCELL_PROJECT_VST3={'ON' if format_name == 'vst3' else 'OFF'}",
                  *([f"-DCELL_PROJECT_VST3_SDK={vst3_sdk}"] if vst3_sdk else []),
-                 "-DCELL_PROJECT_UI=OFF", "-DCELL_PROJECT_DESIGNER=OFF", "-DCELL_PROJECT_LV2=OFF",
+                 f"-DCELL_PROJECT_UI={'ON' if native_ui else 'OFF'}", "-DCELL_PROJECT_DESIGNER=OFF", "-DCELL_PROJECT_LV2=OFF",
                  "-DCELL_PROJECT_AU=OFF", "-DCELL_PROJECT_AUV3=OFF"], f"{arch} project configure")
             run(["cmake", "--build", build_dir, "--target", f"{name}_{format_label}", *jobs], f"{arch} {format_label} build")
             bundles[arch] = artifact_path(build_dir, "Release", format_name)
@@ -394,5 +543,5 @@ def build(args, artifact_path, default_source):
                 if not re.fullmatch(r"[a-fA-F0-9]{32}", uid) or (processor_uid and processor_uid != uid):
                     raise ValueError("Could not confirm the same VST3 processor UID in each slice")
                 processor_uid = uid
-        package(bundles, plugin_id, output, zig, version, source, format_name, vst3_sdk, processor_uid)
+        package(bundles, plugin_id, output, zig, version, source, format_name, vst3_sdk, processor_uid, editor)
     return 0

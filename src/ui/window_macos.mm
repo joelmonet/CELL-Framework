@@ -3,9 +3,13 @@
 #include "accessibility.hpp"
 #include "presentation.hpp"
 #include "presenter_metal.hpp"
+#if defined(CELL_MACOS_ZIG_UI)
+#import "CellAppKit.hpp"
+#else
 #import <Cocoa/Cocoa.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -206,9 +210,9 @@ struct MacState {
     s->accessibilityConnected=true;s->elements=[NSMutableDictionary dictionary];s->accessibility.refresh(s->editor,s->contentScale);
 }
 - (NSArray*)cellChildren{
-    auto* s=static_cast<MacState*>(self.state);if(!s)return @[];
+    auto* s=static_cast<MacState*>(self.state);if(!s)return [NSArray array];
     [self cellAccessibilityConnect];
-    const auto snapshot=s->accessibility.snapshot();if(!snapshot)return @[];
+    const auto snapshot=s->accessibility.snapshot();if(!snapshot)return [NSArray array];
     if(s->children&&s->childGeneration==snapshot->generation)return s->children;
     // Reuse element objects by identity so VoiceOver keeps its place.
     NSMutableArray* next=[NSMutableArray arrayWithCapacity:snapshot->nodes.size()];
@@ -305,11 +309,18 @@ bool Window::open(std::uintptr_t parent,int width,int height){
     p.stats=WindowPresentationStats{};p.region.setBounds(0,0);
     const double backing=p.view.window.backingScaleFactor>0?p.view.window.backingScaleFactor:(NSScreen.mainScreen.backingScaleFactor>0?NSScreen.mainScreen.backingScaleFactor:1);
     const auto mode=detail::resolvePresentation(p.requestedPresentation);
+#if defined(CELL_MACOS_ZIG_UI)
+    if(mode==WindowPresentation::gpu)
+        p.useSoftware("This local macOS build uses CoreGraphics presentation");
+    else
+        p.useSoftware({});
+#else
     if(mode!=WindowPresentation::software){
         std::string failure;p.metal=detail::createMetalPresenter((__bridge void*)p.view.layer,int(width*backing),int(height*backing),failure);
         if(p.metal){p.stats.backend=p.metal->name();p.stats.gpu=true;p.metal->layout(width,height,backing);}
         else p.useSoftware((mode==WindowPresentation::gpu?"GPU presentation was requested but ":"GPU presentation unavailable: ")+failure);
     } else p.useSoftware({});
+#endif
     p.editor.nativeWindowHandle=reinterpret_cast<std::uintptr_t>((__bridge void*)p.view);p.open=true;p.dirty=true;
     p.systemSettings.forget();p.systemSettings.refresh(p.editor);return true;
 }

@@ -644,19 +644,22 @@ def macos_cross_options(parser):
     parser.add_argument("--zig", type=Path, help="Path to the Zig compiler")
     parser.add_argument("--editor", choices=("headless", "native", "designer"),
                         help="Require an editor mode from the local macOS toolchain")
+    parser.add_argument("--blend2d-sdk", nargs=2, action="append", metavar=("ARCH", "PATH"),
+                        help="Static Darwin Blend2D install for one native editor slice")
 
 
 def doctor(args):
     if args.macos_cross:
-        from cell_macos import TARGETS, doctor as cross_doctor, require_editor
+        from cell_macos import TARGETS, doctor as cross_doctor, editor_dependencies
         if args.validator or args.record or args.replay:
             raise ValueError("--macos-cross runs compile and link probes without native host tests")
-        require_editor(args.editor or "headless")
-        cross_doctor(args.zig, tuple(TARGETS) if args.arch == "universal" else (args.arch,))
-        print("Local macOS targets: headless CLAP and VST3. Native and Designer editors require the native SDK build.")
+        arches = tuple(TARGETS) if args.arch == "universal" else (args.arch,)
+        editor_dependencies(args.editor or "headless", arches, args.blend2d_sdk)
+        cross_doctor(args.zig, arches)
+        print("Local macOS CLAP and VST3 support headless mode and native CoreGraphics editors with Darwin Blend2D.")
         return 0
-    if args.editor:
-        raise ValueError("Use --editor with doctor --macos-cross")
+    if args.editor or args.blend2d_sdk:
+        raise ValueError("Use --editor and --blend2d-sdk with doctor --macos-cross")
     validators = dict(args.validator)
     if len(validators) != len(args.validator) or validators.keys() - {"clap", "vst3"}:
         raise ValueError("Select each validator format at most once (clap or vst3)")
@@ -913,9 +916,9 @@ def main():
     new.add_argument("--designer-dir", type=Path, help="Bundle the HTML and C++ bindings exported by Cell UI Designer")
     check = commands.add_parser("doctor", help="Configure, build, and test a project")
     build_options(check)
-    check.add_argument("--macos-cross", action="store_true", help="Check the headless macOS cross-toolchain")
+    check.add_argument("--macos-cross", action="store_true", help="Check the local macOS cross-toolchain")
     macos_cross_options(check)
-    cross = commands.add_parser("build-macos", help="Cross-build and package a generated headless macOS plug-in")
+    cross = commands.add_parser("build-macos", help="Cross-build and package a generated macOS plug-in")
     cross.add_argument("project", nargs="?", type=Path, default=Path("."))
     cross.add_argument("--cell-source", type=Path, help="Matching Cell SDK source checkout, extracted package, or source ZIP")
     cross.add_argument("--output", type=Path, help="Destination ZIP archive")
@@ -924,6 +927,17 @@ def main():
     cross.add_argument("--format", choices=("clap", "vst3"), default="clap", help="Plug-in format (default: CLAP)")
     cross.add_argument("--vst3-sdk", type=Path, help="Official VST3 SDK checkout with submodules")
     macos_cross_options(cross)
+    package_mac = commands.add_parser("package-macos", help="Package existing Zig macOS bundles")
+    package_mac.add_argument("--slice", action="append", required=True, nargs=2, metavar=("ARCH", "BUNDLE"))
+    package_mac.add_argument("--id", required=True, help="Existing CFBundleIdentifier")
+    package_mac.add_argument("--output", required=True, type=Path, help="Destination ZIP archive")
+    package_mac.add_argument("--cell-source", type=Path, help="Matching Cell SDK source or source ZIP")
+    package_mac.add_argument("--zig", type=Path, help="Path to the Zig compiler used to build the bundles")
+    package_mac.add_argument("--editor", choices=("headless", "native"), default="headless")
+    package_mac.add_argument("--vst3-sdk", type=Path, help="Official VST3 SDK checkout")
+    package_mac.add_argument("--vst3-processor-uid", help="Existing VST3 processor FUID in SDK word order")
+    package_mac.add_argument("--notice", action="append", nargs=2, metavar=("NAME", "FILE"),
+                             help="Include an additional license or notice (repeatable)")
     check.add_argument("--validator", nargs=2, action="append", default=[],
                        metavar=("FORMAT", "EXECUTABLE"),
                        help="Run clap-validator or Steinberg validator on a built bundle (repeatable)")
@@ -970,12 +984,14 @@ def main():
         if args.command != "new":
             if hasattr(args, "config") and not re.fullmatch(r"[A-Za-z0-9_-]+", args.config):
                 raise ValueError("Use a standard CMake configuration name")
-            if args.jobs < 1:
+            if hasattr(args, "jobs") and args.jobs < 1:
                 raise ValueError("--jobs must be positive")
-        if args.command == "build-macos":
-            from cell_macos import build
+        if args.command in ("build-macos", "package-macos"):
+            from cell_macos import build, package_existing
             templates, _, source = template_files()
             default_source = templates.parent / "macos-source.zip" if installed_sdk() else source
+            if args.command == "package-macos":
+                return package_existing(args, default_source)
             return build(args, artifact_path, default_source)
         if args.command == "doctor":
             return doctor(args)

@@ -1,6 +1,6 @@
-# Compile only the VST3 SDK sources used by Cell's headless plug-in adapter.
-# The SDK is supplied by the consumer. Its native build still handles editors
-# and hosted tools such as validator and moduleinfotool.
+# Compile the VST3 SDK sources used by Cell's plug-in adapter.
+# The SDK is supplied by the consumer. Its native build supplies hosted tools
+# such as validator and moduleinfotool.
 function(_cell_vst3_macos_sdk root)
     if(NOT EXISTS "${root}/LICENSE.txt" OR NOT EXISTS "${root}/public.sdk/source/main/macmain.cpp")
         message(FATAL_ERROR "Supply the official MIT-licensed VST3 SDK with its submodules (tested with 3.8.1)")
@@ -14,6 +14,7 @@ function(_cell_vst3_macos_sdk root)
         "${root}/pluginterfaces/base/coreiids.cpp"
         "${root}/pluginterfaces/base/funknown.cpp"
         "${root}/pluginterfaces/base/ustring.cpp"
+        "${root}/public.sdk/source/common/commoniids.cpp"
         "${root}/public.sdk/source/common/pluginview.cpp"
         "${root}/public.sdk/source/main/pluginfactory.cpp"
         "${root}/public.sdk/source/vst/vstaudioeffect.cpp"

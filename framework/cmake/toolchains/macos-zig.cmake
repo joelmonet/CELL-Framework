@@ -20,6 +20,7 @@ set(CMAKE_SYSTEM_PROCESSOR "${CELL_MACOS_ARCH}")
 # An empty sysroot lets the Zig compiler use its own Darwin headers and stubs.
 set(CMAKE_OSX_SYSROOT "" CACHE STRING "Darwin interfaces supplied by Zig" FORCE)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "" CACHE STRING "Deployment target encoded in Zig's target" FORCE)
+set(CMAKE_C_COMPILER "${CELL_ZIG_EXECUTABLE}" cc -target "${zig_arch}-macos.${CELL_MACOS_MIN_VERSION}")
 set(CMAKE_CXX_COMPILER "${CELL_ZIG_EXECUTABLE}" c++ -target "${zig_arch}-macos.${CELL_MACOS_MIN_VERSION}")
 set(CMAKE_AR "${CELL_ZIG_EXECUTABLE}")
 # Index archives in the build rule. CMake's Darwin installer expects
@@ -28,4 +29,7 @@ set(CMAKE_RANLIB "" CACHE FILEPATH "Archives are indexed by the Zig build rules"
 set(CMAKE_CXX_ARCHIVE_CREATE "<CMAKE_AR> ar qc <TARGET> <LINK_FLAGS> <OBJECTS>")
 set(CMAKE_CXX_ARCHIVE_APPEND "<CMAKE_AR> ar q <TARGET> <LINK_FLAGS> <OBJECTS>")
 set(CMAKE_CXX_ARCHIVE_FINISH "<CMAKE_AR> ranlib <TARGET>")
+set(CMAKE_C_ARCHIVE_CREATE "${CMAKE_CXX_ARCHIVE_CREATE}")
+set(CMAKE_C_ARCHIVE_APPEND "${CMAKE_CXX_ARCHIVE_APPEND}")
+set(CMAKE_C_ARCHIVE_FINISH "${CMAKE_CXX_ARCHIVE_FINISH}")
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CELL_ZIG_EXECUTABLE CELL_MACOS_ARCH CELL_MACOS_MIN_VERSION)

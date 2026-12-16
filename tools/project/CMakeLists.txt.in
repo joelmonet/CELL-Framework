@@ -42,8 +42,8 @@ set(CELL_PROJECT_AU_SDK "" CACHE PATH "Apple AudioUnitSDK 1.4.0 checkout")
 set(CELL_PROJECT_LV2_METER_PORT "5" CACHE STRING "First LV2 meter port index. Leave empty to disable LV2 meters.")
 set(CELL_PROJECT_DESIGNER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/editor" CACHE PATH "Folder containing the two Designer exports")
 
-if(CELL_MACOS_ZIG AND (CELL_PROJECT_UI OR CELL_PROJECT_DESIGNER))
-    message(FATAL_ERROR "The Cell Zig macOS toolchain does not support project editors. Use the native macOS SDK build or explicitly disable the editor for a headless build.")
+if(CELL_MACOS_ZIG AND CELL_PROJECT_DESIGNER)
+    message(FATAL_ERROR "The Cell Zig macOS toolchain does not support Designer editors. Use the native macOS SDK build or explicitly disable the Designer editor.")
 endif()
 
 if(CELL_PROJECT_AU AND NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
