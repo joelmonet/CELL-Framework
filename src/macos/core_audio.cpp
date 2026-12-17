@@ -3,6 +3,7 @@
 #include "io_abi.hpp"
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -79,6 +80,7 @@ struct CoreAudioDevice::Impl {
     DynamicLibrary library;
     Audio::Get get{};
     Audio::Size size{};
+    Audio::Set set{};
     Audio::Create create{};
     Audio::Transport begin{}, end{}, destroy{};
     UInt device{};
@@ -91,13 +93,14 @@ struct CoreAudioDevice::Impl {
     bool started{};
     std::atomic<bool> running{}, interrupted{};
     std::atomic<unsigned> active{};
-    std::atomic<std::uint64_t> callbacks{}, frames{}, missing{};
+    std::atomic<std::uint64_t> callbacks{}, frames{}, missing{}, overruns{}, peakNanoseconds{};
 
     Impl() {
         if (!library.open("/System/Library/Frameworks/CoreAudio.framework/CoreAudio"))
             throw std::runtime_error("Could not open Core Audio");
         get = load<Audio::Get>(library, "AudioObjectGetPropertyData");
         size = load<Audio::Size>(library, "AudioObjectGetPropertyDataSize");
+        set = load<Audio::Set>(library, "AudioObjectSetPropertyData");
         create = load<Audio::Create>(library, "AudioDeviceCreateIOProcID");
         begin = load<Audio::Transport>(library, "AudioDeviceStart");
         end = load<Audio::Transport>(library, "AudioDeviceStop");
@@ -185,7 +188,14 @@ struct CoreAudioDevice::Impl {
         float* outputSamples = nullptr;
         const bool direct = outputs && out.size() == 1 && out.front().channels == outputs;
         if (outputs) outputSamples = direct ? static_cast<float*>(out.front().data) : self.outputStorage.data();
+        const auto start = std::chrono::steady_clock::now();
         self.callback(self.owner, outputSamples, inputSamples, count);
+        const auto elapsed = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
+        auto peak = self.peakNanoseconds.load(std::memory_order_relaxed);
+        while (peak < elapsed && !self.peakNanoseconds.compare_exchange_weak(peak, elapsed, std::memory_order_relaxed)) {}
+        if (elapsed > std::uint64_t(count) * 1'000'000'000 / self.format.sampleRate)
+            self.overruns.fetch_add(1, std::memory_order_relaxed);
         if (outputs && !direct) scatter(out, outputSamples, count, outputs);
         self.frames.fetch_add(count, std::memory_order_relaxed);
         self.callbacks.fetch_add(1, std::memory_order_release);
@@ -199,6 +209,83 @@ CoreAudioDevice::~CoreAudioDevice() {
     // A driver that refuses to unregister may still call into this context.
     // Retain its disabled storage and library until the process exits.
     if (impl_->proc) (void) impl_.release();
+}
+
+DeviceList CoreAudioDevice::enumerate() const {
+    const auto& p = *impl_;
+    DeviceList result{Backend::coreAudio, {}, {}};
+    const Address devices{fourCC('d', 'e', 'v', '#'), global, 0};
+    UInt bytes{};
+    check(p.size(systemObject, &devices, 0, nullptr, &bytes), "Query CoreAudio devices");
+    if (bytes % sizeof(UInt)) throw std::runtime_error("Invalid CoreAudio device list");
+    std::vector<UInt> ids(bytes / sizeof(UInt));
+    if (ids.empty()) return result;
+    check(p.get(systemObject, &devices, 0, nullptr, &bytes, ids.data()), "Read CoreAudio devices");
+    if (bytes != ids.size() * sizeof(UInt))
+        throw std::runtime_error("CoreAudio device list changed; refresh devices");
+
+    DynamicLibrary foundation;
+    if (!foundation.open("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"))
+        throw std::runtime_error("Could not open CoreFoundation");
+    const auto length = load<long (*)(String)>(foundation, "CFStringGetLength");
+    const auto maximum = load<long (*)(long, UInt)>(foundation, "CFStringGetMaximumSizeForEncoding");
+    const auto cstring = load<unsigned char (*)(String, char*, long, UInt)>(foundation, "CFStringGetCString");
+    const auto release = load<Release>(foundation, "CFRelease");
+    const auto text = [&](UInt id, UInt selector) {
+        const auto value = p.property<String>(id, {selector, global, 0}, "Read CoreAudio device text");
+        const std::unique_ptr<const __CFString, Release> owned(value, release);
+        if (!value) return std::string{};
+        const auto count = maximum(length(value), utf8);
+        if (count < 0 || static_cast<unsigned long>(count) >= std::string{}.max_size())
+            throw std::runtime_error("Invalid CoreAudio device text length");
+        std::string out(static_cast<std::size_t>(count) + 1, '\0');
+        if (!cstring(value, out.data(), static_cast<long>(out.size()), utf8))
+            throw std::runtime_error("Invalid CoreAudio device text");
+        out.resize(std::strlen(out.c_str()));
+        return out;
+    };
+
+    const auto inputDefault = defaultDevice(true);
+    const auto outputDefault = defaultDevice(false);
+    for (auto id : ids) {
+        const auto uid = text(id, fourCC('u', 'i', 'd', ' '));
+        if (uid.empty()) continue;
+        const auto name = text(id, fourCC('l', 'n', 'a', 'm'));
+        for (bool capture : {true, false}) {
+            const Address property{streams, capture ? input : output, 0};
+            UInt streamBytes{};
+            check(p.size(id, &property, 0, nullptr, &streamBytes), "Read CoreAudio device directions");
+            if (streamBytes) {
+                auto& endpoints = capture ? result.inputs : result.outputs;
+                endpoints.push_back({uid, name.empty() ? uid : name, id == (capture ? inputDefault : outputDefault)});
+            }
+        }
+    }
+    return result;
+}
+
+void CoreAudioDevice::configure(std::uint32_t id, unsigned rate, unsigned frames) {
+    const auto& p = *impl_;
+    if (p.proc) throw std::logic_error("Close CoreAudio before changing device configuration");
+    if (!id) throw std::invalid_argument("Choose a CoreAudio device");
+
+    const Address rateAddress{nominalRate, global, 0};
+    const Address bufferAddress{bufferFrames, global, 0};
+    const double oldRate = rate ? p.property<double>(id, rateAddress, "Read CoreAudio rate") : 0;
+    const UInt oldFrames = frames ? p.property<UInt>(id, bufferAddress, "Read CoreAudio period") : 0;
+    const bool changeRate = rate && oldRate != rate;
+    if (changeRate) {
+        const double requested = rate;
+        check(p.set(id, &rateAddress, 0, nullptr, sizeof(requested), &requested), "Set CoreAudio sample rate");
+    }
+    if (frames && frames != oldFrames) {
+        const auto status = p.set(id, &bufferAddress, 0, nullptr, sizeof(frames), &frames);
+        if (status && changeRate) {
+            const auto restored = p.set(id, &rateAddress, 0, nullptr, sizeof(oldRate), &oldRate);
+            check(restored, "Restore CoreAudio sample rate after buffer configuration failed");
+        }
+        check(status, "Set CoreAudio buffer size");
+    }
 }
 
 std::uint32_t CoreAudioDevice::defaultDevice(bool capture) const {
@@ -255,6 +342,8 @@ DeviceFormat CoreAudioDevice::open(std::uint32_t device, unsigned inputs, unsign
     p.callbacks = 0;
     p.frames = 0;
     p.missing = 0;
+    p.overruns = 0;
+    p.peakNanoseconds = 0;
     p.interrupted = false;
     Audio::Callback proc{};
     check(p.create(device, &Impl::process, &p, &proc), "Register Core Audio I/O callback");
@@ -266,10 +355,13 @@ DeviceFormat CoreAudioDevice::open(std::uint32_t device, unsigned inputs, unsign
 void CoreAudioDevice::start() {
     auto& p = *impl_;
     if (!p.proc) throw std::logic_error("Open the Core Audio device before starting");
-    if (p.started) return;
-    p.running.store(true, std::memory_order_release);
+    if (p.started) {
+        if (p.running) return;
+        throw std::runtime_error("The Core Audio driver failed to stop the prior stream");
+    }
+    p.running = true;
     const auto status = p.begin(p.device, p.proc);
-    if (status) p.running.store(false, std::memory_order_release);
+    if (status) stop();
     check(status, "Start Core Audio device");
     p.started = true;
 }
@@ -282,9 +374,11 @@ void CoreAudioDevice::stop() noexcept {
         p.started = status != 0;
         if (status) {
             p.interrupted.store(true, std::memory_order_relaxed);
-            while (p.active.load()) std::this_thread::yield();
         }
     }
+    // A successful driver stop is not a substitute for our own callback lease.
+    // Join any callback already inside user code before its owner can retire.
+    while (p.active.load()) std::this_thread::yield();
 }
 
 void CoreAudioDevice::close() noexcept {
@@ -306,6 +400,8 @@ DeviceStats CoreAudioDevice::stats() const noexcept {
     result.callbacks = p.callbacks.load(std::memory_order_acquire);
     result.frames = p.frames.load(std::memory_order_relaxed);
     result.missingInputCallbacks = p.missing.load(std::memory_order_relaxed);
+    result.maximumCallbackNanoseconds = p.peakNanoseconds.load(std::memory_order_relaxed);
+    result.callbackOverruns = p.overruns.load(std::memory_order_relaxed);
     result.running = p.running.load(std::memory_order_relaxed);
     result.interrupted = p.interrupted.load(std::memory_order_relaxed);
     return result;

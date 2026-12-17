@@ -6,6 +6,9 @@ exports:
   - targets: [ x86_64-macos, arm64-macos ]
     symbols: [
       _NSDefaultRunLoopMode,
+      _OBJC_CLASS_$_NSException,
+      _OBJC_EHTYPE_$_NSException,
+      _OBJC_CLASS_$_NSFileManager,
       _NSRunLoopCommonModes,
       _OBJC_CLASS_$_NSArray,
       _OBJC_CLASS_$_NSDate,

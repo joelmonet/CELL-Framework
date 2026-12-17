@@ -6,6 +6,12 @@ exports:
   - targets: [ x86_64-macos, arm64-macos ]
     symbols: [
       _CFBundleCopyBundleURL,
+      _CFURLCreateFromFileSystemRepresentation,
+      _CFBundleCreate,
+      _CFBundleLoadExecutable,
+      _CFBundleUnloadExecutable,
+      _CFBundleGetFunctionPointerForName,
+      _CFGetRetainCount,
       _CFRelease,
       _CFRetain,
       _CFStringAppendCString,

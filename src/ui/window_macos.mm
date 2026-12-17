@@ -15,6 +15,13 @@
 #include <memory>
 #include <string>
 
+#ifdef CELL_MACOS_VIEW_CLASS
+#define CELL_MACOS_JOIN_INNER(left, right) left##right
+#define CELL_MACOS_JOIN(left, right) CELL_MACOS_JOIN_INNER(left, right)
+#define CellNativeEditorView01 CELL_MACOS_VIEW_CLASS
+#define CellAccessibilityElement01 CELL_MACOS_JOIN(CELL_MACOS_VIEW_CLASS, AccessibilityElement)
+#endif
+
 @class CellNativeEditorView01;
 namespace {
 namespace detail=cell::ui::detail;

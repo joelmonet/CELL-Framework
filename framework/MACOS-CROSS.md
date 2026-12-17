@@ -202,6 +202,57 @@ native sheet, choose a WAV/AIFF and repeat with Cancel. Check first resize,
 input focus, Retina changes and app shutdown. Test the plug-in's editor in
 REAPER with the same archive hash recorded at build time.
 
+## Build a standalone app with device I/O
+
+For a Zig macOS SDK build, set `CELL_SDK_AUDIO_DEVICE=ON` and link
+`Cell::AudioDevice`. This selects Cell's Core Audio HAL backend and enables
+`Cell::MacOSIO`. Use the existing `cell::audio::Device` contract to enumerate
+stable Core Audio UIDs, request a sample rate and buffer size, and open
+playback, capture or duplex streams. Query `DeviceFormat` for the actual rate
+and period after opening. The HAL uses native-rate float32 and one device
+for duplex. Select the same full-duplex device in both directions, or create
+an Aggregate Device in Audio MIDI Setup if capture and playback use different
+hardware.
+
+A Zig SDK with `CELL_SDK_MACOS_IO=ON` also exports `Cell::CoreMidiPackets`.
+It links the narrow packet ABI used by existing CoreMIDI 1.0 consumers.
+Include `CellCoreMidi.hpp` when the target defines `CELL_MACOS_MIDI_PACKETS`
+and use `cell::macos::midi1`. The macOS runtime supplies endpoint discovery,
+port connections, timestamped byte input, and output. Existing MIDI parsers
+can retain running status, SysEx assembly and their bounded queues. The
+separate `Cell::MacOSIO` UMP adapter remains available.
+
+Include `NSMicrophoneUsageDescription` in the app's Info.plist for capture.
+Set `CELL_MACOS_VIEW_CLASS` to a product-specific Objective-C class name
+when embedding the static editor in a plug-in. This names both the view
+and its accessibility element and prevents conflicts with other products
+in the same DAW process.
+
+The Zig toolchain also provides Objective-C++ and assembly drivers.
+A CMake consumer using a static archive or a module link can set
+`CMAKE_PLATFORM_HAS_INSTALLNAME` to `OFF` immediately before enabling
+`OBJCXX` when it uses no CMake install-name rewrites.
+
+The installed-SDK consumer in `tests/macos_io_consumer` builds the
+`cell-macos-device-list` probe when both device targets are available.
+Run it on the target Mac to check audio and MIDI enumeration. For a
+Linux-hosted check of the real HAL wrapper against the handoff's in-process
+device fixture, run from the Cell source directory:
+
+```sh
+zig c++ -std=c++20 -fblocks -O1 -g0 -UNDEBUG \
+  -Itests/macos_audio_contracts/mock -Iinclude -Isrc/macos \
+  -Iframework/cmake/toolchains/macos-midi \
+  tests/macos_audio_contracts/main.cpp src/macos/audio_device.cpp \
+  src/macos/core_audio.cpp -o coreaudio-contracts
+./coreaudio-contracts
+```
+
+The fixture checks device discovery, negotiated periods, interleaved and
+planar samples, repeated start and stop, and callback joining. Device
+selection, permissions, hardware latency and physical MIDI delivery
+require tests on the target Macs.
+
 ## Build HTTPS dependencies from local sources
 
 Products that use `CURL::libcurl`, `OpenSSL::SSL` and `OpenSSL::Crypto` can
@@ -378,8 +429,9 @@ device's native rate and float32 stream format. Duplex requires a single
 device for both directions. The callback uses Cell's existing interleaved
 float32 contract. Open prepares channel conversion buffers off the audio
 thread and returns the actual sample rate and buffer size. Reopen the
-stream after a device format change. Device rates and buffer sizes remain
-under the system's control.
+stream after a device format change. Use `enumerate()` to list endpoint
+UIDs and `configure()` on a closed stream to request a rate and period.
+The actual values may depend on hardware and the device's current settings.
 
 `cell::midi::CoreMidiPort` creates a virtual MIDI 2.0 destination and an
 output port. The receive callback delivers Cell UMPs with native host

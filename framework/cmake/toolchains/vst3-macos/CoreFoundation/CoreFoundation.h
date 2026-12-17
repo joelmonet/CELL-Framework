@@ -90,3 +90,12 @@ void CFStringLowercase(CFMutableStringRef, const struct __CFLocale*);
 void CFStringNormalize(CFMutableStringRef, CFStringNormalizationForm);
 void CFStringUppercase(CFMutableStringRef, const struct __CFLocale*);
 }
+
+extern "C" {
+CFURLRef CFURLCreateFromFileSystemRepresentation(CFAllocatorRef,const UInt8*,CFIndex,Boolean);
+CFBundleRef CFBundleCreate(CFAllocatorRef,CFURLRef);
+Boolean CFBundleLoadExecutable(CFBundleRef);
+void CFBundleUnloadExecutable(CFBundleRef);
+void* CFBundleGetFunctionPointerForName(CFBundleRef,CFStringRef);
+CFIndex CFGetRetainCount(CFTypeRef);
+}

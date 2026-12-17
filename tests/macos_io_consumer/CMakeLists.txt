@@ -6,3 +6,8 @@ target_link_libraries(cell-macos-io-check PRIVATE Cell::MacOSIO)
 if(CELL_MACOS_ZIG)
     target_link_options(cell-macos-io-check PRIVATE "LINKER:-S")
 endif()
+
+if(TARGET Cell::AudioDevice AND TARGET Cell::CoreMidiPackets)
+    add_executable(cell-macos-device-list device_list.cpp)
+    target_link_libraries(cell-macos-device-list PRIVATE Cell::AudioDevice Cell::CoreMidiPackets)
+endif()

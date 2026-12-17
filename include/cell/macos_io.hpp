@@ -17,6 +17,8 @@ public:
     CoreAudioDevice(const CoreAudioDevice&) = delete;
     CoreAudioDevice& operator=(const CoreAudioDevice&) = delete;
 
+    DeviceList enumerate() const;
+    void configure(std::uint32_t device, unsigned sampleRate, unsigned periodFrames);
     std::uint32_t defaultDevice(bool input) const;
     std::uint32_t deviceForUid(std::string_view uid) const;
     DeviceFormat open(std::uint32_t device, unsigned inputs, unsigned outputs, Callback, void* owner);

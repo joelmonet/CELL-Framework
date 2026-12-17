@@ -60,6 +60,7 @@ struct AudioAbi {
     using Transport = Status (*)(UInt, Callback);
     using Get = Status (*)(UInt, const ObjectAddress*, UInt, const void*, UInt*, void*);
     using Size = Status (*)(UInt, const ObjectAddress*, UInt, const void*, UInt*);
+    using Set = Status (*)(UInt, const ObjectAddress*, UInt, const void*, UInt, const void*);
 };
 using Audio = AudioAbi<Address, BufferList, TimeStamp>;
 
@@ -138,6 +139,7 @@ static_assert(std::is_same_v<NativeAudio::Transport, decltype(&AudioDeviceStop)>
 static_assert(std::is_same_v<NativeAudio::Transport, decltype(&AudioDeviceDestroyIOProcID)>);
 static_assert(std::is_same_v<NativeAudio::Get, decltype(&AudioObjectGetPropertyData)>);
 static_assert(std::is_same_v<NativeAudio::Size, decltype(&AudioObjectGetPropertyDataSize)>);
+static_assert(std::is_same_v<NativeAudio::Set, decltype(&AudioObjectSetPropertyData)>);
 static_assert(std::is_same_v<String, CFStringRef>);
 static_assert(std::is_same_v<CreateString, decltype(&CFStringCreateWithCString)>);
 static_assert(std::is_same_v<Release, decltype(&CFRelease)>);

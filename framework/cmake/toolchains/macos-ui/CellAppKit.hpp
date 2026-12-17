@@ -313,3 +313,73 @@ NSRect NSAccessibilityFrameInView(NSView* view, NSRect rect);
 void NSAccessibilityPostNotification(id element, NSString* notification);
 void NSAccessibilityPostNotificationWithUserInfo(id element, NSString* notification, NSDictionary* info);
 }
+
+// Band Aide uses the SDK's retained callback containment, screen geometry,
+// and file drag interfaces in addition to the reference editor's ABI subset.
+constexpr NSPoint NSZeroPoint{};
+constexpr NSRect NSInsetRect(NSRect r,CGFloat dx,CGFloat dy){return {{r.origin.x+dx,r.origin.y+dy},{r.size.width-2*dx,r.size.height-2*dy}};}
+using NSAutoresizingMaskOptions=NSUInteger;
+constexpr NSAutoresizingMaskOptions NSViewWidthSizable=2,NSViewHeightSizable=16;
+constexpr unsigned short NSF1FunctionKey=0xf704,NSF12FunctionKey=0xf70f;
+using NSEventType=NSUInteger;
+constexpr NSEventType NSEventTypeLeftMouseDown=1,NSEventTypeLeftMouseUp=2,NSEventTypeLeftMouseDragged=6;
+using NSDragOperation=NSUInteger;
+using NSDraggingContext=NSInteger;
+constexpr NSDragOperation NSDragOperationCopy=1;
+constexpr NSUInteger NSUTF8StringEncoding=4;
+@class NSDraggingSession,NSDraggingItem,NSImage,NSColor,NSNotification;
+@protocol NSDraggingSource
+- (NSDragOperation)draggingSession:(NSDraggingSession*)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
+@end
+@interface NSException:NSObject @end
+@interface NSColor:NSObject
++ (NSColor*)blackColor;
++ (NSColor*)whiteColor;
+- (void)setFill;
+@end
+@interface NSDraggingSession:NSObject @end
+@interface NSImage:NSObject @end
+@interface NSDraggingItem:NSObject
+- (instancetype)initWithPasteboardWriter:(id)writer;
+- (void)setDraggingFrame:(NSRect)frame contents:(id)contents;
+@end
+@interface NSFileManager:NSObject
++ (NSFileManager*)defaultManager;
+- (BOOL)fileExistsAtPath:(NSString*)path;
+@end
+@interface NSString(CellCrossDrawing)
+- (instancetype)initWithBytes:(const void*)bytes length:(NSUInteger)length encoding:(NSUInteger)encoding;
+- (void)drawInRect:(NSRect)rect withAttributes:(NSDictionary*)attributes;
+@end
+@interface NSArray(CellCrossGeometry)
+@property(readonly) id firstObject;
+@end
+@interface NSURL(CellCrossDrag)
++ (NSURL*)fileURLWithPath:(NSString*)path;
+@end
+@interface NSView(CellCrossGeometry)
+@property NSAutoresizingMaskOptions autoresizingMask;
+- (NSPoint)convertPoint:(NSPoint)point toView:(NSView*)view;
+- (void)viewDidChangeBackingProperties;
+- (NSDraggingSession*)beginDraggingSessionWithItems:(NSArray*)items event:(NSEvent*)event source:(id<NSDraggingSource>)source;
+@end
+@interface NSWindow(CellCrossGeometry)
+- (NSPoint)convertPointToScreen:(NSPoint)point;
+@end
+@interface NSScreen(CellCrossGeometry)
++ (NSArray<NSScreen*>*)screens;
+@property(readonly) NSRect visibleFrame;
+@end
+@interface NSEvent(CellCrossDrag)
+@property(readonly) NSEventType type;
+@end
+@interface NSApplication(CellCrossDrag)
+@property(readonly) NSEvent* currentEvent;
+@end
+@interface NSWorkspace(CellCrossDrag)
+- (NSImage*)iconForFile:(NSString*)path;
+@end
+extern "C" {
+void NSRectFill(NSRect rect);
+extern NSString*const NSForegroundColorAttributeName;
+}
