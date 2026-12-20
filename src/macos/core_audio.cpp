@@ -116,7 +116,21 @@ struct CoreAudioDevice::Impl {
         return value;
     }
 
-    void requireFloatStreams(UInt object, UInt scope, unsigned channels, double rate) const {
+    // HAL acknowledges a property write before the device and its streams
+    // necessarily expose the new value. Only the control thread waits.
+    using Clock = std::chrono::steady_clock;
+    template <class Read, class Matches>
+    static auto waitFor(Clock::time_point deadline, Read read, Matches matches, const char* failure) {
+        for (;;) {
+            auto value = read();
+            if (matches(value)) return value;
+            if (Clock::now() >= deadline) throw std::runtime_error(failure);
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+
+    void requireFloatStreams(UInt object, UInt scope, unsigned channels, double rate,
+                             Clock::time_point deadline) const {
         if (!channels) return;
         const Address address{streams, scope, 0};
         UInt bytes{};
@@ -130,12 +144,15 @@ struct CoreAudioDevice::Impl {
 
         unsigned available = 0;
         for (const auto stream : ids) {
-            const auto f = property<StreamFormat>(stream, {virtualFormat, global, 0}, "Read Core Audio stream format");
+            const auto f = waitFor(deadline, [&] {
+                return property<StreamFormat>(stream, {virtualFormat, global, 0}, "Read Core Audio stream format");
+            }, [rate](const StreamFormat& format) { return format.rate == rate; },
+            "Core Audio stream rate did not match the device rate before timeout");
             const auto stride = (f.flags & nonInterleaved ? 1u : f.channels) * sizeof(float);
             if (!f.channels || f.channels > 64 || available + f.channels > 64 ||
                 f.format != linearPcm || !(f.flags & floatFlag) || (f.flags & bigEndian) ||
                 f.sampleBits != 32 || f.packetFrames != 1 || f.frameBytes != stride ||
-                f.packetBytes != f.frameBytes || f.rate != rate)
+                f.packetBytes != f.frameBytes)
                 throw std::runtime_error("Core Audio stream requires native-rate float32 PCM");
             available += f.channels;
         }
@@ -271,20 +288,43 @@ void CoreAudioDevice::configure(std::uint32_t id, unsigned rate, unsigned frames
 
     const Address rateAddress{nominalRate, global, 0};
     const Address bufferAddress{bufferFrames, global, 0};
-    const double oldRate = rate ? p.property<double>(id, rateAddress, "Read CoreAudio rate") : 0;
-    const UInt oldFrames = frames ? p.property<UInt>(id, bufferAddress, "Read CoreAudio period") : 0;
+    if (!rate && !frames) return;
+    const auto readRate = [&] { return p.property<double>(id, rateAddress, "Read CoreAudio rate"); };
+    const auto readFrames = [&] { return p.property<UInt>(id, bufferAddress, "Read CoreAudio period"); };
+    const double oldRate = readRate();
+    const UInt oldFrames = readFrames();
     const bool changeRate = rate && oldRate != rate;
-    if (changeRate) {
-        const double requested = rate;
+    if (!changeRate && (!frames || frames == oldFrames)) return;
+
+    const auto deadline = Impl::Clock::now() + std::chrono::seconds(2);
+    const double requested = rate;
+    if (changeRate)
         check(p.set(id, &rateAddress, 0, nullptr, sizeof(requested), &requested), "Set CoreAudio sample rate");
-    }
-    if (frames && frames != oldFrames) {
-        const auto status = p.set(id, &bufferAddress, 0, nullptr, sizeof(frames), &frames);
-        if (status && changeRate) {
-            const auto restored = p.set(id, &rateAddress, 0, nullptr, sizeof(oldRate), &oldRate);
-            check(restored, "Restore CoreAudio sample rate after buffer configuration failed");
+    bool wroteFrames = false;
+    try {
+        if (changeRate)
+            Impl::waitFor(deadline, readRate, [requested](double value) { return value == requested; },
+                          "CoreAudio sample rate did not settle before timeout");
+        // A rate change can reset the buffer, even if its old size matched.
+        if (frames && readFrames() != frames) {
+            check(p.set(id, &bufferAddress, 0, nullptr, sizeof(frames), &frames), "Set CoreAudio buffer size");
+            wroteFrames = true;
+            Impl::waitFor(deadline, readFrames, [frames](UInt value) { return value == frames; },
+                          "CoreAudio buffer size did not settle before timeout");
         }
-        check(status, "Set CoreAudio buffer size");
+    } catch (...) {
+        const auto restoreDeadline = Impl::Clock::now() + std::chrono::seconds(2);
+        if (changeRate) {
+            check(p.set(id, &rateAddress, 0, nullptr, sizeof(oldRate), &oldRate), "Restore CoreAudio rate");
+            Impl::waitFor(restoreDeadline, readRate, [oldRate](double value) { return value == oldRate; },
+                          "Could not restore CoreAudio rate");
+        }
+        if (wroteFrames || (changeRate && readFrames() != oldFrames)) {
+            check(p.set(id, &bufferAddress, 0, nullptr, sizeof(oldFrames), &oldFrames), "Restore CoreAudio buffer");
+            Impl::waitFor(restoreDeadline, readFrames, [oldFrames](UInt value) { return value == oldFrames; },
+                          "Could not restore CoreAudio buffer");
+        }
+        throw;
     }
 }
 
@@ -329,8 +369,9 @@ DeviceFormat CoreAudioDevice::open(std::uint32_t device, unsigned inputs, unsign
     if (!std::isfinite(rate) || rate < 1 || rate > std::numeric_limits<unsigned>::max() ||
         std::trunc(rate) != rate || !period || period > 65536)
         throw std::runtime_error("Unsupported Core Audio sample rate or buffer size");
-    p.requireFloatStreams(device, input, inputs, rate);
-    p.requireFloatStreams(device, output, outputs, rate);
+    const auto deadline = Impl::Clock::now() + std::chrono::seconds(2);
+    p.requireFloatStreams(device, input, inputs, rate, deadline);
+    p.requireFloatStreams(device, output, outputs, rate, deadline);
 
     p.capacity = std::max(period, 4096u);
     p.inputStorage.resize(std::size_t(p.capacity) * inputs);

@@ -209,7 +209,12 @@ For a Zig macOS SDK build, set `CELL_SDK_AUDIO_DEVICE=ON` and link
 `Cell::MacOSIO`. Use the existing `cell::audio::Device` contract to enumerate
 stable Core Audio UIDs, request a sample rate and buffer size, and open
 playback, capture or duplex streams. Query `DeviceFormat` for the actual rate
-and period after opening. The HAL uses native-rate float32 and one device
+and period after opening. Call configuration and open on a control thread.
+HAL property writes can complete asynchronously. Configuration waits up to
+two seconds for the requested sample rate and period to read back, and
+attempts to restore the previous settings if a change fails. Open gives
+the active streams a shared two-second deadline to match the nominal rate.
+No wait runs in the callback. The HAL uses native-rate float32 and one device
 for duplex. Select the same full-duplex device in both directions, or create
 an Aggregate Device in Audio MIDI Setup if capture and playback use different
 hardware.
@@ -248,7 +253,8 @@ zig c++ -std=c++20 -fblocks -O1 -g0 -UNDEBUG \
 ./coreaudio-contracts
 ```
 
-The fixture checks device discovery, negotiated periods, interleaved and
+The fixture checks device discovery, delayed rate, period and stream
+updates, timeout on an ignored rate change, interleaved and
 planar samples, repeated start and stop, and callback joining. Device
 selection, permissions, hardware latency and physical MIDI delivery
 require tests on the target Macs.

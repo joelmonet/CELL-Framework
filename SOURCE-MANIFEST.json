@@ -825,8 +825,8 @@
     },
     {
       "path": "framework/MACOS-CROSS.md",
-      "bytes": 35796,
-      "sha256": "7d173baef9aa49e487de1d87e8c351eec74bd344a4cdb77d6f1d9db36b2ba8b9"
+      "bytes": 36224,
+      "sha256": "83e374d314e0600d8c9bbcc779738d28325d76239921b3a8abd706206682d2d3"
     },
     {
       "path": "framework/MIDI-FILES.md",
@@ -2250,8 +2250,8 @@
     },
     {
       "path": "src/macos/core_audio.cpp",
-      "bytes": 18939,
-      "sha256": "6169eda1ec875d729d57fe77316e6f5ed248ec8a3b178943fb51a2291fa38db1"
+      "bytes": 21223,
+      "sha256": "e620e5799798ec5d91303ddbc6c2863e0e7b083fd34f52b591b34d877f7cedeb"
     },
     {
       "path": "src/macos/core_midi.cpp",
@@ -2910,8 +2910,8 @@
     },
     {
       "path": "tests/macos_audio_contracts/main.cpp",
-      "bytes": 8114,
-      "sha256": "cf435f5ef5394ec31a9a5fdb441db9f58720a3cd0ac6eeb2ea8a01f422c27ded"
+      "bytes": 10163,
+      "sha256": "6fb9eafeca947faa03b70613bcafb44d56834ac5b6a8dbe07cd72dca705ce4ef"
     },
     {
       "path": "tests/macos_audio_contracts/mock/cell/dynamic_library.hpp",

@@ -19,23 +19,55 @@ namespace {
 using namespace cell::macos;
 std::atomic<bool> callbackEntered{},releaseCallback{};
 UInt period=128;double rate=48000;bool failSet=false,failPeriod=false,failStart=false,failStop=false;
+// Model a successful HAL write whose effects arrive on later reads.
+bool delayed{}, ignoreRate{};
+double pendingRate{}, staleStreamRate{};
+UInt pendingPeriod{};
+unsigned oldRateReads{}, oldPeriodReads{}, staleStreamReads{};
 Audio::Callback proc{};void*context{};unsigned calls{};
 __CFString uid{"fixture-device"},name{"Test HAL"};
 Status get(UInt id,const Address*a,UInt,const void*qualifier,UInt*bytes,void*out){
  auto copy=[&](const auto&v){if(*bytes<sizeof(v))return Status(-50);std::memcpy(out,&v,sizeof(v));*bytes=sizeof(v);return Status(0);};
  if(a->selector==defaultInput||a->selector==defaultOutput)return copy(UInt(99));
- if(a->selector==nominalRate)return copy(rate);
- if(a->selector==bufferFrames)return copy(period);
+ if(a->selector==nominalRate){
+    if(oldRateReads && --oldRateReads == 0) {
+        rate = pendingRate;
+        period = 512; // The driver chooses a new default when the rate changes.
+    }
+    return copy(rate);
+ }
+ if(a->selector==bufferFrames){
+    if(oldPeriodReads && --oldPeriodReads == 0) period = pendingPeriod;
+    return copy(period);
+ }
  if(a->selector==translateUid){auto key=*static_cast<const String*>(qualifier);return copy(UInt(std::strcmp(key->text,"fixture-device")==0?99:0));}
  if(a->selector==fourCC('d','e','v','#'))return copy(UInt(99));
  if(a->selector==fourCC('u','i','d',' '))return copy(String(&uid));
  if(a->selector==fourCC('l','n','a','m'))return copy(String(&name));
  if(a->selector==streams)return copy(UInt(id==99?100:0));
- if(a->selector==virtualFormat){StreamFormat f{rate,linearPcm,floatFlag,8,1,8,2,32,0};return copy(f);}
+ if(a->selector==virtualFormat){StreamFormat f{staleStreamReads && --staleStreamReads ? staleStreamRate : rate,linearPcm,floatFlag,8,1,8,2,32,0};return copy(f);}
  return -50;
 }
 Status size(UInt,const Address*a,UInt,const void*,UInt*b){*b=(a->selector==streams||a->selector==fourCC('d','e','v','#'))?4:0;return 0;}
-Status set(UInt,const Address*a,UInt,const void*,UInt n,const void*v){if(failSet||(failPeriod&&a->selector==bufferFrames))return -50;if(a->selector==nominalRate&&n==8)rate=*static_cast<const double*>(v);else if(a->selector==bufferFrames&&n==4)period=*static_cast<const UInt*>(v);else return -50;return 0;}
+Status set(UInt,const Address*a,UInt,const void*,UInt n,const void*v){
+    if(failSet || (failPeriod && a->selector == bufferFrames)) return -50;
+    if(a->selector == nominalRate && n == sizeof(double)) {
+        const auto value = *static_cast<const double*>(v);
+        if(ignoreRate) return 0;
+        if(delayed) {
+            pendingRate = value;
+            staleStreamRate = rate;
+            oldRateReads = staleStreamReads = 3;
+        } else rate = value;
+    } else if(a->selector == bufferFrames && n == sizeof(UInt)) {
+        const auto value = *static_cast<const UInt*>(v);
+        if(delayed) {
+            pendingPeriod = value;
+            oldPeriodReads = 3;
+        } else period = value;
+    } else return -50;
+    return 0;
+}
 Status create(UInt,Audio::Callback p,void*c,Audio::Callback*out){proc=p;context=c;*out=p;return 0;}
 Status start(UInt,Audio::Callback){return failStart?-50:0;}
 Status stop(UInt,Audio::Callback){return failStop?-50:0;}
@@ -75,8 +107,37 @@ void checkPacketStride() {
     assert(next - bytes == 17);
 #endif
 }
+void checkDelayedConfiguration() {
+    cell::audio::Device device;
+    cell::audio::DeviceConfig config;
+    config.inputChannels = 0;
+    config.output = "fixture-device";
+    config.periodFrames = 128;
+    delayed = true;
+    for (auto requested : {44100u, 48000u}) {
+        config.sampleRate = requested;
+        const auto format = device.open(config, callback, nullptr);
+        assert(format.sampleRate == requested && period == config.periodFrames);
+        assert(!oldRateReads && !oldPeriodReads && !staleStreamReads);
+        device.close();
+    }
+    delayed = false;
+
+    // A write acknowledged but never applied must not open a stale stream.
+    ignoreRate = true;
+    config.sampleRate = 44100;
+    bool timedOut = false;
+    try {
+        device.open(config, callback, nullptr);
+    } catch (const std::runtime_error& error) {
+        timedOut = std::strstr(error.what(), "rate did not settle") != nullptr;
+    }
+    assert(timedOut && !device.isOpen() && !proc && rate == 48000 && period == 128);
+    ignoreRate = false;
+}
 int main(){
  checkPacketStride();
+ checkDelayedConfiguration();
  cell::audio::Device d;auto devices=d.enumerate();assert(devices.inputs.size()==1&&devices.outputs.size()==1&&devices.outputs[0].id=="fixture-device"&&devices.outputs[0].defaultDevice);
  cell::audio::DeviceConfig c;c.inputChannels=0;c.output="fixture-device";c.sampleRate=44100;c.periodFrames=128;
  auto f=d.open(c,callback,nullptr);assert(f.sampleRate==44100&&f.requestedPeriodFrames==128&&f.outputChannels==2&&d.isOpen());
