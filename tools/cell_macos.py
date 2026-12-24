@@ -485,7 +485,7 @@ def build(args, artifact_path, default_source):
     blend2d = editor_dependencies(editor, arches, args.blend2d_sdk)
     vst3_sdk = args.vst3_sdk.resolve() if args.vst3_sdk else None
     if format_name == "vst3":
-        required = ("CMakeLists.txt", "LICENSE.txt", "base/source/fstring.cpp",
+        required = ("CMakeLists.txt", "LICENSE.txt", "base/source/fstring.cpp", "base/source/timer.cpp",
                     "pluginterfaces/base/funknown.cpp", "public.sdk/source/main/macmain.cpp")
         if not vst3_sdk or not all((vst3_sdk / item).is_file() for item in required):
             raise ValueError("Supply --vst3-sdk with the official MIT-licensed SDK checkout and its submodules (tested with 3.8.1)")

@@ -700,13 +700,13 @@
     },
     {
       "path": "framework/AUTOMATION.md",
-      "bytes": 2812,
-      "sha256": "bc31ae38d80794483c22bba6367503fee8e06024c79eb0bc4c144687d61acb49"
+      "bytes": 5400,
+      "sha256": "5d1248d6474dafde6bf03285eea9fb0e6bce61601c80851ff53097718fe58521"
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 81529,
-      "sha256": "5e9a4b0f10379dc7b511040247e2ccee406a023445b6196c191b3c1448158f20"
+      "bytes": 81541,
+      "sha256": "4c68318c223a863fc8f51b824c5a41c03eb135a0547a0f04fbbe650dbdc8095f"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -1140,13 +1140,13 @@
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CellVst3MacOS.cmake",
-      "bytes": 2074,
-      "sha256": "326cfc7f2507aa4c674682385e72d73137448d631c2ec91122b333cb21898e5c"
+      "bytes": 2114,
+      "sha256": "c382e4db99c7b081fac6f693b4ff2a99bed0d16b7e171be27770f270481ee304"
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation.tbd",
-      "bytes": 1371,
-      "sha256": "dfd2b7b9a9c89fb33169ad0f247bbc01fd47f4aa5fd02d01e7e4e0468791192c"
+      "bytes": 1543,
+      "sha256": "44b6cec279ccbe734f02c036be67980c7d3efc3949db8dc047441f402996202c"
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CFString.h",
@@ -1160,8 +1160,8 @@
     },
     {
       "path": "framework/cmake/toolchains/vst3-macos/CoreFoundation/CoreFoundation.h",
-      "bytes": 4565,
-      "sha256": "428be273a01876a3a4c2d3946d73138cd437a35412a8c9764659cb1196269c2e"
+      "bytes": 5525,
+      "sha256": "fc8c549339addcfdb4265b155efaee8e4f0321fc100d8152a7c06db1998dbacd"
     },
     {
       "path": "framework/schemas/cell.ui-theme-pack.v1.schema.json",
@@ -1259,6 +1259,11 @@
       "sha256": "17925232659f31b64449ae672a32bb07f515681c0582552504d6cb52e7dd09af"
     },
     {
+      "path": "include/cell/compensated_automation.hpp",
+      "bytes": 4055,
+      "sha256": "3937c2a78a6804d41226b88a038321399a0f8928f4fac6aff3a048835d4d0996"
+    },
+    {
       "path": "include/cell/control_session.hpp",
       "bytes": 7355,
       "sha256": "906bce248300f50d9068b8e3248a0ada636bc815a2f002a60c7a751fad50b048"
@@ -1282,6 +1287,11 @@
       "path": "include/cell/delay_history.hpp",
       "bytes": 3973,
       "sha256": "2739f3b9264497515293bdf1ea8f326ec0ae0e937c123fe49220c8127b87ad43"
+    },
+    {
+      "path": "include/cell/detail/latency_notifications.hpp",
+      "bytes": 1597,
+      "sha256": "9db59d66ed834b5a3bd724e3a9c220b53b5e918a1b8eae63e5f12da9235749c4"
     },
     {
       "path": "include/cell/detail/parameter_state.hpp",
@@ -1377,6 +1387,11 @@
       "path": "include/cell/history.hpp",
       "bytes": 3274,
       "sha256": "51c49aadbad90a9a74ee31fcd1e22760a9411ecbe40189af11227f18d87f6b36"
+    },
+    {
+      "path": "include/cell/host_latency_preparation.hpp",
+      "bytes": 1093,
+      "sha256": "2559655a87adf882ca5e074cdba5657a18fb29e7457037102286e4a7a5e05dee"
     },
     {
       "path": "include/cell/hot_reload.hpp",
@@ -1615,8 +1630,8 @@
     },
     {
       "path": "include/cell/plugin.hpp",
-      "bytes": 14928,
-      "sha256": "741460d588254565589755c35c958195c72e90cc99f37293f5d8e1b787c74081"
+      "bytes": 15253,
+      "sha256": "e8fa93da96a7aa4a37756e6eae4c7d7e8abe2c0b3f36de0a9023830a168a95d3"
     },
     {
       "path": "include/cell/plugin_host.hpp",
@@ -2095,8 +2110,8 @@
     },
     {
       "path": "src/formats/clap.cpp",
-      "bytes": 86180,
-      "sha256": "5ae2b0236c36643d02cb79e0d993048434bd1653bfac3dcf69393bdb6f7c6b81"
+      "bytes": 86535,
+      "sha256": "b90542bebd77f59f4dd96119d925f94d29d7d0226e47863d187e7aaa4dff3229"
     },
     {
       "path": "src/formats/clap_designer_live.hpp",
@@ -2160,8 +2175,8 @@
     },
     {
       "path": "src/formats/vst3.cpp",
-      "bytes": 97759,
-      "sha256": "d75472fa161139a5323bce7e33c1171790a51faed5a7031cc4f4b9d39ec306c1"
+      "bytes": 109861,
+      "sha256": "34dd280f63d031907a80202a76caf7723608e0c48e6c14c1cdb3bd48ac478955"
     },
     {
       "path": "src/formats/webview2_plugin.hpp",
@@ -2300,8 +2315,8 @@
     },
     {
       "path": "src/plugin.cpp",
-      "bytes": 23219,
-      "sha256": "710519b9eeb8c85f82a55b27ea2bac0b93cd0b19e067c304d7b5bcdc44cad2dd"
+      "bytes": 23848,
+      "sha256": "8c37b820033631419386f73a280113618153c0df0d27f781d6ac481598f57080"
     },
     {
       "path": "src/pooled_file.cpp",
@@ -2767,6 +2782,11 @@
       "path": "tests/convolution_tests.cpp",
       "bytes": 4427,
       "sha256": "c63c67b72873c8a6cab1f4746006681e953ddde310ddd9b2eed93192b35be72f"
+    },
+    {
+      "path": "tests/daw_latency_tests.cpp",
+      "bytes": 6611,
+      "sha256": "7a5c8def92485c0dde4a504b3b2cf87bf69ab4b94f374a3d86186d195423bb15"
     },
     {
       "path": "tests/dispatch_tests.cpp",
@@ -3335,8 +3355,8 @@
     },
     {
       "path": "tests/test_framework_package.py",
-      "bytes": 12951,
-      "sha256": "c0c6de1baa7c8a5abbbc8b4b5d0ca203c4d3b28fc824b9065328b778db775a73"
+      "bytes": 13252,
+      "sha256": "4b14b63368bc6f29c83274e66a03117532a081e626d8582c07470022d8a4fd47"
     },
     {
       "path": "tests/test_macos_editor.py",
@@ -3970,8 +3990,8 @@
     },
     {
       "path": "tools/cell_macos.py",
-      "bytes": 28694,
-      "sha256": "79d6859fba4c7c790a37900a24db0b1ad5e1ac71c192e54fe1ce70476b681a03"
+      "bytes": 28719,
+      "sha256": "08d5503b379494767b9d04283c3747dabf0c4ce59a852139d9b8d6bef352c526"
     },
     {
       "path": "tools/cell_release.py",
@@ -4025,8 +4045,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 26063,
-      "sha256": "e1ad2a8fe8d2a005ef4d01f93169ef3c3f5a12dc437c1e4af562cbc3f3d7212a"
+      "bytes": 26094,
+      "sha256": "0abf45ea90eeb8985c2b8f428a16a44d126082368074bc01f2a9ee127f5c690a"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory() as temporary:
     with zipfile.ZipFile(output) as archive:
         names=archive.namelist()
         assert 'Cell-Framework/framework/CMakeLists.txt' in names
+        for name in ('include/cell/host_latency_preparation.hpp', 'include/cell/compensated_automation.hpp',
+                     'include/cell/detail/latency_notifications.hpp', 'tests/daw_latency_tests.cpp'):
+            assert 'Cell-Framework/'+name in names, 'missing DAW latency contract: '+name
         for name in ('framework/README.md', 'framework/FEATURES.md',
                      'framework/IMPLEMENTATIONS.md', 'framework/FRAMEWORK-COMPARISON.md',
                      'framework/WEBVIEW.md', 'framework/cmake/CellWebView.cmake',

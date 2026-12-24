@@ -99,3 +99,26 @@ void CFBundleUnloadExecutable(CFBundleRef);
 void* CFBundleGetFunctionPointerForName(CFBundleRef,CFStringRef);
 CFIndex CFGetRetainCount(CFTypeRef);
 }
+
+// Run-loop ABI for the VST3 SDK's macOS control timer.
+using CFRunLoopRef = struct __CFRunLoop*;
+using CFRunLoopTimerRef = struct __CFRunLoopTimer*;
+using CFRunLoopMode = CFStringRef;
+using CFRunLoopTimerCallBack = void (*)(CFRunLoopTimerRef, void*);
+struct CFRunLoopTimerContext {
+    CFIndex version;
+    void* info;
+    const void* (*retain)(const void*);
+    void (*release)(const void*);
+    CFStringRef (*copyDescription)(const void*);
+};
+static_assert(sizeof(CFRunLoopTimerContext) == 40);
+extern "C" {
+extern const CFRunLoopMode kCFRunLoopCommonModes;
+double CFAbsoluteTimeGetCurrent();
+CFRunLoopRef CFRunLoopGetMain();
+CFRunLoopTimerRef CFRunLoopTimerCreate(CFAllocatorRef, double, double, CFOptionFlags,
+                                     CFIndex, CFRunLoopTimerCallBack, CFRunLoopTimerContext*);
+void CFRunLoopAddTimer(CFRunLoopRef, CFRunLoopTimerRef, CFRunLoopMode);
+void CFRunLoopRemoveTimer(CFRunLoopRef, CFRunLoopTimerRef, CFRunLoopMode);
+}

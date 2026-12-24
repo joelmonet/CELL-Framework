@@ -9,6 +9,7 @@ function(_cell_vst3_macos_sdk root)
         "${root}/base/source/baseiids.cpp"
         "${root}/base/source/fobject.cpp"
         "${root}/base/source/fstring.cpp"
+        "${root}/base/source/timer.cpp"
         "${root}/base/source/updatehandler.cpp"
         "${root}/base/thread/source/flock.cpp"
         "${root}/pluginterfaces/base/coreiids.cpp"

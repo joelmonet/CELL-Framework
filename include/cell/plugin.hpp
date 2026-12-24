@@ -70,6 +70,13 @@ struct ParameterPresentation {
     std::vector<std::string> displayCodes;
     std::vector<std::string> detentLabels;
 };
+// GUI thread only. A product may project private controls onto a fixed host
+// lane set. Null means an internal edit; no host automation event is published.
+class EditorAutomationMapping {
+public:
+ virtual ~EditorAutomationMapping()=default;
+ virtual std::optional<ParameterEdit> hostEditorEdit(ParameterEdit)noexcept=0;
+};
 class ParameterPresentationSource {
 public:
     virtual ~ParameterPresentationSource()=default;

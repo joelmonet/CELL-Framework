@@ -5,6 +5,12 @@ install-name: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/Cor
 exports:
   - targets: [ x86_64-macos, arm64-macos ]
     symbols: [
+      _CFAbsoluteTimeGetCurrent,
+      _CFRunLoopAddTimer,
+      _CFRunLoopGetMain,
+      _CFRunLoopRemoveTimer,
+      _CFRunLoopTimerCreate,
+      _kCFRunLoopCommonModes,
       _CFBundleCopyBundleURL,
       _CFURLCreateFromFileSystemRepresentation,
       _CFBundleCreate,

@@ -107,7 +107,7 @@ FILES = {
     'src/pitch_detection.cpp', 'tests/pitch_detection_tests.cpp', 'framework/PITCH-TRACKING.md',
     'framework/MIDI-OUTPUT.md', 'src/memory.cpp', 'tests/midi_delivery_tests.cpp',
     'framework/LIBRARY-BROWSING.md',
-    'framework/AUTOMATION.md', 'tests/parameter_hooks_tests.cpp',
+    'framework/AUTOMATION.md', 'tests/parameter_hooks_tests.cpp', 'tests/daw_latency_tests.cpp',
     'framework/cmake/CellWindowsVersion.cmake', 'framework/cmake/CellWindowsVersion.rc.in',
     'tests/file_dialog_tests.cpp', 'src/ui/file_dialog.cpp', 'src/ui/file_dialog_macos.mm',
     'tests/fxp_tests.cpp', 'tests/latest_prepared_exchange_tests.cpp', 'tests/windows_surface_presentation_tests.cpp',
