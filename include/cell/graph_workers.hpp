@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -18,19 +19,20 @@ namespace detail {
 // Observe only completed, uncontended choices. No worker accesses this state.
 class LevelTiming {
 public:
-    bool dispatch(std::uint32_t frames) const noexcept;
+    // Width includes the caller. limit is constant for this dependency level.
+    unsigned select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept;
     // True when the preferred mode changed.
-    bool observe(bool dispatched, std::uint32_t frames, double nanoseconds) noexcept;
+    bool observe(unsigned width, std::uint32_t frames, double nanoseconds) noexcept;
 private:
     struct History {
         double a{}, b{}, c{};
-        unsigned count{};
+        unsigned count{}, width{};
         void push(double cost) noexcept;
         double median() const noexcept;
     };
-    History serial_, parallel_;
-    unsigned consecutive_{};
-    bool preferParallel_{};
+    // Powers of two with the final slot clamped to the exact level limit.
+    History costs_[7]{};
+    unsigned preferred_{}, consecutive_{}, probe_{};
 };
 } // namespace detail
 
@@ -42,6 +44,8 @@ struct RenderStats {
     std::uint64_t slowJoins{};
     std::uint64_t adaptiveSerial{};
     std::uint64_t adaptiveSwitches{};
+    // Successful adaptive decisions by requested total width (1 = caller only).
+    std::array<std::uint64_t, 65> widthBatches{};
 };
 
 // Opt-in synchronous graph execution. Construct and destroy off audio.
@@ -64,7 +68,7 @@ public:
 private:
     friend class Player;
     using Task = void (*)(void*, unsigned) noexcept;
-    bool run(unsigned count, void* context, Task, RenderStats&) noexcept;
+    bool run(unsigned count, void* context, Task, RenderStats&, unsigned width) noexcept;
     struct State;
     std::unique_ptr<State> state_;
     SchedulingPolicy policy_;

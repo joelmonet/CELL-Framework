@@ -235,6 +235,10 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
     Value::Array runs;
     for (const auto frames : sizes) {
         const auto result = cell::graph::profileProject(project, frames, {}, pool, reserve);
+        Value::Object widths;
+        for (unsigned i = 1; i < result.scheduling.widthBatches.size(); ++i)
+            if (const auto n = result.scheduling.widthBatches[i])
+                widths.emplace(std::to_string(i), Value(n));
         Value slowest;
         if (result.slowestBlock) {
             const auto& block = *result.slowestBlock;
@@ -257,6 +261,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"slowJoins", Value(result.scheduling.slowJoins)},
             {"adaptive", Value(policy == cell::graph::SchedulingPolicy::adaptive)},
             {"adaptiveSerial", Value(result.scheduling.adaptiveSerial)},
+            {"widthBatches", Value(std::move(widths))},
             {"adaptiveSwitches", Value(result.scheduling.adaptiveSwitches)},
             {"p99Nanoseconds", Value(result.p99Nanoseconds)},
             {"p999Nanoseconds", Value(result.p999Nanoseconds)},

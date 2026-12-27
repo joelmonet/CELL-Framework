@@ -11,7 +11,8 @@ import tempfile
 import wave
 
 
-def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None):
+def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
+              previous_adaptive=None):
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
     graph = dict(schema='cell.graph.v2', sampleRate=48000, nodes=[], connections=[], automation=[])
@@ -32,8 +33,11 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
     if adaptive:
         builds["adaptive"] = cli
 
+    if previous_adaptive:
+        builds = {"previousAdaptive": previous_adaptive, "adaptive": cli}
+
     def options(build, threads):
-        return ["--threads", str(threads)] + (["--adaptive"] if build == "adaptive" else [])
+        return ["--threads", str(threads)] + (["--adaptive"] if build in ("previousAdaptive", "adaptive") else [])
 
     profile_options = ['--min-frames', str(minimum)] if minimum is not None else []
     digests = set()
@@ -61,7 +65,18 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                 ms = statistics.median(r['processingNanoseconds'] for r in group) / 1e6
                 if threads == 1:
                     serial = ms
-                summary.append(dict(build=build, threads=threads, frames=size, medianMs=round(ms, 3),
+                widths = {}
+                for r in group:
+                    if "widthBatches" not in r or not r["adaptive"]:
+                        continue
+                    hist = r["widthBatches"]
+                    if (any(not 1 <= int(k) <= min(threads, len(graph["nodes"])) for k in hist)
+                            or hist.get("1", 0) != r["adaptiveSerial"]
+                            or sum(hist.values()) != r["adaptiveSerial"] + r["parallelBatches"]):
+                        raise RuntimeError("Inconsistent adaptive width accounting")
+                    for k, v in hist.items():
+                        widths[k] = widths.get(k, 0) + v
+                summary.append(dict(widthBatches=widths, build=build, threads=threads, frames=size, medianMs=round(ms, 3),
                                     speedup=round(serial/ms, 3), overBudget=sum(r['overBudgetBlocks'] for r in group),
                                     blocks=sum(r['blocks'] for r in group),
                                     adaptiveSerial=sum(r.get("adaptiveSerial", 0) for r in group),
@@ -77,10 +92,13 @@ if __name__ == '__main__':
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument('--cheap', action='store_true', help='eight parallel gain nodes')
     workload.add_argument('--uneven', action='store_true', help='use 1x through 16x oversampling across branches')
-    parser.add_argument('--baseline', type=Path, help='compare an earlier multicore cell_graph_demo build')
+    baseline = parser.add_mutually_exclusive_group()
+    baseline.add_argument('--previous-adaptive', type=Path, help='run both builds in adaptive mode')
+    baseline.add_argument('--baseline', type=Path, help='compare an earlier multicore cell_graph_demo build')
     parser.add_argument('--adaptive', action='store_true', help='also compare adaptive against fixed scheduling')
     parser.add_argument('--min-frames', type=int, help='override the profiler dispatch threshold')
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
-                  args.adaptive, args.cheap, args.min_frames)
+                  args.adaptive, args.cheap, args.min_frames,
+                  args.previous_adaptive and args.previous_adaptive.resolve())

@@ -3,6 +3,7 @@
 #include <cell/realtime.hpp>
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cfenv>
 #include <chrono>
 #include <stdexcept>
@@ -73,26 +74,52 @@ double detail::LevelTiming::History::median() const noexcept {
     return std::max(std::min(a, b), std::min(std::max(a, b), c));
 }
 
-bool detail::LevelTiming::dispatch(std::uint32_t frames) const noexcept {
-    // Avoid even a trial wakeup for cheap levels. Compare ns/frame within
-    // a size range so short automation segments don't bias the baseline.
-    if (serial_.count < 3 || serial_.median() * frames < 40000.) return false;
-    if (parallel_.count < 3) return true;
-    // Recheck the other path on real work, never replay stateful DSP.
-    return consecutive_ >= 32 ? !preferParallel_ : preferParallel_;
+unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept {
+    if (limit < 2 || costs_[0].count < 3) return 1;
+    const auto serialNs = costs_[0].median() * frames;
+    // Require at least 20 us of estimated serial work per participant.
+    unsigned last = 0;
+    while (last < 6 && (1u << last) < limit &&
+           serialNs >= 20000. * std::min(2u << last, limit)) ++last;
+    if (!last) return 1;
+    const auto width = [limit](unsigned i) { return std::min(1u << i, limit); };
+    if (headroomNs <= serialNs) {
+        // Too little room for a serial refresh or unmeasured trial. Choose
+        // the fastest measured path, even for a gain below the usual margin.
+        unsigned best = 0;
+        for (unsigned i = 1; i <= last; ++i)
+            if (costs_[i].count == 3 && costs_[i].median() < costs_[best].median()) best = i;
+        return width(best);
+    }
+    for (unsigned i = 1; i <= last; ++i)
+        if (costs_[i].count < 3) return width(i);
+    const auto current = std::min(preferred_, last);
+    if (consecutive_ < 32) return width(current);
+    // Rotate through the other measured widths, including the serial path.
+    const auto other = probe_ % last;
+    return width(other < current ? other : other + 1);
 }
 
-bool detail::LevelTiming::observe(bool dispatched, std::uint32_t frames, double ns) noexcept {
-    if (!frames) return false;
-    (dispatched ? parallel_ : serial_).push(ns / frames);
-    if (serial_.count < 3 || parallel_.count < 3) return false;
-    const auto serial = serial_.median();
-    // Require a clear win to enable workers. A smaller margin keeps them on.
-    const bool next = serial * frames >= 40000. &&
-        parallel_.median() < serial * (preferParallel_ ? 0.95 : 0.85);
-    const bool changed = next != preferParallel_;
-    preferParallel_ = next;
-    if (changed || dispatched != next) consecutive_ = 0;
+bool detail::LevelTiming::observe(unsigned width, std::uint32_t frames, double ns) noexcept {
+    if (!frames || !width || width > 64) return false;
+    const unsigned index = std::bit_width(width - 1u);
+    auto& sample = costs_[index];
+    const bool refresh = sample.count == 3 && consecutive_ >= 32 && index != preferred_;
+    sample.width = width;
+    sample.push(ns / frames);
+    if (costs_[0].count < 3) return false;
+    // Among stable estimates, favor smaller teams. Expanding needs a 15%
+    // gain. Retaining an already larger team needs only a 5% gain.
+    unsigned next = 0;
+    for (unsigned i = 1; i < 7; ++i) {
+        if (costs_[i].count < 3 || costs_[0].median() * frames < 20000. * costs_[i].width) break;
+        const double margin = i <= preferred_ ? 0.95 : 0.85;
+        if (costs_[i].median() < costs_[next].median() * margin) next = i;
+    }
+    const bool changed = next != preferred_;
+    if (refresh) ++probe_;
+    preferred_ = next;
+    if (changed || index != next) consecutive_ = 0;
     else if (consecutive_ < 32) ++consecutive_;
     return changed;
 }
@@ -102,6 +129,10 @@ struct RenderPool::State {
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
     std::atomic<unsigned> available{0};
     std::atomic<unsigned> remaining{0};
+    // For a reduced team, available counts admission tickets. Only ticket
+    // holders and the caller drain jobs. This also bounds late wakeups.
+    std::atomic<unsigned> jobs{0};
+    bool reduced{};
     std::atomic<unsigned> started{0}, elevated{0};
     Task task{};
     void* context{};
@@ -114,6 +145,18 @@ struct RenderPool::State {
         while (n && n != stop && !available.compare_exchange_weak(
                    n, n - 1, std::memory_order_acquire, std::memory_order_relaxed)) {}
         return n;
+    }
+    unsigned drain() noexcept {
+        unsigned done = 0;
+        auto n = jobs.load(std::memory_order_relaxed);
+        while (n) {
+            if (jobs.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
+                task(context, n);
+                ++done;
+                --n;
+            }
+        }
+        return done;
     }
     void publish(unsigned count) noexcept {
         available.store(count, std::memory_order_release);
@@ -133,7 +176,8 @@ struct RenderPool::State {
             const auto index = claim();
             if (index == stop) return;
             if (index) {
-                task(context, index);
+                if (reduced) drain();
+                else task(context, index);
                 const auto before = remaining.fetch_sub(1, std::memory_order_release);
 #if defined(__cpp_lib_atomic_wait)
                 if (before == 1) remaining.notify_one();
@@ -180,8 +224,8 @@ RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPrio
 
 RenderPool::~RenderPool() = default;
 
-bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stats) noexcept {
-    if (!state_ || count < 2) return false;
+bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stats, unsigned width) noexcept {
+    if (!state_ || count < 2 || width < 2) return false;
     auto& s = *state_;
     if (s.busy.test_and_set(std::memory_order_acquire)) {
         ++stats.busyFallbacks;
@@ -189,20 +233,27 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
     }
     s.task = task;
     s.context = context;
-    s.remaining.store(count - 1, std::memory_order_relaxed);
-    s.publish(count - 1);
-    // Reserve the first node for the caller, then steal anything still unclaimed.
+    s.reduced = width < threads_ && width < count;
+    const auto tickets = s.reduced ? width - 1 : count - 1;
+    if (s.reduced) s.jobs.store(count - 1, std::memory_order_relaxed);
+    s.remaining.store(tickets, std::memory_order_relaxed);
+    s.publish(tickets);
+    // Reserve node zero for the caller, then take any work still available.
     task(context, 0);
-    unsigned helpers = count - 1;
-    while (const auto index = s.claim()) {
-        task(context, index);
-        --helpers;
+    unsigned local = 0, withdrawn = 0;
+    if (s.reduced) {
+        local = s.drain();
+        withdrawn = s.available.exchange(0, std::memory_order_relaxed);
+    } else {
+        while (const auto index = s.claim()) {
+            task(context, index);
+            ++local;
+        }
+        withdrawn = local;
     }
-    // Account for stolen tasks in one operation. The final acquire joins
-    // every release in this batch, including helpers that finished early.
-    const auto stolen = count - 1 - helpers;
-    if (stolen) s.remaining.fetch_sub(stolen, std::memory_order_acquire);
-    if (helpers) {
+    // Each admitted helper releases its ticket only after its final node.
+    if (withdrawn) s.remaining.fetch_sub(withdrawn, std::memory_order_acquire);
+    if (tickets != withdrawn) {
         unsigned spins = 0;
         auto pending = s.remaining.load(std::memory_order_acquire);
         while (pending && spins++ < 256)
@@ -223,7 +274,7 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
     }
     s.busy.clear(std::memory_order_release);
     ++stats.parallelBatches;
-    stats.workerNodes += helpers;
+    stats.workerNodes += count - 1 - local;
     return true;
 }
 

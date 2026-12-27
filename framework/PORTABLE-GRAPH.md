@@ -401,14 +401,14 @@ over-budget block counts alongside median processing time.
 
 ### Adaptive scheduling
 
-Use the four-argument constructor to let each player decide when to dispatch
-independent nodes. Existing pools use fixed scheduling. Without a pool the
+Use the four-argument constructor to let each player choose how many threads
+should process independent nodes. Existing pools use fixed scheduling. Without a pool the
 player remains serial. Rebuild C++ clients with the matching headers and library
 because the player, pool and statistics structures have grown.
 
 ```cpp
 using namespace cell::graph;
-auto pool = std::make_shared<RenderPool>(2, 256, WorkerPriority::normal,
+auto pool = std::make_shared<RenderPool>(4, 256, WorkerPriority::normal,
                                          SchedulingPolicy::adaptive);
 Player player(document, spec, pool);
 ```
@@ -423,34 +423,53 @@ cutoff still needs no clock reads. No timings enter the project file.
 
 * The minimum frame threshold, rounding requirements and dispatch cutoff apply
   first. Busy-pool and cutoff fallbacks do not train the policy.
-* Collect three serial samples. Keep processing locally while the estimated
-  serial cost is under 40 microseconds. For heavier levels, measure three
-  actual submissions. Compare the rolling median of the last three costs per
-  frame for each path. A single long scheduling delay cannot dominate the median.
-* Prefer workers if their median cost is below 85% of the serial cost. Keep
-  using workers while it stays below 95%. The gap reduces rapid switching.
-  After 32 consecutive uses of the preferred mode, sample the alternative once
-  if the level is still expensive enough. This also lets a busy machine recover.
+* The first argument is the maximum number of participating threads, including
+  the caller. A five-thread pool with eight independent nodes can try 1, 2,
+  4 and 5. With three nodes the same pool tries at most 1, 2 and 3. The pool
+  creates its helpers once. For a smaller team, each helper must claim an
+  admission ticket before taking nodes from a shared queue. A late wakeup
+  cannot bypass the limit. The caller can also claim remaining work.
+* Collect three serial samples and allow at least 20 microseconds of estimated
+  serial work per participant before trying a width. For example, a level
+  estimated at 65 microseconds can try two threads, or three if the limit is
+  three. It cannot try four. The estimate uses the current segment length.
+* Measure three real renders per eligible width. Compare rolling medians of
+  the last three costs per frame. Starting at one thread, consider successively
+  wider teams. Moving above the previous preference requires over 15% less
+  time than the best smaller candidate so far. Keeping a width at or below
+  that preference requires over 5%. Ties favor fewer threads.
+* After 32 consecutive uses of the preferred width, rotate through eligible
+  alternatives one at a time. When the time left before a supplied cutoff is
+  no greater than the estimated serial cost, skip trials and select the lowest
+  measured median among eligible widths with three samples. Without a trained
+  parallel option this stays serial. Warm up with some headroom if needed.
 * Reset clears history and counters. New players learn independently even
   when they share a pool. A one-thread pool cannot dispatch or collect trials.
 
 In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
 `adaptiveSwitches` counts changes in preference. `parallelBatches` includes
-trial submissions. Small or single-node levels do not contribute to those
-counters. The pool size stays fixed. Trials can be slower than the current
+trial submissions. The JSON object `widthBatches` lists counts keyed by
+requested total threads. For example, `{"1":8,"2":29,"4":3}` reports eight
+local and 32 parallel decisions. The C++ equivalent is
+`renderStats().widthBatches[width]`. A helper may wake too late to claim work.
+Use `workerNodes` to check actual helper activity. Busy and cutoff fallbacks,
+below-threshold segments, fixed scheduling and single-node levels contribute
+no width samples. The pool capacity stays fixed. Trials can be slower than the current
 preference, and a worker holding a node can still delay the render. Start
 with offline sessions and check tail latency on the actual recording system.
 
 ```sh
-build-graph/cell_graph_demo render-project song.cellgraph mix.wav --threads 2 --adaptive
-build-graph/cell_graph_demo profile-project song.cellgraph --threads 2 --adaptive --min-frames 64 64 128 256 512
+build-graph/cell_graph_demo render-project song.cellgraph mix.wav --threads 4 --adaptive
+build-graph/cell_graph_demo profile-project song.cellgraph --threads 4 --adaptive --min-frames 64 64 128 256 512
 python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo --adaptive --uneven
 ```
 
 The benchmark compares fixed (`candidate`) and adaptive passes in alternating
 order and checks WAVE hashes across modes and thread counts before profiling.
 Omit `--uneven` for equal-cost branches or use `--cheap` for gain-only branches.
+Use `--previous-adaptive path/to/older/cell_graph_demo` to compare two
+adaptive implementations. The older executable must support `--adaptive`.
 The benchmark's optional `--min-frames` changes the profiler threshold only.
 Each profile starts with cold history. Compare budget misses and individual
 trials alongside median DSP totals.

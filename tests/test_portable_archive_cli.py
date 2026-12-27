@@ -41,6 +41,11 @@ def main(cli):
         assert all(r["adaptive"] for r in learned)
         assert learned[0]["adaptiveSerial"] == learned[0]["parallelBatches"] == 0
         assert learned[1]["adaptiveSerial"] >= 3
+        assert learned[0]["widthBatches"] == runs[1]["widthBatches"] == {}
+        widths = learned[1]["widthBatches"]
+        assert widths["1"] == learned[1]["adaptiveSerial"]
+        assert all(1 <= int(k) <= 3 for k in widths)
+        assert sum(widths.values()) == learned[1]["parallelBatches"] + learned[1]["adaptiveSerial"]
         adaptive = root / "adaptive.wav"
         subprocess.run([cli, "render-project", one, adaptive, "--threads", "3", "--adaptive"], check=True)
         assert adaptive.read_bytes() == serial.read_bytes()

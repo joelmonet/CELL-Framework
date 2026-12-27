@@ -5,6 +5,7 @@
 #include <cfenv>
 #include <cstring>
 #include <iostream>
+#include <numeric>
 #include <thread>
 
 namespace {
@@ -86,36 +87,71 @@ void testTiming() {
     // Synthetic costs make the policy deterministic even on a single core.
     cell::graph::detail::LevelTiming timing;
     constexpr unsigned frames = 512;
+    constexpr double ample = 1e9;
     for (unsigned i = 0; i < 48; ++i) {
-        check(!timing.dispatch(frames), "cheap work woke helpers");
-        timing.observe(false, frames, 12000);
+        check(timing.select(frames, 2, ample) == 1, "cheap work woke helpers");
+        timing.observe(1, frames, 12000);
     }
     for (unsigned i = 0; i < 2; ++i)
-        timing.observe(false, frames, 100000);
-    check(!timing.dispatch(128), "ignored actual segment duration");
+        timing.observe(1, frames, 100000);
+    check(timing.select(128, 2, ample) == 1, "ignored actual segment duration");
     for (auto cost : {60000., 800000., 60000.}) {
-        check(timing.dispatch(frames), "missing parallel trial");
-        timing.observe(true, frames, cost);
+        check(timing.select(frames, 2, ample) == 2, "missing parallel trial");
+        timing.observe(2, frames, cost);
     }
-    check(timing.dispatch(frames), "one outlier reversed preference");
+    check(timing.select(frames, 2, ample) == 2, "one outlier reversed preference");
     for (unsigned i = 0; i < 3; ++i)
-        timing.observe(true, frames, 90000);
-    check(timing.dispatch(frames), "missing hysteresis");
+        timing.observe(2, frames, 90000);
+    check(timing.select(frames, 2, ample) == 2, "missing hysteresis");
     for (unsigned i = 0; i < 2; ++i)
-        timing.observe(true, frames, 110000);
-    check(!timing.dispatch(frames), "slow pool retained");
+        timing.observe(2, frames, 110000);
+    check(timing.select(frames, 2, ample) == 1, "slow pool retained");
     unsigned trials = 0;
     for (unsigned i = 0; i < 66; ++i) {
-        const bool trial = timing.dispatch(frames);
-        trials += trial;
-        timing.observe(trial, frames, trial ? 50000 : 100000);
+        const auto width = timing.select(frames, 2, ample);
+        trials += width == 2;
+        timing.observe(width, frames, width == 2 ? 50000 : 100000);
     }
-    check(trials == 2 && timing.dispatch(frames), "workers failed to recover");
+    check(trials == 2 && timing.select(frames, 2, ample) == 2, "workers failed to recover");
     for (unsigned i = 0; i < 32; ++i) {
-        check(timing.dispatch(frames), "unexpected serial probe");
-        timing.observe(true, frames, 50000);
+        check(timing.select(frames, 2, ample) == 2, "unexpected serial probe");
+        timing.observe(2, frames, 50000);
     }
-    check(!timing.dispatch(frames), "stale serial estimate");
+    check(timing.select(frames, 2, ample) == 1, "stale serial estimate");
+    check(timing.select(frames, 2, 1000) == 2, "unsafe serial probe near cutoff");
+
+    // All pool limits including odd sizes, with a clear speedup per step.
+    for (unsigned limit = 2; limit <= 64; ++limit) {
+        cell::graph::detail::LevelTiming sizes;
+        unsigned expected = 1;
+        for (;;) {
+            for (int i = 0; i < 3; ++i) {
+                check(sizes.select(frames, limit, ample) == expected, "trial width out of order");
+                sizes.observe(expected, frames, 2000000. / expected);
+            }
+            if (expected == limit) break;
+            expected = std::min(limit, expected * 2);
+        }
+        check(sizes.select(frames, limit, 1) == limit, "ignored fastest measured size");
+        for (int i = 0; i < 300; ++i) {
+            const auto width = sizes.select(frames, limit, ample);
+            check(width >= 1 && width <= limit, "trial above cap");
+            sizes.observe(width, frames, width == 2 ? 50000. : 2000000.);
+        }
+        check(sizes.select(frames, limit, 1) == 2, "failed to shrink to two threads");
+    }
+
+    cell::graph::detail::LevelTiming skew;
+    for (unsigned width : {1u, 2u, 4u, 8u}) {
+        for (int i = 0; i < 3; ++i) {
+            check(skew.select(frames, 8, ample) == width, "skew calibration");
+            skew.observe(width, frames, width == 1 ? 400000 : width == 2 ? 200000 : 190000);
+        }
+    }
+    check(skew.select(frames, 8, ample) == 2, "unnecessary wide dispatch");
+    check(skew.select(frames, 8, 150000) == 4, "tight headroom ignored");
+    for (int i = 0; i < 3; ++i) skew.observe(1, frames, 50000);
+    check(skew.select(frames, 8, ample) <= 2, "ignored falling workload");
 }
 
 void test() {
@@ -188,6 +224,9 @@ void test() {
     const auto history = learned.renderStats();
     check(history.adaptiveSerial >= 6 && history.adaptiveSerial + history.parallelBatches == 200,
           "lost adaptive batch");
+    check(history.widthBatches[1] == history.adaptiveSerial &&
+          history.widthBatches[2] + history.widthBatches[3] == history.parallelBatches,
+          "invalid adaptive counts");
     reference.reset();
     learned.reset();
     parity(reference, learned, 1);
@@ -200,6 +239,25 @@ void test() {
     base.reclaim(); live.reclaim();
     check(base.undo() && live.undo(), "adaptive undo");
     parity(base, live, 32);
+
+    // Eight independent stateful processors exercise ticket-limited batches.
+    std::string wide = R"({"schema":"cell.graph.v2","sampleRate":48000,"nodes":[)";
+    std::string routes;
+    for (unsigned i = 0; i < 8; ++i) {
+        const auto id = "fx" + std::to_string(i);
+        if (i) { wide += ","; routes += ","; }
+        wide += R"({"id":")" + id + R"(","type":"saturator","driveDb":5,"oversampling":4})";
+        routes += R"({"from":"input","to":")" + id + R"("},{"from":")" + id + R"(","to":"output"})";
+    }
+    const auto fan = Document::parse(wide + R"(],"connections":[)" + routes + R"(],"automation":[]})");
+    auto bigger = std::make_shared<RenderPool>(5, 256, WorkerPriority::normal, SchedulingPolicy::adaptive);
+    Player sequential(fan, spec), team(fan, spec, bigger);
+    parity(sequential, team, 128);
+    const auto r = team.renderStats();
+    check(r.widthBatches[1] == r.adaptiveSerial && !r.widthBatches[3] &&
+          r.widthBatches[2] + r.widthBatches[4] + r.widthBatches[5] == r.parallelBatches &&
+          std::accumulate(r.widthBatches.begin(), r.widthBatches.end(), 0ull) == 48,
+          "invalid five-thread histogram");
 
     // Two audio owners, distinct players, one bounded pool.
     for (auto sharedPool : {pool, adaptive}) {

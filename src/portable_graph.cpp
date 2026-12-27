@@ -1311,18 +1311,24 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                 } else if (timingStride_) {
                     const auto sizeClass = std::bit_width(block.frames - 1u) - firstSizeClass_;
                     auto& timing = timings_[l * timingStride_ + sizeClass];
-                    const bool dispatch = timing.dispatch(block.frames);
+                    const auto limit = std::min(pool_->threads(), static_cast<unsigned>(level.size()));
+                    const double headroom = cutoff == DispatchCutoff::max()
+                        ? std::numeric_limits<double>::infinity()
+                        : std::chrono::duration<double, std::nano>(cutoff - start).count();
+                    const auto width = timing.select(block.frames, limit, headroom);
+                    const bool dispatch = width > 1;
                     if (!dispatch) {
                         ++stats_.adaptiveSerial;
                         for (auto i : level) processRoutedNode(i, block, sample);
                     }
-                    if (!dispatch || pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_)) {
+                    if (!dispatch || pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_, width)) {
                         const std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
-                        if (timing.observe(dispatch, block.frames, elapsed.count())) ++stats_.adaptiveSwitches;
+                        ++stats_.widthBatches[width];
+                        if (timing.observe(width, block.frames, elapsed.count())) ++stats_.adaptiveSwitches;
                         continue;
                     }
                     // A busy pool doesn't provide a valid timing sample.
-                } else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_)) {
+                } else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_, pool_->threads())) {
                     continue;
                 }
             }
