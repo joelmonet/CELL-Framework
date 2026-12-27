@@ -76,6 +76,7 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                         continue
                     hist = r["widthBatches"]
                     if (any(not 1 <= int(k) <= min(threads, len(graph["nodes"])) for k in hist)
+                            or r.get("unassistedBackoffs", 0) > r.get("adaptiveBackoffs", 0)
                             or r.get("adaptiveBackoffs", 0) > r["parallelBatches"]
                             or r.get("cooldownBatches", 0) > sum(hist.values())
                             or hist.get("1", 0) != r["adaptiveSerial"]
@@ -91,6 +92,7 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                                     slowJoins=sum(r.get("slowJoins", 0) for r in group),
                                     adaptiveSerial=sum(r.get("adaptiveSerial", 0) for r in group),
                                     adaptiveBackoffs=sum(r.get("adaptiveBackoffs", 0) for r in group),
+                                    unassistedBackoffs=sum(r.get("unassistedBackoffs", 0) for r in group),
                                     cooldownBatches=sum(r.get("cooldownBatches", 0) for r in group),
                                     adaptiveSwitches=sum(r.get("adaptiveSwitches", 0) for r in group),
                                     workerNodes=sum(r['workerNodes'] for r in group)))

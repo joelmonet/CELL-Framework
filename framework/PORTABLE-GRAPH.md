@@ -459,12 +459,17 @@ cutoff still needs no clock reads. No timings enter the project file.
   estimated to fit, back off after that batch. The cutoff governs starting
   work. Crossing it does not imply a device underrun. A periodic probe below a
   faster preferred width cannot impose a cap on that preferred width.
+* If helpers finish zero jobs on two consecutive measured dispatches of the
+  same width, reduce the team even if the caller completed the work quickly.
+  A single empty wake is tolerated during normal operation. The first empty
+  retry during recalibration restores the cap immediately.
 * Drop the affected width and wider estimates. Limit the next eight measured
   batches to smaller teams. A retry at least 15% slower immediately extends
   its width's cooldown to 16, then 32, then at most 64 measured batches.
-  Recalibration requires enough headroom and fresh timing samples. A successful
-  calibration resets the penalty. A slowdown on a smaller team can lower the
-  cap again. No workers are created or destroyed when the cap changes.
+  Recalibration requires enough headroom and fresh timing samples. The retry
+  penalty clears after 16 consecutive measured uses of that preferred width.
+  A slowdown on a smaller team can lower the cap again. No workers are created
+  or destroyed when the cap changes.
 * After 32 consecutive uses of the preferred width, rotate through eligible
   alternatives one at a time. When the time left before a supplied cutoff is
   no greater than the estimated serial cost, skip trials and select the lowest
@@ -485,7 +490,8 @@ range. A helper processing the second range counts as one job in `workerNodes`.
 In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
 `adaptiveSwitches` counts changes in preference. `adaptiveBackoffs` counts
-new caps and failed retries. `cooldownBatches` counts measured decisions
+new caps and failed retries. `unassistedBackoffs` is the subset triggered
+by empty wakes. `cooldownBatches` counts measured decisions
 made under a cap. An untimed cheap segment or a busy-pool or expired-cutoff
 fallback does not consume a cooldown slot. `parallelBatches` includes
 trial submissions. `skippedMeasurements` counts untimed local decisions and

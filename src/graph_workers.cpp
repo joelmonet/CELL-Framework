@@ -117,7 +117,7 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
 }
 
 detail::LevelTiming::Update detail::LevelTiming::observe(
-        unsigned width, std::uint32_t frames, double ns, double headroomNs) noexcept {
+        unsigned width, std::uint32_t frames, double ns, double headroomNs, bool helperWorked) noexcept {
     if (!frames || !width || width > 64) return {};
     const unsigned index = std::bit_width(width - 1u);
     auto& sample = costs_[index];
@@ -127,7 +127,9 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
 
     // Compare actual elapsed time with the fastest calibrated smaller team.
     // A refresh of a smaller team must not evict a proven faster, wider one.
-    bool backedOff = false;
+    bool backedOff = false, unassisted = false;
+    const auto previousUnassisted = unassistedIndex_;
+    unassistedIndex_ = helperWorked ? 0 : index;
     if (index && index >= preferred_ && costs_[0].ready(frames)) {
         auto smaller = costs_[0].median();
         for (unsigned i = 1; i < index; ++i)
@@ -137,7 +139,11 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         const bool late = ns >= headroomNs && reference < headroomNs;
         const bool repeated = sample.count && sample.c >= smaller * 1.15;
         const bool losing = ns >= reference * 1.15;
-        if (severe || late || (losing && (repeated || retryDelay_[index]))) {
+        const bool retry = !trained && retryDelay_[index];
+        // A fast caller draining the entire batch is not evidence that
+        // waking helpers provided a speedup. Allow one isolated empty wake.
+        unassisted = !helperWorked && (previousUnassisted == index || retry);
+        if (severe || late || unassisted || (losing && (repeated || retry))) {
             backedOff = true;
             auto& delay = retryDelay_[index];
             delay = delay ? std::min(64u, 2u * delay) : 8u;
@@ -151,7 +157,6 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     if (!backedOff) {
         sample.width = width;
         sample.push(ns / frames);
-        if (retryDelay_[index] && sample.ready(frames)) retryDelay_[index] = 0;
     }
     if (width == 1) {
         skip_ = sample.count == 3 && ns < 20000. && sample.median() * frames < 20000. ? 15 : 0;
@@ -170,7 +175,10 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     preferred_ = next;
     if (changed || index != next) consecutive_ = 0;
     else if (consecutive_ < 32) ++consecutive_;
-    return {changed, backedOff};
+    // A couple of good calibration samples must not erase the penalty
+    // during recurring contention. Only a sustained preference clears it.
+    if (consecutive_ >= 16) retryDelay_[index] = 0;
+    return {changed, backedOff, unassisted};
 }
 
 struct RenderPool::State {

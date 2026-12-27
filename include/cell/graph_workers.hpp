@@ -26,10 +26,11 @@ public:
     unsigned select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept;
     bool coolingDown() const noexcept { return cooldown_ != 0; }
     struct Update {
-        bool changed{}, backedOff{};
+        bool changed{}, backedOff{}, unassisted{};
     };
     Update observe(unsigned width, std::uint32_t frames, double nanoseconds,
-                   double headroomNs = std::numeric_limits<double>::infinity()) noexcept;
+                   double headroomNs = std::numeric_limits<double>::infinity(),
+                   bool helperWorked = true) noexcept;
 private:
     struct History {
         double a{}, b{}, c{};
@@ -42,7 +43,7 @@ private:
     History costs_[7]{};
     // One cap per level and frame range. A failed retry doubles its own delay.
     std::uint8_t retryDelay_[7]{};
-    unsigned cooldown_{}, ceiling_{};
+    unsigned cooldown_{}, ceiling_{}, unassistedIndex_{};
     unsigned preferred_{}, consecutive_{}, probe_{}, skip_{};
 };
 } // namespace detail
@@ -56,7 +57,7 @@ struct RenderStats {
     std::uint64_t adaptiveSerial{};
     std::uint64_t adaptiveSwitches{};
     std::uint64_t skippedMeasurements{}, splitBatches{};
-    std::uint64_t adaptiveBackoffs{}, cooldownBatches{};
+    std::uint64_t adaptiveBackoffs{}, cooldownBatches{}, unassistedBackoffs{};
     // Successful adaptive decisions by requested total width (1 = caller only).
     std::array<std::uint64_t, 65> widthBatches{};
 };

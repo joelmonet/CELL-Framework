@@ -1364,12 +1364,15 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                     }
                     batch.split = width >= 3 && block.frames >= 512 && nodes_[level.front()].splitChannels;
                     const auto jobs = static_cast<unsigned>(level.size()) + unsigned(batch.split);
+                    const auto before = stats_.workerNodes;
                     if (!dispatch || pool_->run(jobs, &batch, task, stats_, width)) {
                         const std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
                         ++stats_.widthBatches[width];
                         if (batch.split) ++stats_.splitBatches;
                         if (timing.coolingDown()) ++stats_.cooldownBatches;
-                        const auto update = timing.observe(width, block.frames, elapsed.count(), headroom);
+                        const auto update = timing.observe(width, block.frames, elapsed.count(),
+                                                           headroom, stats_.workerNodes != before);
+                        if (update.unassisted) ++stats_.unassistedBackoffs;
                         if (update.changed) ++stats_.adaptiveSwitches;
                         if (update.backedOff) ++stats_.adaptiveBackoffs;
                         continue;

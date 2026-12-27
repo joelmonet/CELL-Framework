@@ -267,6 +267,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"adaptiveSwitches", Value(result.scheduling.adaptiveSwitches)},
             {"adaptiveBackoffs", Value(result.scheduling.adaptiveBackoffs)},
             {"cooldownBatches", Value(result.scheduling.cooldownBatches)},
+            {"unassistedBackoffs", Value(result.scheduling.unassistedBackoffs)},
             {"p99Nanoseconds", Value(result.p99Nanoseconds)},
             {"p999Nanoseconds", Value(result.p999Nanoseconds)},
             {"busyFallbacks", Value(result.scheduling.busyFallbacks)},

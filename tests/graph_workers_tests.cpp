@@ -212,6 +212,27 @@ void testBackoff() {
         check(stall.observe(4, frames, 720000).backedOff, "failed retry not suppressed");
     }
 
+    auto empty = trained;
+    check(!empty.observe(4, frames, 300000, ample, false).backedOff, "one empty wake penalized");
+    empty.observe(4, frames, 300000, ample, true);
+    check(!empty.observe(4, frames, 300000, ample, false).backedOff, "empty wake streak not cleared");
+    const auto unused = empty.observe(4, frames, 300000, ample, false);
+    check(unused.unassisted && unused.backedOff && empty.select(frames, 4, ample) == 2,
+          "repeated unused helpers retained");
+    for (int n = 0; n < 8; ++n) empty.observe(2, frames, 600000);
+    check(empty.observe(4, frames, 300000, ample, false).unassisted, "empty retry retained");
+
+    // A short recovery keeps the previous penalty. A sustained one clears it.
+    for (unsigned good : {3u, 20u}) {
+        auto intermittent = trained;
+        intermittent.observe(4, frames, 1050000);
+        for (int n = 0; n < 8; ++n) intermittent.observe(2, frames, 600000);
+        for (unsigned n = 0; n < good; ++n) intermittent.observe(4, frames, 300000);
+        check(intermittent.observe(4, frames, 1050000).backedOff, "recurring stall ignored");
+        for (int n = 0; n < 8; ++n) intermittent.observe(2, frames, 600000);
+        check(intermittent.coolingDown() == (good == 3), "penalty reset too soon or too late");
+    }
+
     auto noise = trained;
     check(!noise.observe(4, frames, 730000).backedOff &&
           noise.select(frames, 4, ample) == 4, "one moderate outlier caused backoff");
