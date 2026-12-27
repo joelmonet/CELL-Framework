@@ -405,8 +405,8 @@
     },
     {
       "path": "examples/portable_graph/benchmark_workers.py",
-      "bytes": 6710,
-      "sha256": "404718531904ccebc2569014d0491f08ec8881c254aeb1dcdb10509faa2a810e"
+      "bytes": 7077,
+      "sha256": "64db9a22b65352d038d1efc5b2000530a4c6b4b64438d4d29a2f1618aab263e1"
     },
     {
       "path": "examples/portable_graph/compensated.json",
@@ -425,8 +425,8 @@
     },
     {
       "path": "examples/portable_graph/main.cpp",
-      "bytes": 29174,
-      "sha256": "1cdfcd49031c2f28509f016757d0e0cfab2474dd0acc83996bf4d2c1bb8ed635"
+      "bytes": 29326,
+      "sha256": "bbed1bff22e817e2e95911553dd36d422ce2b2fb03cabcb77e88b11181c99b49"
     },
     {
       "path": "examples/portable_graph/make_archive.py",
@@ -870,8 +870,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 53629,
-      "sha256": "57ec5cbbba11a1f5360c97a50546d368d7ca18cad566492cf01b7b134ab4e141"
+      "bytes": 55054,
+      "sha256": "7ad1d7bfc91d15b52f3a0e46e8c04e5f831656844063a4188b6a84786b1f2f7a"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -1375,8 +1375,8 @@
     },
     {
       "path": "include/cell/graph_workers.hpp",
-      "bytes": 3409,
-      "sha256": "26e7d783272504e9f1e313d557d25bddc0544c0357e405d039c034d8dd9775ce"
+      "bytes": 3803,
+      "sha256": "7ced7bc11a077c241a25a3edba82aea1d622df27109e9b79ee6de0b0fdaa5061"
     },
     {
       "path": "include/cell/graphics_effects.hpp",
@@ -2205,8 +2205,8 @@
     },
     {
       "path": "src/graph_workers.cpp",
-      "bytes": 11599,
-      "sha256": "24213069318124303bffa36b9e933c3711cd5de95ff1acfb07c926c104852d2d"
+      "bytes": 13210,
+      "sha256": "368d283c6c38a845099708e68ea1cb2792a71fb019554c28be6cfd2ab1191019"
     },
     {
       "path": "src/graphics_effects.cpp",
@@ -2340,8 +2340,8 @@
     },
     {
       "path": "src/portable_graph.cpp",
-      "bytes": 80158,
-      "sha256": "6e2cdcc7700a2700cb4663b374f156845b86ce95ff941827a00d02c621b7a0ee"
+      "bytes": 80377,
+      "sha256": "40382eece16a3ee3515044350b3e8dd2d511303857ef116f1d7bc04833e972ef"
     },
     {
       "path": "src/process.cpp",
@@ -2865,8 +2865,8 @@
     },
     {
       "path": "tests/graph_workers_tests.cpp",
-      "bytes": 16719,
-      "sha256": "ecd081704c7adf6d69c81ddddd5c5190462636538b10d2eabb6aa4e1e6efa244"
+      "bytes": 20064,
+      "sha256": "f529ac96c4c9ae8857d9de600b102b354f26cb1a0d214fc89a4371c9e55e842c"
     },
     {
       "path": "tests/graphics_effects_tests.cpp",
@@ -3400,8 +3400,8 @@
     },
     {
       "path": "tests/test_portable_archive_cli.py",
-      "bytes": 5763,
-      "sha256": "77c558ec78484c9e40b8ebf0dfa321e617efd3a5d693d99238c68c89760cbdb2"
+      "bytes": 6040,
+      "sha256": "84dca37c9cadd133a4165340f9db04e95a2f5c9f3b309ec40be5547c52c53c11"
     },
     {
       "path": "tests/test_project_generator.py",

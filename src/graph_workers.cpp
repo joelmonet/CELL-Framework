@@ -95,6 +95,8 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
     unsigned last = 0;
     while (last < 6 && (1u << last) < limit &&
            serialNs >= 20000. * std::min(2u << last, limit)) ++last;
+    // The cap also applies to trials and to the tight-headroom path.
+    if (cooldown_) last = std::min(last, ceiling_);
     if (!last) return 1;
     const auto width = [limit](unsigned i) { return std::min(1u << i, limit); };
     if (headroomNs <= serialNs) {
@@ -114,17 +116,47 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
     return width(other < current ? other : other + 1);
 }
 
-bool detail::LevelTiming::observe(unsigned width, std::uint32_t frames, double ns) noexcept {
-    if (!frames || !width || width > 64) return false;
+detail::LevelTiming::Update detail::LevelTiming::observe(
+        unsigned width, std::uint32_t frames, double ns, double headroomNs) noexcept {
+    if (!frames || !width || width > 64) return {};
     const unsigned index = std::bit_width(width - 1u);
     auto& sample = costs_[index];
-    const bool refresh = sample.ready(frames) && consecutive_ >= 32 && index != preferred_;
-    sample.width = width;
-    sample.push(ns / frames);
+    const bool trained = sample.ready(frames);
+    const bool refresh = trained && consecutive_ >= 32 && index != preferred_;
+    if (cooldown_) --cooldown_;
+
+    // Compare actual elapsed time with the fastest calibrated smaller team.
+    // A refresh of a smaller team must not evict a proven faster, wider one.
+    bool backedOff = false;
+    if (index && index >= preferred_ && costs_[0].ready(frames)) {
+        auto smaller = costs_[0].median();
+        for (unsigned i = 1; i < index; ++i)
+            if (costs_[i].ready(frames)) smaller = std::min(smaller, costs_[i].median());
+        const double reference = smaller * frames;
+        const bool severe = trained && ns >= reference * 1.50;
+        const bool late = ns >= headroomNs && reference < headroomNs;
+        const bool repeated = sample.count && sample.c >= smaller * 1.15;
+        const bool losing = ns >= reference * 1.15;
+        if (severe || late || (losing && (repeated || retryDelay_[index]))) {
+            backedOff = true;
+            auto& delay = retryDelay_[index];
+            delay = delay ? std::min(64u, 2u * delay) : 8u;
+            cooldown_ = delay;
+            ceiling_ = index - 1;
+            // Never promote a stale pre-stall median when the cap expires.
+            // The next probe has to establish fresh costs with headroom.
+            for (unsigned i = index; i < 7; ++i) costs_[i] = {};
+        }
+    }
+    if (!backedOff) {
+        sample.width = width;
+        sample.push(ns / frames);
+        if (retryDelay_[index] && sample.ready(frames)) retryDelay_[index] = 0;
+    }
     if (width == 1) {
         skip_ = sample.count == 3 && ns < 20000. && sample.median() * frames < 20000. ? 15 : 0;
     }
-    if (!costs_[0].ready(frames)) return false;
+    if (!costs_[0].ready(frames)) return {};
     // Among stable estimates, favor smaller teams. Expanding needs a 15%
     // gain. Retaining an already larger team needs only a 5% gain.
     unsigned next = 0;
@@ -138,7 +170,7 @@ bool detail::LevelTiming::observe(unsigned width, std::uint32_t frames, double n
     preferred_ = next;
     if (changed || index != next) consecutive_ = 0;
     else if (consecutive_ < 32) ++consecutive_;
-    return changed;
+    return {changed, backedOff};
 }
 
 struct RenderPool::State {

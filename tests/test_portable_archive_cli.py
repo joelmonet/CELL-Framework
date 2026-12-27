@@ -42,6 +42,9 @@ def main(cli):
         assert learned[0]["adaptiveSerial"] == learned[0]["parallelBatches"] == 0
         assert learned[1]["adaptiveSerial"] >= 3
         assert learned[0]["widthBatches"] == runs[1]["widthBatches"] == {}
+        assert all(not r["adaptiveBackoffs"] and not r["cooldownBatches"] for r in runs)
+        assert learned[1]["adaptiveBackoffs"] <= learned[1]["parallelBatches"]
+        assert learned[1]["cooldownBatches"] <= learned[1]["parallelBatches"] + learned[1]["adaptiveSerial"]
         assert learned[1]["skippedMeasurements"] <= learned[1]["adaptiveSerial"]
         assert learned[1]["splitBatches"] <= learned[1]["parallelBatches"]
         widths = learned[1]["widthBatches"]

@@ -449,6 +449,22 @@ cutoff still needs no clock reads. No timings enter the project file.
   wider teams. Moving above the previous preference requires over 15% less
   time than the best smaller candidate so far. Keeping a width at or below
   that preference requires over 5%. Ties favor fewer threads.
+* Back off when a team loses to a smaller calibrated team. Compare elapsed
+  cost per frame to the best smaller estimate in this level and size range.
+  For a trained team, one batch at least 50% slower triggers immediate backoff.
+  Two successive measurements at the same width at least 15% slower also
+  trigger it, even during calibration. A single moderate delay does not
+  trigger this rule. Normal median selection can still change the preference.
+* When a batch runs past the host's dispatch cutoff and a smaller team was
+  estimated to fit, back off after that batch. The cutoff governs starting
+  work. Crossing it does not imply a device underrun. A periodic probe below a
+  faster preferred width cannot impose a cap on that preferred width.
+* Drop the affected width and wider estimates. Limit the next eight measured
+  batches to smaller teams. A retry at least 15% slower immediately extends
+  its width's cooldown to 16, then 32, then at most 64 measured batches.
+  Recalibration requires enough headroom and fresh timing samples. A successful
+  calibration resets the penalty. A slowdown on a smaller team can lower the
+  cap again. No workers are created or destroyed when the cap changes.
 * After 32 consecutive uses of the preferred width, rotate through eligible
   alternatives one at a time. When the time left before a supplied cutoff is
   no greater than the estimated serial cost, skip trials and select the lowest
@@ -468,7 +484,10 @@ range. A helper processing the second range counts as one job in `workerNodes`.
 
 In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
-`adaptiveSwitches` counts changes in preference. `parallelBatches` includes
+`adaptiveSwitches` counts changes in preference. `adaptiveBackoffs` counts
+new caps and failed retries. `cooldownBatches` counts measured decisions
+made under a cap. An untimed cheap segment or a busy-pool or expired-cutoff
+fallback does not consume a cooldown slot. `parallelBatches` includes
 trial submissions. `skippedMeasurements` counts untimed local decisions and
 `splitBatches` counts successful batches with channel splitting. The JSON object `widthBatches` lists counts keyed by
 requested total threads. For example, `{"1":8,"2":29,"4":3}` reports eight

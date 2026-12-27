@@ -174,8 +174,76 @@ void testTiming() {
     check(skew.select(frames, 8, ample) <= 2, "ignored falling workload");
 }
 
+void testBackoff() {
+    using cell::graph::detail::LevelTiming;
+    constexpr unsigned frames = 512;
+    constexpr double ample = 1e9;
+    LevelTiming trained;
+    for (unsigned w : {1u, 2u, 4u}) {
+        for (int n = 0; n < 3; ++n) trained.observe(w, frames, 1200000. / w);
+    }
+    check(trained.select(frames, 4, ample) == 4, "four-thread baseline");
+    auto stall = trained;
+    const auto hit = stall.observe(4, frames, 950000);
+    check(hit.backedOff && hit.changed && stall.select(frames, 4, ample) == 2,
+          "severe loss did not immediately demote");
+    check(stall.select(frames, 4, 200000) == 2, "cutoff bypassed backoff");
+    check(trained.select(frames, 4, ample) == 4, "unrelated level affected");
+
+    // A losing retry must not trigger repeated or wider probes in the next
+    // blocks. On expiry only a fresh measurement with headroom can recover.
+    unsigned attempts = 0;
+    for (unsigned hold : {8u, 16u, 32u, 64u, 64u}) {
+        for (unsigned n = 0; n < hold; ++n) {
+            const auto w = stall.select(frames, 4, ample);
+            check(stall.coolingDown() && w <= 2, "cooldown ended early");
+            stall.observe(w, frames, 1200000. / w);
+        }
+        check(!stall.coolingDown() && stall.select(frames, 4, 800000) == 2,
+              "unsafe recovery probe");
+        check(stall.select(frames, 4, ample) == 4, "no recovery trial");
+        if (++attempts == 5) {
+            check(!stall.observe(4, frames, 300000).backedOff, "successful retry penalized");
+            check(stall.select(frames, 4, 800000) == 2, "single good trial promoted");
+            stall.observe(4, frames, 300000);
+            check(stall.select(frames, 4, 800000) == 4, "fresh samples did not restore width");
+            break;
+        }
+        check(stall.observe(4, frames, 720000).backedOff, "failed retry not suppressed");
+    }
+
+    auto noise = trained;
+    check(!noise.observe(4, frames, 730000).backedOff &&
+          noise.select(frames, 4, ample) == 4, "one moderate outlier caused backoff");
+    noise.observe(4, frames, 300000);
+    check(!noise.observe(4, frames, 730000).backedOff, "isolated losses counted as consecutive");
+    auto repeat = trained;
+    repeat.observe(4, frames, 730000);
+    check(repeat.observe(4, frames, 730000).backedOff && repeat.select(frames, 4, ample) == 2,
+          "consecutive losses not suppressed");
+
+    auto late = trained;
+    check(late.observe(4, frames, 660000, 650000).backedOff &&
+          late.select(frames, 4, ample) == 2, "missed cutoff with viable alternative");
+    check(!trained.observe(4, frames, 660000, 500000).backedOff,
+          "blamed width when no narrower team could fit");
+    auto collapse = trained;
+    collapse.observe(4, frames, 1000000);
+    check(collapse.observe(2, frames, 2100000).backedOff &&
+          collapse.select(frames, 4, ample) == 1, "did not fall back to caller");
+
+    LevelTiming cold;
+    for (int n = 0; n < 3; ++n) cold.observe(1, frames, 100000);
+    check(!cold.observe(2, frames, 250000).backedOff, "single cold outlier caused backoff");
+    check(cold.observe(2, frames, 125000).backedOff &&
+          cold.select(frames, 8, ample) == 1, "widened after losing calibration");
+    cold = {};
+    check(!cold.coolingDown() && cold.select(frames, 8, ample) == 1, "reset retained cap");
+}
+
 void test() {
     testTiming();
+    testBackoff();
     for (auto threads : {0u, 65u}) {
         try { RenderPool invalid(threads); throw std::runtime_error("accepted invalid width"); }
         catch (const std::invalid_argument&) {}

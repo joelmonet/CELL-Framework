@@ -1368,7 +1368,10 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                         const std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
                         ++stats_.widthBatches[width];
                         if (batch.split) ++stats_.splitBatches;
-                        if (timing.observe(width, block.frames, elapsed.count())) ++stats_.adaptiveSwitches;
+                        if (timing.coolingDown()) ++stats_.cooldownBatches;
+                        const auto update = timing.observe(width, block.frames, elapsed.count(), headroom);
+                        if (update.changed) ++stats_.adaptiveSwitches;
+                        if (update.backedOff) ++stats_.adaptiveBackoffs;
                         continue;
                     }
                     // A busy pool doesn't provide a valid timing sample.
