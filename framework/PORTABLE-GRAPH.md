@@ -399,6 +399,62 @@ until reset. The benchmark compares byte-identical WAVE output for one, two
 and four threads and prints three wall-time runs per configuration. Review
 over-budget block counts alongside median processing time.
 
+### Adaptive scheduling
+
+Use the four-argument constructor to let each player decide when to dispatch
+independent nodes. Existing pools use fixed scheduling. Without a pool the
+player remains serial. Rebuild C++ clients with the matching headers and library
+because the player, pool and statistics structures have grown.
+
+```cpp
+using namespace cell::graph;
+auto pool = std::make_shared<RenderPool>(2, 256, WorkerPriority::normal,
+                                         SchedulingPolicy::adaptive);
+Player player(document, spec, pool);
+```
+
+The unit of measurement is a whole dependency level within one automation
+segment. This includes the actual cost of waking and joining workers. Each
+player prepares a bounded history per level and per power-of-two size range
+during construction. For example, 257 through 512 frames share one history.
+Each eligible render uses two steady-clock reads and constant-size arithmetic
+on the caller. Nodes are never executed twice. Fixed scheduling without a
+cutoff still needs no clock reads. No timings enter the project file.
+
+* The minimum frame threshold, rounding requirements and dispatch cutoff apply
+  first. Busy-pool and cutoff fallbacks do not train the policy.
+* Collect three serial samples. Keep processing locally while the estimated
+  serial cost is under 40 microseconds. For heavier levels, measure three
+  actual submissions. Compare the rolling median of the last three costs per
+  frame for each path. A single long scheduling delay cannot dominate the median.
+* Prefer workers if their median cost is below 85% of the serial cost. Keep
+  using workers while it stays below 95%. The gap reduces rapid switching.
+  After 32 consecutive uses of the preferred mode, sample the alternative once
+  if the level is still expensive enough. This also lets a busy machine recover.
+* Reset clears history and counters. New players learn independently even
+  when they share a pool. A one-thread pool cannot dispatch or collect trials.
+
+In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
+counts eligible levels deliberately kept local, including calibration.
+`adaptiveSwitches` counts changes in preference. `parallelBatches` includes
+trial submissions. Small or single-node levels do not contribute to those
+counters. The pool size stays fixed. Trials can be slower than the current
+preference, and a worker holding a node can still delay the render. Start
+with offline sessions and check tail latency on the actual recording system.
+
+```sh
+build-graph/cell_graph_demo render-project song.cellgraph mix.wav --threads 2 --adaptive
+build-graph/cell_graph_demo profile-project song.cellgraph --threads 2 --adaptive --min-frames 64 64 128 256 512
+python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo --adaptive --uneven
+```
+
+The benchmark compares fixed (`candidate`) and adaptive passes in alternating
+order and checks WAVE hashes across modes and thread counts before profiling.
+Omit `--uneven` for equal-cost branches or use `--cheap` for gain-only branches.
+The benchmark's optional `--min-frames` changes the profiler threshold only.
+Each profile starts with cold history. Compare budget misses and individual
+trials alongside median DSP totals.
+
 ### Recording and host scheduling
 
 The existing two-argument pool constructor leaves helper scheduling to the

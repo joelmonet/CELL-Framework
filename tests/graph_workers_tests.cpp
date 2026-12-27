@@ -82,7 +82,44 @@ void parity(Renderer& serial, Renderer& parallel, unsigned blocks,
     }
 }
 
+void testTiming() {
+    // Synthetic costs make the policy deterministic even on a single core.
+    cell::graph::detail::LevelTiming timing;
+    constexpr unsigned frames = 512;
+    for (unsigned i = 0; i < 48; ++i) {
+        check(!timing.dispatch(frames), "cheap work woke helpers");
+        timing.observe(false, frames, 12000);
+    }
+    for (unsigned i = 0; i < 2; ++i)
+        timing.observe(false, frames, 100000);
+    check(!timing.dispatch(128), "ignored actual segment duration");
+    for (auto cost : {60000., 800000., 60000.}) {
+        check(timing.dispatch(frames), "missing parallel trial");
+        timing.observe(true, frames, cost);
+    }
+    check(timing.dispatch(frames), "one outlier reversed preference");
+    for (unsigned i = 0; i < 3; ++i)
+        timing.observe(true, frames, 90000);
+    check(timing.dispatch(frames), "missing hysteresis");
+    for (unsigned i = 0; i < 2; ++i)
+        timing.observe(true, frames, 110000);
+    check(!timing.dispatch(frames), "slow pool retained");
+    unsigned trials = 0;
+    for (unsigned i = 0; i < 66; ++i) {
+        const bool trial = timing.dispatch(frames);
+        trials += trial;
+        timing.observe(trial, frames, trial ? 50000 : 100000);
+    }
+    check(trials == 2 && timing.dispatch(frames), "workers failed to recover");
+    for (unsigned i = 0; i < 32; ++i) {
+        check(timing.dispatch(frames), "unexpected serial probe");
+        timing.observe(true, frames, 50000);
+    }
+    check(!timing.dispatch(frames), "stale serial estimate");
+}
+
 void test() {
+    testTiming();
     for (auto threads : {0u, 65u}) {
         try { RenderPool invalid(threads); throw std::runtime_error("accepted invalid width"); }
         catch (const std::invalid_argument&) {}
@@ -141,20 +178,45 @@ void test() {
     Player uniform(mixed, spec), reordered(mixed, spec, pool);
     parity(uniform, reordered, 48);
 
+    auto adaptive = std::make_shared<RenderPool>(3, 16, WorkerPriority::normal,
+                                                 SchedulingPolicy::adaptive);
+    Player reference(doc, spec), learned(doc, spec, adaptive);
+    parity(reference, learned, 8, DispatchCutoff::min());
+    check(learned.renderStats().deadlineFallbacks == 12 && !learned.renderStats().adaptiveSerial,
+          "expired cutoff entered learning");
+    parity(reference, learned, 160);
+    const auto history = learned.renderStats();
+    check(history.adaptiveSerial >= 6 && history.adaptiveSerial + history.parallelBatches == 200,
+          "lost adaptive batch");
+    reference.reset();
+    learned.reset();
+    parity(reference, learned, 1);
+    check(!learned.renderStats().parallelBatches && learned.renderStats().adaptiveSerial == 4 &&
+          !learned.renderStats().adaptiveSwitches, "reset retained adaptive history");
+    LiveSession base(space, spec, 133), live(space, spec, 133, adaptive);
+    parity(base, live, 32);
+    check(base.replace(gain) && live.replace(gain), "adaptive swap");
+    parity(base, live, 32);
+    base.reclaim(); live.reclaim();
+    check(base.undo() && live.undo(), "adaptive undo");
+    parity(base, live, 32);
+
     // Two audio owners, distinct players, one bounded pool.
-    std::atomic<bool> passed{true};
-    auto run = [&] {
-        try {
-            Player serial(doc, spec), shared(doc, spec, pool);
-            parity(serial, shared, 128);
-            const auto r = shared.renderStats();
-            check(r.parallelBatches + r.busyFallbacks == 162, "lost batch");
-        } catch (...) { passed = false; }
-    };
-    std::thread peer(run);
-    run();
-    peer.join();
-    check(passed, "shared pool render");
+    for (auto sharedPool : {pool, adaptive}) {
+        std::atomic<bool> passed{true};
+        auto run = [&] {
+            try {
+                Player serial(doc, spec), shared(doc, spec, sharedPool);
+                parity(serial, shared, 128);
+                const auto r = shared.renderStats();
+                check(r.parallelBatches + r.busyFallbacks + r.adaptiveSerial == 162, "lost batch");
+            } catch (...) { passed = false; }
+        };
+        std::thread peer(run);
+        run();
+        peer.join();
+        check(passed, "shared pool render");
+    }
 }
 }
 

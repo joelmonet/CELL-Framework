@@ -36,6 +36,14 @@ def main(cli):
         assert all(r["threads"] == 3 and r["busyFallbacks"] == 0 for r in runs)
         assert runs[0]["parallelBatches"] == runs[0]["workerNodes"] == 0
         assert runs[1]["parallelBatches"] > 0
+        assert not any(r["adaptive"] or r["adaptiveSerial"] or r["adaptiveSwitches"] for r in runs)
+        learned = report("profile-project", one, "--threads", 3, "--adaptive", 128, 512)["runs"]
+        assert all(r["adaptive"] for r in learned)
+        assert learned[0]["adaptiveSerial"] == learned[0]["parallelBatches"] == 0
+        assert learned[1]["adaptiveSerial"] >= 3
+        adaptive = root / "adaptive.wav"
+        subprocess.run([cli, "render-project", one, adaptive, "--threads", "3", "--adaptive"], check=True)
+        assert adaptive.read_bytes() == serial.read_bytes()
         expired = report("profile-project", one, "--threads", 2, "--min-frames", 32,
                          "--reserve-us", 1000000, 64)["runs"][0]
         assert expired["deadlineFallbacks"] > 0 and expired["minFrames"] == 32

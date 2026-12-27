@@ -11,6 +11,28 @@ namespace cell::graph {
 using DispatchCutoff = std::chrono::steady_clock::time_point;
 
 enum class WorkerPriority { normal, audio };
+enum class SchedulingPolicy { fixed, adaptive };
+
+namespace detail {
+// One independent, caller-owned history per parallel level and size range.
+// Observe only completed, uncontended choices. No worker accesses this state.
+class LevelTiming {
+public:
+    bool dispatch(std::uint32_t frames) const noexcept;
+    // True when the preferred mode changed.
+    bool observe(bool dispatched, std::uint32_t frames, double nanoseconds) noexcept;
+private:
+    struct History {
+        double a{}, b{}, c{};
+        unsigned count{};
+        void push(double cost) noexcept;
+        double median() const noexcept;
+    };
+    History serial_, parallel_;
+    unsigned consecutive_{};
+    bool preferParallel_{};
+};
+} // namespace detail
 
 struct RenderStats {
     std::uint64_t parallelBatches{};
@@ -18,6 +40,8 @@ struct RenderStats {
     std::uint64_t busyFallbacks{};
     std::uint64_t deadlineFallbacks{};
     std::uint64_t slowJoins{};
+    std::uint64_t adaptiveSerial{};
+    std::uint64_t adaptiveSwitches{};
 };
 
 // Opt-in synchronous graph execution. Construct and destroy off audio.
@@ -29,6 +53,8 @@ public:
     explicit RenderPool(unsigned threads, std::uint32_t minimumFrames = 256);
     // Optional OS scheduling request applies only to the dedicated helpers.
     RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPriority);
+    RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPriority, SchedulingPolicy);
+    SchedulingPolicy policy() const noexcept { return policy_; }
     ~RenderPool();
     unsigned elevatedWorkers() const noexcept { return elevated_; }
     RenderPool(const RenderPool&) = delete;
@@ -41,6 +67,7 @@ private:
     bool run(unsigned count, void* context, Task, RenderStats&) noexcept;
     struct State;
     std::unique_ptr<State> state_;
+    SchedulingPolicy policy_;
     unsigned threads_;
     unsigned elevated_{};
     std::uint32_t minimumFrames_;

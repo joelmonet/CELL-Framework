@@ -2,6 +2,7 @@
 #include <cell/portable_graph.hpp>
 #include <cell/json.hpp>
 #include <cell/realtime.hpp>
+#include <bit>
 #include <cfenv>
 #include <initializer_list>
 #include <limits>
@@ -827,6 +828,11 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
             for (auto& level : levels_)
                 std::stable_sort(level.begin(), level.end(),
                     [&](auto a, auto b) { return cost(a) > cost(b); });
+            if (pool_->policy() == SchedulingPolicy::adaptive && !levels_.empty()) {
+                firstSizeClass_ = std::bit_width(pool_->minimumFrames() - 1u);
+                timingStride_ = std::bit_width(spec.maxFrames - 1u) - firstSizeClass_ + 1;
+                timings_.resize(levels_.size() * timingStride_);
+            }
         }
         // Each control curve needs one span. Reuse its space across barriers.
         std::uint64_t scratch = 0;
@@ -893,6 +899,7 @@ void Player::apply(Node& node, const Setting& setting) noexcept {
 
 void Player::reset() noexcept {
     stats_ = {};
+    std::fill(timings_.begin(), timings_.end(), detail::LevelTiming{});
     position_ = 0;
     nextEvent_ = 0;
     listener_.reset(initialYaw_);
@@ -1286,7 +1293,8 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             std::uint64_t sample;
             const std::vector<std::size_t>& level;
         };
-        for (const auto& level : levels_) {
+        for (std::size_t l = 0; l < levels_.size(); ++l) {
+            const auto& level = levels_[l];
             Batch batch{*this, block, sample, level};
             const auto task = [](void* context, unsigned index) noexcept {
                 auto& b = *static_cast<Batch*>(context);
@@ -1295,10 +1303,28 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                 b.player.processRoutedNode(b.level[slot], b.block, b.sample);
             };
             if (level.size() > 1) {
-                if (cutoff != DispatchCutoff::max() && std::chrono::steady_clock::now() >= cutoff)
+                using Clock = std::chrono::steady_clock;
+                const auto start = timingStride_ || cutoff != DispatchCutoff::max()
+                    ? Clock::now() : DispatchCutoff::min();
+                if (start >= cutoff) {
                     ++stats_.deadlineFallbacks;
-                else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_))
+                } else if (timingStride_) {
+                    const auto sizeClass = std::bit_width(block.frames - 1u) - firstSizeClass_;
+                    auto& timing = timings_[l * timingStride_ + sizeClass];
+                    const bool dispatch = timing.dispatch(block.frames);
+                    if (!dispatch) {
+                        ++stats_.adaptiveSerial;
+                        for (auto i : level) processRoutedNode(i, block, sample);
+                    }
+                    if (!dispatch || pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_)) {
+                        const std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
+                        if (timing.observe(dispatch, block.frames, elapsed.count())) ++stats_.adaptiveSwitches;
+                        continue;
+                    }
+                    // A busy pool doesn't provide a valid timing sample.
+                } else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_)) {
                     continue;
+                }
             }
             for (auto i : level) processRoutedNode(i, block, sample);
         }

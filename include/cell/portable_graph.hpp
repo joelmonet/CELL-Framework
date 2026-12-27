@@ -258,6 +258,8 @@ private:
     void processRoutedNode(std::size_t, AudioBlock<float>, std::uint64_t sample) noexcept;
     std::shared_ptr<RenderPool> pool_;
     std::vector<std::vector<std::size_t>> levels_;
+    std::vector<detail::LevelTiming> timings_;
+    unsigned timingStride_{}, firstSizeClass_{};
     RenderStats stats_{};
     ProcessSpec spec_;
     std::vector<Node> nodes_;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 #include <cell/graph_workers.hpp>
 #include <cell/realtime.hpp>
+#include <algorithm>
 #include <atomic>
 #include <cfenv>
 #include <chrono>
@@ -60,6 +61,41 @@ struct AudioPriority {
     }
 };
 } // namespace
+
+void detail::LevelTiming::History::push(double cost) noexcept {
+    a = b;
+    b = c;
+    c = cost;
+    if (count < 3) ++count;
+}
+
+double detail::LevelTiming::History::median() const noexcept {
+    return std::max(std::min(a, b), std::min(std::max(a, b), c));
+}
+
+bool detail::LevelTiming::dispatch(std::uint32_t frames) const noexcept {
+    // Avoid even a trial wakeup for cheap levels. Compare ns/frame within
+    // a size range so short automation segments don't bias the baseline.
+    if (serial_.count < 3 || serial_.median() * frames < 40000.) return false;
+    if (parallel_.count < 3) return true;
+    // Recheck the other path on real work, never replay stateful DSP.
+    return consecutive_ >= 32 ? !preferParallel_ : preferParallel_;
+}
+
+bool detail::LevelTiming::observe(bool dispatched, std::uint32_t frames, double ns) noexcept {
+    if (!frames) return false;
+    (dispatched ? parallel_ : serial_).push(ns / frames);
+    if (serial_.count < 3 || parallel_.count < 3) return false;
+    const auto serial = serial_.median();
+    // Require a clear win to enable workers. A smaller margin keeps them on.
+    const bool next = serial * frames >= 40000. &&
+        parallel_.median() < serial * (preferParallel_ ? 0.95 : 0.85);
+    const bool changed = next != preferParallel_;
+    preferParallel_ = next;
+    if (changed || dispatched != next) consecutive_ = 0;
+    else if (consecutive_ < 32) ++consecutive_;
+    return changed;
+}
 
 struct RenderPool::State {
     static constexpr unsigned stop = ~0u;
@@ -124,7 +160,11 @@ RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames)
     : RenderPool(threads, minimumFrames, WorkerPriority::normal) {}
 
 RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPriority priority)
-    : threads_(threads), minimumFrames_(minimumFrames) {
+    : RenderPool(threads, minimumFrames, priority, SchedulingPolicy::fixed) {}
+
+RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPriority priority,
+                       SchedulingPolicy policy)
+    : policy_(policy), threads_(threads), minimumFrames_(minimumFrames) {
     if (!threads || threads > 64 || !minimumFrames)
         throw std::invalid_argument("Graph pool needs 1 to 64 threads and a positive frame threshold");
     if (threads == 1) return;

@@ -146,7 +146,10 @@ std::shared_ptr<cell::graph::RenderPool> renderPool(int argc, char** argv, int a
     if (at == argc || std::string_view(argv[at]) != "--threads") return {};
     const auto count = at + 1 < argc ? sampleArgument(argv[at + 1]) : 0;
     if (count < 1 || count > 64) throw std::invalid_argument("Expected --threads 1..64");
-    return std::make_shared<cell::graph::RenderPool>(static_cast<unsigned>(count));
+    const auto policy = at + 2 < argc ? cell::graph::SchedulingPolicy::adaptive
+                                     : cell::graph::SchedulingPolicy::fixed;
+    return std::make_shared<cell::graph::RenderPool>(static_cast<unsigned>(count), 256,
+        cell::graph::WorkerPriority::normal, policy);
 }
 
 void render(const cell::graph::Project& project, const char* destination,
@@ -196,10 +199,15 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
     std::vector<std::uint32_t> sizes;
     unsigned threads = 1, minimum = 256;
     auto priority = cell::graph::WorkerPriority::normal;
+    auto policy = cell::graph::SchedulingPolicy::fixed;
     std::optional<std::chrono::microseconds> reserve;
     int first = 3;
     while (first < argc && std::string_view(argv[first]).starts_with("--")) {
         const std::string_view option(argv[first++]);
+        if (option == "--adaptive") {
+            policy = cell::graph::SchedulingPolicy::adaptive;
+            continue;
+        }
         if (option == "--audio-priority") {
             priority = cell::graph::WorkerPriority::audio;
             continue;
@@ -214,7 +222,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             reserve = std::chrono::microseconds(value);
         else throw std::invalid_argument("Invalid graph profile option or value");
     }
-    const auto pool = std::make_shared<cell::graph::RenderPool>(threads, minimum, priority);
+    const auto pool = std::make_shared<cell::graph::RenderPool>(threads, minimum, priority, policy);
     for (int i = first; i < argc; ++i) {
         const auto frames = sampleArgument(argv[i]);
         if (frames == 0 || frames > static_cast<unsigned>(std::numeric_limits<int>::max()))
@@ -247,6 +255,9 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"reserveUs", reserve ? Value(double(reserve->count())) : Value{}},
             {"deadlineFallbacks", Value(result.scheduling.deadlineFallbacks)},
             {"slowJoins", Value(result.scheduling.slowJoins)},
+            {"adaptive", Value(policy == cell::graph::SchedulingPolicy::adaptive)},
+            {"adaptiveSerial", Value(result.scheduling.adaptiveSerial)},
+            {"adaptiveSwitches", Value(result.scheduling.adaptiveSwitches)},
             {"p99Nanoseconds", Value(result.p99Nanoseconds)},
             {"p999Nanoseconds", Value(result.p999Nanoseconds)},
             {"busyFallbacks", Value(result.scheduling.busyFallbacks)},
@@ -374,7 +385,9 @@ int main(int argc, char** argv) {
             graph::extractProjectWave(File(argv[2]), File(argv[3]));
             return 0;
         }
-        if (mode == "render-project" && (argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--threads"))) {
+        if (mode == "render-project" && (argc == 4 ||
+            ((argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--adaptive")) &&
+             std::string_view(argv[4]) == "--threads"))) {
             render(graph::openProject(File(argv[2])), argv[3], renderPool(argc, argv, 4));
             return 0;
         }
@@ -411,8 +424,8 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo replace-graph project.cellgraph edited.json revised.cellgraph\n"
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"
                 "       cell_graph_demo extract-wave project.cellgraph source.wav\n"
-                "       cell_graph_demo render-project project.cellgraph output.wav [--threads N]\n"
-                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [block-frames ...]\n"
+                "       cell_graph_demo render-project project.cellgraph output.wav [--threads N [--adaptive]]\n"
+                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [--adaptive] [block-frames ...]\n"
                 "       cell_graph_demo check-render project.cellgraph reference.wav [tolerance]\n"
                 "       cell_graph_demo listener-yaw scene.json output.json sample degrees [sample degrees ...]\n"
                 "       cell_graph_demo intent graph.json output.json id sample value\n"
