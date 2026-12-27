@@ -103,6 +103,8 @@ struct RenderProfile {
     std::optional<RenderBlockTiming> slowestBlock;
     unsigned threads = 1;
     RenderStats scheduling{};
+    // Conservative histogram estimates, in ns, clamped to the observed peak.
+    double p99Nanoseconds{}, p999Nanoseconds{};
 };
 
 // Time only Player::process on a worker thread. The cost is elapsed time,
@@ -112,5 +114,10 @@ RenderProfile profileProject(const Project&, std::uint32_t blockFrames = 512,
 
 RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
                              const audio::FileWorkCheck&, std::shared_ptr<RenderPool>);
+
+// Simulate an absolute per-block dispatch cutoff using the sample rate.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve);
 
 } // namespace cell::graph

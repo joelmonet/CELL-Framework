@@ -808,6 +808,25 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
                 levels_[level].push_back(i);
             }
             if (levels_.size() == nodes_.size()) levels_.clear();
+            // Longest estimated job first. Only dispatch order changes. Keep
+            // routing_ intact so floating-point fan-in stays deterministic.
+            const auto cost = [&](std::size_t index) {
+                const auto& n = document.nodes_[index];
+                const auto work = [&] {
+                    switch (n.kind) {
+                    case Document::Kind::saturator: return 16u * n.oversampling;
+                    case Document::Kind::azimuth: return 24u;
+                    case Document::Kind::pan:
+                    case Document::Kind::tremolo: return 12u;
+                    case Document::Kind::lowpass: return 4u;
+                    default: return 1u;
+                    }
+                }();
+                return work + routing_[index].size() + nodes_[index].modulation.size();
+            };
+            for (auto& level : levels_)
+                std::stable_sort(level.begin(), level.end(),
+                    [&](auto a, auto b) { return cost(a) > cost(b); });
         }
         // Each control curve needs one span. Reuse its space across barriers.
         std::uint64_t scratch = 0;
@@ -1232,7 +1251,8 @@ void Player::Lfo::fillFromHost(std::span<float> output, const Transport& host,
     }
 }
 
-void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const Transport* host) noexcept {
+void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const Transport* host,
+                            DispatchCutoff cutoff) noexcept {
     if (routing_.empty()) {
         for (auto& node : nodes_)
             processNode(node, block);
@@ -1270,10 +1290,17 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             Batch batch{*this, block, sample, level};
             const auto task = [](void* context, unsigned index) noexcept {
                 auto& b = *static_cast<Batch*>(context);
-                b.player.processRoutedNode(b.level[index], b.block, b.sample);
+                // Zero belongs to the caller. Other claims count down from N-1.
+                const auto slot = index ? b.level.size() - index : 0;
+                b.player.processRoutedNode(b.level[slot], b.block, b.sample);
             };
-            if (!pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_))
-                for (auto i : level) processRoutedNode(i, block, sample);
+            if (level.size() > 1) {
+                if (cutoff != DispatchCutoff::max() && std::chrono::steady_clock::now() >= cutoff)
+                    ++stats_.deadlineFallbacks;
+                else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_))
+                    continue;
+            }
+            for (auto i : level) processRoutedNode(i, block, sample);
         }
     }
     mix(block, block, nodes_.size());
@@ -1310,6 +1337,10 @@ bool Player::process(AudioBlock<float> block) noexcept {
 }
 
 bool Player::process(AudioBlock<float> block, const Transport& transport) noexcept {
+    return process(block, transport, DispatchCutoff::max());
+}
+
+bool Player::process(AudioBlock<float> block, const Transport& transport, DispatchCutoff cutoff) noexcept {
     if (block.channelCount != spec_.channels || block.frames > spec_.maxFrames ||
         block.frames > std::numeric_limits<std::uint64_t>::max() - position_ ||
         block.frames > std::numeric_limits<std::uint32_t>::max() - block.offset)
@@ -1326,7 +1357,7 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         const auto& event = events_[nextEvent_++];
         const auto frame = static_cast<std::uint32_t>(event.sample - position_);
         if (frame != offset)
-            processSegment(block.slice(offset, frame - offset), position_ + offset, host);
+            processSegment(block.slice(offset, frame - offset), position_ + offset, host, cutoff);
         if (event.node == Document::listenerEvent)
             targetAzimuth(listener_, targetYaw_, event.setting.pan);
         else if (event.distance)
@@ -1336,7 +1367,7 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         offset = frame;
     }
     if (offset < block.frames)
-        processSegment(block.slice(offset, block.frames - offset), position_ + offset, host);
+        processSegment(block.slice(offset, block.frames - offset), position_ + offset, host, cutoff);
     position_ = end;
     return true;
 }
@@ -1418,6 +1449,10 @@ bool LiveSession::process(AudioBlock<float> block) noexcept {
 }
 
 bool LiveSession::process(AudioBlock<float> block, const Transport& transport) noexcept {
+    return process(block, transport, DispatchCutoff::max());
+}
+
+bool LiveSession::process(AudioBlock<float> block, const Transport& transport, DispatchCutoff cutoff) noexcept {
     const auto position = position_.load(std::memory_order_relaxed);
     if (block.channelCount != spec_.channels || block.frames > spec_.maxFrames ||
         block.frames > std::numeric_limits<std::uint64_t>::max() - position ||
@@ -1446,8 +1481,8 @@ bool LiveSession::process(AudioBlock<float> block, const Transport& transport) n
         const auto oldBlock = scratch_.block().slice(0, count);
         for (unsigned channel = 0; channel < block.channelCount; ++channel)
             std::copy_n(block.channel(channel), count, oldBlock.channel(channel));
-        exchange_.audioPrevious()->process(oldBlock, transport);
-        active->process(block, transport);
+        exchange_.audioPrevious()->process(oldBlock, transport, cutoff);
+        active->process(block, transport, cutoff);
         for (unsigned channel = 0; channel < block.channelCount; ++channel) {
             auto* current = block.channel(channel);
             const auto* old = oldBlock.channel(channel);
@@ -1460,7 +1495,7 @@ bool LiveSession::process(AudioBlock<float> block, const Transport& transport) n
         warming_ -= warm;
         remaining_ -= count - warm;
     } else {
-        active->process(block, transport);
+        active->process(block, transport, cutoff);
     }
     if (warming_ == 0 && remaining_ == 0)
         exchange_.audioReleasePrevious();

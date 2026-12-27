@@ -8,13 +8,65 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#elif defined(__APPLE__) && __has_include(<pthread/qos.h>)
+#include <pthread/qos.h>
+#define CELL_GRAPH_DARWIN_QOS 1
+#elif defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#endif
+
 namespace cell::graph {
+
+namespace {
+// Only runs during worker startup and teardown. No scheduling changes on
+// the host thread. Thread-local POSIX policies end with the helper.
+struct AudioPriority {
+#if defined(_WIN32)
+    HMODULE module{};
+    HANDLE task{};
+    using Revert = BOOL (WINAPI*)(HANDLE);
+    Revert revert{};
+    ~AudioPriority() {
+        if (task) revert(task);
+        if (module) FreeLibrary(module);
+    }
+#endif
+    bool request() noexcept {
+#if defined(_WIN32)
+        module = LoadLibraryExW(L"avrt.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (!module) return false;
+        using Join = HANDLE (WINAPI*)(LPCWSTR, LPDWORD);
+        const auto join = reinterpret_cast<Join>(GetProcAddress(module, "AvSetMmThreadCharacteristicsW"));
+        revert = reinterpret_cast<Revert>(GetProcAddress(module, "AvRevertMmThreadCharacteristics"));
+        DWORD index = 0;
+        if (join && revert) task = join(L"Pro Audio", &index);
+        return task != nullptr;
+#elif defined(CELL_GRAPH_DARWIN_QOS)
+        return pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0) == 0;
+#elif defined(__linux__)
+        sched_param parameters{};
+        parameters.sched_priority = sched_get_priority_min(SCHED_RR);
+        return parameters.sched_priority > 0 &&
+            pthread_setschedparam(pthread_self(), SCHED_RR, &parameters) == 0;
+#else
+        return false;
+#endif
+    }
+};
+} // namespace
 
 struct RenderPool::State {
     static constexpr unsigned stop = ~0u;
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
     std::atomic<unsigned> available{0};
-    std::atomic<unsigned> completed{0};
+    std::atomic<unsigned> remaining{0};
+    std::atomic<unsigned> started{0}, elevated{0};
     Task task{};
     void* context{};
     std::vector<std::thread> workers;
@@ -30,19 +82,28 @@ struct RenderPool::State {
     void publish(unsigned count) noexcept {
         available.store(count, std::memory_order_release);
 #if defined(__cpp_lib_atomic_wait)
-        if (count == 1) available.notify_one();
-        else available.notify_all();
+        if (count >= workers.size()) available.notify_all();
+        else for (unsigned i = 0; i < count; ++i) available.notify_one();
 #endif
     }
-    void work() noexcept {
+    void work(WorkerPriority priority) noexcept {
+        AudioPriority policy;
+        if (priority == WorkerPriority::audio && policy.request())
+            elevated.fetch_add(1, std::memory_order_relaxed);
         std::fesetround(FE_TONEAREST);
         ScopedNoDenormals denormals;
+        started.fetch_add(1, std::memory_order_release);
         for (;;) {
             const auto index = claim();
             if (index == stop) return;
             if (index) {
                 task(context, index);
-                completed.fetch_add(1, std::memory_order_release);
+                const auto before = remaining.fetch_sub(1, std::memory_order_release);
+#if defined(__cpp_lib_atomic_wait)
+                if (before == 1) remaining.notify_one();
+#else
+                (void)before;
+#endif
             } else {
 #if defined(__cpp_lib_atomic_wait)
                 available.wait(0, std::memory_order_relaxed);
@@ -60,6 +121,9 @@ struct RenderPool::State {
 };
 
 RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames)
+    : RenderPool(threads, minimumFrames, WorkerPriority::normal) {}
+
+RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPriority priority)
     : threads_(threads), minimumFrames_(minimumFrames) {
     if (!threads || threads > 64 || !minimumFrames)
         throw std::invalid_argument("Graph pool needs 1 to 64 threads and a positive frame threshold");
@@ -67,7 +131,11 @@ RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames)
     state_ = std::make_unique<State>();
     state_->workers.reserve(threads - 1);
     for (unsigned i = 1; i < threads; ++i)
-        state_->workers.emplace_back(&State::work, state_.get());
+        state_->workers.emplace_back(&State::work, state_.get(), priority);
+    // Publish a fully started pool. Never wait for thread creation on first use.
+    while (state_->started.load(std::memory_order_acquire) != threads - 1)
+        std::this_thread::sleep_for(std::chrono::microseconds(50));
+    elevated_ = state_->elevated.load(std::memory_order_relaxed);
 }
 
 RenderPool::~RenderPool() = default;
@@ -81,7 +149,7 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
     }
     s.task = task;
     s.context = context;
-    s.completed.store(0, std::memory_order_relaxed);
+    s.remaining.store(count - 1, std::memory_order_relaxed);
     s.publish(count - 1);
     // Reserve the first node for the caller, then steal anything still unclaimed.
     task(context, 0);
@@ -90,15 +158,27 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
         task(context, index);
         --helpers;
     }
-    // All helpers publish through one release sequence. Never abandon a node
-    // or reuse its buffers while an older callback can still be writing them.
+    // Account for stolen tasks in one operation. The final acquire joins
+    // every release in this batch, including helpers that finished early.
+    const auto stolen = count - 1 - helpers;
+    if (stolen) s.remaining.fetch_sub(stolen, std::memory_order_acquire);
     if (helpers) {
         unsigned spins = 0;
-        while (s.completed.load(std::memory_order_acquire) != helpers) {
-            if (++spins == 256) {
-                std::this_thread::yield();
-                spins = 0;
-            }
+        auto pending = s.remaining.load(std::memory_order_acquire);
+        while (pending && spins++ < 256)
+            pending = s.remaining.load(std::memory_order_acquire);
+        if (pending) {
+            ++stats.slowJoins;
+            // A higher-priority caller must give a descheduled worker CPU time.
+            // Never abandon a claimed node or run mutable DSP twice.
+            do {
+#if defined(__cpp_lib_atomic_wait)
+                s.remaining.wait(pending, std::memory_order_relaxed);
+#else
+                std::this_thread::sleep_for(std::chrono::microseconds(1));
+#endif
+                pending = s.remaining.load(std::memory_order_acquire);
+            } while (pending);
         }
     }
     s.busy.clear(std::memory_order_release);

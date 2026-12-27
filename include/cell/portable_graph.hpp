@@ -191,6 +191,7 @@ public:
     // A layout/size mismatch leaves the block and playback position untouched.
     bool process(AudioBlock<float>) noexcept;
     bool process(AudioBlock<float>, const Transport&) noexcept;
+    bool process(AudioBlock<float>, const Transport&, DispatchCutoff) noexcept;
 private:
     struct Setting {
         float gain = 1;
@@ -249,7 +250,8 @@ private:
     static void processNode(Node&, AudioBlock<float>, std::span<const float> yaw = {},
                             std::span<const float> azimuth = {}, std::span<const float> distance = {},
                             std::span<float> modulation = {}) noexcept;
-    void processSegment(AudioBlock<float>, std::uint64_t sample, const Transport* host) noexcept;
+    void processSegment(AudioBlock<float>, std::uint64_t sample, const Transport* host,
+                        DispatchCutoff) noexcept;
     static void appendKeyframe(std::vector<SpatialKeyframe>&, std::uint64_t sample, float value, bool angular);
     static void fillKeyframes(std::span<const SpatialKeyframe>, std::span<float>, std::uint64_t sample, bool angular) noexcept;
     void mix(AudioBlock<float>, AudioBlock<float>, std::size_t destination) noexcept;
@@ -318,6 +320,7 @@ public:
     // Audio thread only. The supplied input may loop independently of this clock.
     bool process(AudioBlock<float>) noexcept;
     bool process(AudioBlock<float>, const Transport&) noexcept;
+    bool process(AudioBlock<float>, const Transport&, DispatchCutoff) noexcept;
 private:
     bool publish(const Document&);
     static constexpr std::size_t historyLimit = 16;

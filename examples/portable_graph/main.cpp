@@ -194,8 +194,28 @@ int checkRender(const cell::graph::Project& project, std::unique_ptr<cell::Input
 void profile(const cell::graph::Project& project, int argc, char** argv) {
     using cell::json::Value;
     std::vector<std::uint32_t> sizes;
-    const auto pool = renderPool(argc, argv, 3);
-    for (int i = pool ? 5 : 3; i < argc; ++i) {
+    unsigned threads = 1, minimum = 256;
+    auto priority = cell::graph::WorkerPriority::normal;
+    std::optional<std::chrono::microseconds> reserve;
+    int first = 3;
+    while (first < argc && std::string_view(argv[first]).starts_with("--")) {
+        const std::string_view option(argv[first++]);
+        if (option == "--audio-priority") {
+            priority = cell::graph::WorkerPriority::audio;
+            continue;
+        }
+        if (first == argc) throw std::invalid_argument("Expected a profile option value");
+        const auto value = sampleArgument(argv[first++]);
+        if (option == "--threads" && value >= 1 && value <= 64)
+            threads = static_cast<unsigned>(value);
+        else if (option == "--min-frames" && value > 0 && value <= (1u << 20))
+            minimum = static_cast<unsigned>(value);
+        else if (option == "--reserve-us" && value <= 1000000)
+            reserve = std::chrono::microseconds(value);
+        else throw std::invalid_argument("Invalid graph profile option or value");
+    }
+    const auto pool = std::make_shared<cell::graph::RenderPool>(threads, minimum, priority);
+    for (int i = first; i < argc; ++i) {
         const auto frames = sampleArgument(argv[i]);
         if (frames == 0 || frames > static_cast<unsigned>(std::numeric_limits<int>::max()))
             throw std::invalid_argument("Profile block size must be a positive frame count");
@@ -206,7 +226,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
 
     Value::Array runs;
     for (const auto frames : sizes) {
-        const auto result = cell::graph::profileProject(project, frames, {}, pool);
+        const auto result = cell::graph::profileProject(project, frames, {}, pool, reserve);
         Value slowest;
         if (result.slowestBlock) {
             const auto& block = *result.slowestBlock;
@@ -221,6 +241,14 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"threads", Value(result.threads)},
             {"parallelBatches", Value(result.scheduling.parallelBatches)},
             {"workerNodes", Value(result.scheduling.workerNodes)},
+            {"minFrames", Value(minimum)},
+            {"audioPriority", Value(priority == cell::graph::WorkerPriority::audio)},
+            {"elevatedWorkers", Value(pool->elevatedWorkers())},
+            {"reserveUs", reserve ? Value(double(reserve->count())) : Value{}},
+            {"deadlineFallbacks", Value(result.scheduling.deadlineFallbacks)},
+            {"slowJoins", Value(result.scheduling.slowJoins)},
+            {"p99Nanoseconds", Value(result.p99Nanoseconds)},
+            {"p999Nanoseconds", Value(result.p999Nanoseconds)},
             {"busyFallbacks", Value(result.scheduling.busyFallbacks)},
             {"overBudgetBlocks", Value(result.overBudgetBlocks)},
             {"processingNanoseconds", Value(result.processingNanoseconds)},
@@ -384,7 +412,7 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"
                 "       cell_graph_demo extract-wave project.cellgraph source.wav\n"
                 "       cell_graph_demo render-project project.cellgraph output.wav [--threads N]\n"
-                "       cell_graph_demo profile-project project.cellgraph [--threads N] [block-frames ...]\n"
+                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [block-frames ...]\n"
                 "       cell_graph_demo check-render project.cellgraph reference.wav [tolerance]\n"
                 "       cell_graph_demo listener-yaw scene.json output.json sample degrees [sample degrees ...]\n"
                 "       cell_graph_demo intent graph.json output.json id sample value\n"

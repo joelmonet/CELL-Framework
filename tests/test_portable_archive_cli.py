@@ -36,6 +36,17 @@ def main(cli):
         assert all(r["threads"] == 3 and r["busyFallbacks"] == 0 for r in runs)
         assert runs[0]["parallelBatches"] == runs[0]["workerNodes"] == 0
         assert runs[1]["parallelBatches"] > 0
+        expired = report("profile-project", one, "--threads", 2, "--min-frames", 32,
+                         "--reserve-us", 1000000, 64)["runs"][0]
+        assert expired["deadlineFallbacks"] > 0 and expired["minFrames"] == 32
+        assert expired["parallelBatches"] == expired["workerNodes"] == expired["slowJoins"] == 0
+        assert expired["reserveUs"] == 1000000 and not expired["audioPriority"]
+        assert runs[1]["reserveUs"] is None and runs[1]["elevatedWorkers"] == 0
+        for stats in [*runs, expired]:
+            assert 0 <= stats["p99Nanoseconds"] <= stats["p999Nanoseconds"] <= stats["slowestBlock"]["nanoseconds"]
+            assert stats["slowJoins"] <= stats["parallelBatches"]
+        for flag, value in [("--reserve-us", "1000001"), ("--min-frames", "0"), ("--bad", "1")]:
+            assert subprocess.run([cli, "profile-project", one, flag, value], capture_output=True).returncode != 0
         for invalid in ("0", "65", "4294967298", "no"):
             bad = subprocess.run([cli, "profile-project", one, "--threads", invalid], capture_output=True)
             assert bad.returncode != 0

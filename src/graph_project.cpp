@@ -5,6 +5,7 @@
 #include <cell/json.hpp>
 #include <cell/realtime.hpp>
 #include <cell/uuid.hpp>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cfenv>
@@ -476,10 +477,32 @@ private:
     std::fenv_t caller_{};
 };
 
+// Fixed memory regardless of project length. Keep the six highest bits of
+// each integral nanosecond duration (at most 1/32 relative bin width).
+struct BlockTimes {
+    std::array<std::uint64_t, 60 * 32> counts{};
+    void add(double nanoseconds) noexcept {
+        const auto ns = static_cast<std::uint64_t>(std::ceil(nanoseconds));
+        const auto shift = std::max(6u, static_cast<unsigned>(std::bit_width(ns))) - 6;
+        ++counts[shift * 32 + (ns >> shift)];
+    }
+    double upperBound(std::uint64_t rank, double peak) const noexcept {
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            if (rank <= counts[i]) {
+                const auto shift = i < 64 ? 0 : i / 32 - 1;
+                return std::min(peak, std::ldexp(double(i - 32 * shift + 1), int(shift)) - 1);
+            }
+            rank -= counts[i];
+        }
+        return peak;
+    }
+};
+
 template<bool Measure = false, class Sink>
 RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
                   const audio::FileWorkCheck& check, Sink sink,
-                  std::uint32_t blockFrames = renderBlockFrames, std::shared_ptr<RenderPool> pool = {}) {
+                  std::uint32_t blockFrames = renderBlockFrames, std::shared_ptr<RenderPool> pool = {},
+                  std::optional<std::chrono::microseconds> reserve = {}) {
     const OfflineFloatEnvironment floatEnvironment;
     const ScopedNoDenormals noDenormals;
     const ProcessSpec spec{info.sampleRate, blockFrames, info.channels};
@@ -499,8 +522,11 @@ RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& inf
         }
         if constexpr (Measure) {
             using Clock = std::chrono::steady_clock;
+            const auto budget = std::chrono::duration<double>(double(count) / spec.sampleRate);
+            const auto allowance = reserve ? std::chrono::duration_cast<Clock::duration>(
+                std::max(std::chrono::duration<double>::zero(), budget - std::chrono::duration<double>(*reserve))) : Clock::duration::zero();
             const auto start = Clock::now();
-            const bool processed = player.process(block);
+            const bool processed = player.process(block, {}, reserve ? start + allowance : DispatchCutoff::max());
             const auto end = Clock::now();
             require(processed, "Graph player rejected its render block");
             sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count());
@@ -604,6 +630,14 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
 
 RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                              const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool) {
+    return profileProject(project, blockFrames, check, std::move(pool), {});
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
+                             std::optional<std::chrono::microseconds> reserve) {
+    require(!reserve || reserve->count() >= 0, "Negative dispatch reserve");
+    BlockTimes timings;
     require(blockFrames > 0 && blockFrames <= (1u << 20),
             "Profile block size must be in [1, 1048576]");
     const auto& info = sourceInfo(project);
@@ -620,6 +654,7 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     result.scheduling = renderBlocks<true>(project, info, result.frames, check,
         [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds) {
             const auto budget = frames * nanosecondsPerFrame;
+            timings.add(nanoseconds);
             ++result.blocks;
             if (nanoseconds > budget)
                 ++result.overBudgetBlocks;
@@ -627,7 +662,13 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
             result.peakBudgetPercent = std::max(result.peakBudgetPercent, 100 * nanoseconds / budget);
             if (!result.slowestBlock || nanoseconds > result.slowestBlock->nanoseconds)
                 result.slowestBlock = RenderBlockTiming{firstFrame, frames, nanoseconds};
-        }, blockFrames, std::move(pool));
+        }, blockFrames, std::move(pool), reserve);
+
+    if (result.slowestBlock) {
+        const auto peak = result.slowestBlock->nanoseconds;
+        result.p99Nanoseconds = timings.upperBound(result.blocks - result.blocks / 100, peak);
+        result.p999Nanoseconds = timings.upperBound(result.blocks - result.blocks / 1000, peak);
+    }
 
     if (result.frames)
         result.averageBudgetPercent = 100 * result.processingNanoseconds /

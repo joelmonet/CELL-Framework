@@ -56,7 +56,8 @@ void check(bool ok, const char* reason) {
 }
 
 template<class Renderer>
-void parity(Renderer& serial, Renderer& parallel, unsigned blocks) {
+void parity(Renderer& serial, Renderer& parallel, unsigned blocks,
+            DispatchCutoff cutoff = DispatchCutoff::max()) {
     AudioBuffer<float> x(4, 520), y(4, 520);
     Transport host;
     host.playing = host.beatPositionValid = true;
@@ -72,7 +73,7 @@ void parity(Renderer& serial, Renderer& parallel, unsigned blocks) {
         check(serial.process(x.block().slice(3, count), host), "serial render");
         cell_test::allocations = cell_test::deletions = 0;
         cell_test::audio = true;
-        const bool ok = parallel.process(y.block().slice(3, count), host);
+        const bool ok = parallel.process(y.block().slice(3, count), host, cutoff);
         cell_test::audio = false;
         check(ok && !cell_test::allocations && !cell_test::deletions, "caller heap activity or failed render");
         for (unsigned c = 0; c < 4; ++c)
@@ -96,7 +97,14 @@ void test() {
     std::cout << "batches=" << stats.parallelBatches << " workerNodes=" << stats.workerNodes << '\n';
     a.reset(); b.reset();
     check(!b.renderStats().parallelBatches, "reset retained stats");
-    parity(a, b, 24);
+    parity(a, b, 8, DispatchCutoff::min());
+    const auto late = b.renderStats();
+    check(late.parallelBatches == 0 && late.deadlineFallbacks == 12 &&
+          !late.workerNodes && !late.slowJoins, "expired cutoff dispatched work");
+    parity(a, b, 16, std::chrono::steady_clock::now() + std::chrono::minutes(1));
+    check(b.renderStats().parallelBatches == 20 && b.renderStats().deadlineFallbacks == 12,
+          "eligible work did not resume");
+    check(!pool->elevatedWorkers(), "normal pool requested audio priority");
     Player c(doc, spec, std::make_shared<RenderPool>(1));
     Player d(doc, spec, std::make_shared<RenderPool>(2, 513));
     parity(c, d, 8);
@@ -118,11 +126,20 @@ void test() {
         "nodes":[{"id":"g","type":"gain","gainDb":-3}],
         "connections":[{"from":"input","to":"g"},{"from":"g","to":"output"}],"automation":[]})");
     check(s.replace(gain) && t.replace(gain), "swap to serial");
-    parity(s, t, 8);
+    parity(s, t, 8, DispatchCutoff::min());
     s.reclaim(); t.reclaim();
     check(s.undo() && t.undo(), "undo");
-    parity(s, t, 12);
+    parity(s, t, 12, DispatchCutoff::min());
     check(s.nextSample() == t.nextSample(), "live clock drift");
+
+    // Cheap nodes at the ends of declaration order must not affect DSP
+    // ordering when the expensive branch is dispatched first.
+    auto uneven = std::string(routed);
+    constexpr std::string_view factor = R"("oversampling":4)";
+    uneven.replace(uneven.find(factor), factor.size(), R"("oversampling":1)");
+    const auto mixed = Document::parse(uneven);
+    Player uniform(mixed, spec), reordered(mixed, spec, pool);
+    parity(uniform, reordered, 48);
 
     // Two audio owners, distinct players, one bounded pool.
     std::atomic<bool> passed{true};

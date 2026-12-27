@@ -371,13 +371,16 @@ They share read-only host input, oscillator and listener curves. The existing
 64 MiB graph scratch budget includes concurrent control curves. The output
 sum and every intermediate sum retain the serial order. Simple chains, short
 segments and non-nearest caller rounding run serially. The processing owner
-takes one node of each parallel batch and then any unclaimed nodes. Helpers
-park while idle. Each barrier finishes before the next level or automation event.
+takes the most expensive estimated node first. Other nodes are claimed in
+descending estimated cost. Preparation uses node kind, oversampling, route
+count and modulation count as heuristics. No timing probes run per node.
+Helpers park while idle. Each barrier finishes before the next level or
+automation event.
 
-Use this for offline rendering first. The pool uses ordinary OS threads and
-atomic wakeups. A descheduled helper holding a node delays the whole block,
-and the caller can yield while waiting. There is no hard real-time deadline
-guarantee. In a plug-in, account for the DAW's own track scheduling before
+Use this for offline rendering first. A descheduled helper holding a node
+can delay the block. After a short spin the caller can block on an atomic
+wait (sleep briefly on standard libraries without atomic wait) to let that
+worker run. There is no hard real-time deadline guarantee. In a plug-in, account for the DAW's own track scheduling before
 enabling extra threads. Profile the target machine at its actual buffer size.
 For cheap graphs or strict callback deadlines, keep the serial default.
 
@@ -396,6 +399,56 @@ until reset. The benchmark compares byte-identical WAVE output for one, two
 and four threads and prints three wall-time runs per configuration. Review
 over-budget block counts alongside median processing time.
 
+### Recording and host scheduling
+
+The existing two-argument pool constructor leaves helper scheduling to the
+operating system. When the host owns its audio scheduling policy it can opt
+in to a native scheduling request. Create the pool off audio, before starting
+playback. Registration completes before construction returns.
+
+```cpp
+using namespace std::chrono_literals;
+auto pool = std::make_shared<cell::graph::RenderPool>(
+    2, 256, cell::graph::WorkerPriority::audio);
+const auto elevated = pool->elevatedWorkers(); // inspect on the control thread
+cell::graph::LiveSession session(document, spec, 128, pool);
+
+// Inside the callback, using an absolute steady_clock deadline from the host.
+// Choose a margin using device measurements. 150 us is illustrative.
+const auto cutoff = hostDeadline - 150us;
+const bool accepted = session.process(block, transport, cutoff);
+```
+
+Windows requests MMCSS Pro Audio, macOS requests user-interactive QoS when
+the target SDK exposes it, and Linux requests the lowest round-robin real-time
+priority on the helper thread. The macOS request does not join an audio workgroup.
+An unsupported or denied request leaves the helper at its existing priority.
+The reported count covers successful requests only. The pool never elevates
+the caller or changes system-wide scheduling policy. Keep OS priority requests
+off in plug-ins unless the host supports that arrangement.
+
+The third process argument is the last time to **start** a parallel batch.
+It applies to both Player and LiveSession, across event splits and both sides
+of a graph transition. On reaching the cutoff, remaining levels run on the
+caller. The scheduler always finishes work already claimed. It cannot recover
+time lost in an earlier level or guarantee completion by the buffer deadline.
+The return value still means the block was accepted. The original overloads
+skip the clock check.
+
+```sh
+build-graph/cell_graph_demo profile-project song.cellgraph --threads 2 --min-frames 64 --reserve-us 150 --audio-priority 64 128 256 512
+python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo --uneven --baseline previous/cell_graph_demo
+```
+
+Set profile options before the block sizes. A reserve of 0–1,000,000 microseconds
+simulates a cutoff relative to each block's own audio budget. Omit the option
+to disable it. A reserve at least as large as the budget makes the cutoff
+immediate. The report includes requested and granted scheduling policy,
+`deadlineFallbacks` for levels kept local by the cutoff and `slowJoins` for
+batches that exceeded the spin budget. Neither counter indicates an underrun.
+The benchmark checks identical audio for every build and thread count before
+timing, and interleaves the optional previous build with the current one.
+
 ### Profile DSP by block size
 
 ```sh
@@ -405,7 +458,11 @@ build-graph/cell_graph_demo profile-project song.cellgraph 64 128 512
 With no block sizes supplied, the profiler runs at 512 frames. It makes one
 pass through the project for each size and emits a JSON report with total DSP
 time, slowest block location, average and peak percentages of the audio time
-budget, and the count of blocks above budget. The budget for each block is
+budget, and the count of blocks above budget. The p99 and p99.9 timings
+are nearest-rank upper estimates in nanoseconds from a fixed-size histogram
+with 32 bins per power of two above 64 ns. Bins round up by less than 3.125%
+plus nanosecond quantization, capped at the measured peak. Fewer than 1,000
+blocks make p99.9 equal the peak. The budget for each block is
 its actual frame count divided by the sample rate. Partial final blocks and
 the declared latency flush are included. Supported block sizes range from
 1 to 1,048,576 frames, subject to the graph's prepared-storage limit.
