@@ -417,7 +417,7 @@ The unit of measurement is a whole dependency level within one automation
 segment. This includes the actual cost of waking and joining workers. Each
 player prepares a bounded history per level and per power-of-two size range
 during construction. For example, 257 through 512 frames share one history.
-Each eligible render uses two steady-clock reads and constant-size arithmetic
+Each measured level uses two steady-clock reads and bounded arithmetic
 on the caller. Nodes are never executed twice. Fixed scheduling without a
 cutoff still needs no clock reads. No timings enter the project file.
 
@@ -428,28 +428,49 @@ cutoff still needs no clock reads. No timings enter the project file.
   4 and 5. With three nodes the same pool tries at most 1, 2 and 3. The pool
   creates its helpers once. For a smaller team, each helper must claim an
   admission ticket before taking nodes from a shared queue. A late wakeup
-  cannot bypass the limit. The caller can also claim remaining work.
-* Collect three serial samples and allow at least 20 microseconds of estimated
+  cannot bypass the limit. The caller can also claim remaining work. When jobs
+  outnumber threads, each helper reports completion once for its entire share.
+* Collect serial samples and allow at least 20 microseconds of estimated
   serial work per participant before trying a width. For example, a level
   estimated at 65 microseconds can try two threads, or three if the limit is
   three. It cannot try four. The estimate uses the current segment length.
-* Measure three real renders per eligible width. Compare rolling medians of
-  the last three costs per frame. Starting at one thread, consider successively
+* Use the median of the last three measured costs per frame per width.
+  At 512 frames or more, if both initial costs represent at least 200 microseconds
+  each at the current segment size and the larger is at most 1.25 times the
+  smaller, their average is sufficient to start. A third sample replaces this
+  provisional estimate with the median. Disagreeing samples still require three
+  observations before trusting that width.
+* When the latest serial measurement and three-sample median are both below
+  20 microseconds, keep up to 15 more segments local without timing them.
+  Recheck on the next segment, or sooner if the last measured rate predicts
+  at least 20 microseconds at a larger size. A supplied cutoff is still checked.
+  This trades a bounded delay in noticing more expensive DSP for fewer clock reads.
+* Starting at one thread, consider successively
   wider teams. Moving above the previous preference requires over 15% less
   time than the best smaller candidate so far. Keeping a width at or below
   that preference requires over 5%. Ties favor fewer threads.
 * After 32 consecutive uses of the preferred width, rotate through eligible
   alternatives one at a time. When the time left before a supplied cutoff is
   no greater than the estimated serial cost, skip trials and select the lowest
-  measured median among eligible widths with three samples. Without a trained
+  measured estimate among calibrated widths. Without a trained
   parallel option this stays serial. Warm up with some headroom if needed.
 * Reset clears history and counters. New players learn independently even
   when they share a pool. A one-thread pool cannot dispatch or collect trials.
 
+For segments of at least 512 frames with three or more participating threads,
+a dominant oversampled saturator can run as two jobs over disjoint channel
+ranges. This requires at least two channels, 4x oversampling or higher, one
+undelayed input, no modulation and at least 1.5 times the estimated cost of
+the next node. Each channel retains its own filter history. Mixing and events
+still wait for the entire level. This optimization does not apply to serial
+or fixed scheduling. The caller always owns the first channel
+range. A helper processing the second range counts as one job in `workerNodes`.
+
 In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
 `adaptiveSwitches` counts changes in preference. `parallelBatches` includes
-trial submissions. The JSON object `widthBatches` lists counts keyed by
+trial submissions. `skippedMeasurements` counts untimed local decisions and
+`splitBatches` counts successful batches with channel splitting. The JSON object `widthBatches` lists counts keyed by
 requested total threads. For example, `{"1":8,"2":29,"4":3}` reports eight
 local and 32 parallel decisions. The C++ equivalent is
 `renderStats().widthBatches[width]`. A helper may wake too late to claim work.
@@ -470,6 +491,8 @@ order and checks WAVE hashes across modes and thread counts before profiling.
 Omit `--uneven` for equal-cost branches or use `--cheap` for gain-only branches.
 Use `--previous-adaptive path/to/older/cell_graph_demo` to compare two
 adaptive implementations. The older executable must support `--adaptive`.
+Add `--large --trials 5` to compare 256, 512, 1024 and 2048 frames over
+five interleaved passes. The default remains three passes at 64 through 512.
 The benchmark's optional `--min-frames` changes the profiler threshold only.
 Each profile starts with cold history. Compare budget misses and individual
 trials alongside median DSP totals.

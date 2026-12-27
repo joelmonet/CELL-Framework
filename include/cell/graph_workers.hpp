@@ -19,6 +19,8 @@ namespace detail {
 // Observe only completed, uncontended choices. No worker accesses this state.
 class LevelTiming {
 public:
+    // Skip both clock reads for a bounded stretch of clearly cheap work.
+    bool skipMeasurement(std::uint32_t frames) noexcept;
     // Width includes the caller. limit is constant for this dependency level.
     unsigned select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept;
     // True when the preferred mode changed.
@@ -29,10 +31,11 @@ private:
         unsigned count{}, width{};
         void push(double cost) noexcept;
         double median() const noexcept;
+        bool ready(std::uint32_t frames) const noexcept;
     };
     // Powers of two with the final slot clamped to the exact level limit.
     History costs_[7]{};
-    unsigned preferred_{}, consecutive_{}, probe_{};
+    unsigned preferred_{}, consecutive_{}, probe_{}, skip_{};
 };
 } // namespace detail
 
@@ -44,6 +47,7 @@ struct RenderStats {
     std::uint64_t slowJoins{};
     std::uint64_t adaptiveSerial{};
     std::uint64_t adaptiveSwitches{};
+    std::uint64_t skippedMeasurements{}, splitBatches{};
     // Successful adaptive decisions by requested total width (1 = caller only).
     std::array<std::uint64_t, 65> widthBatches{};
 };

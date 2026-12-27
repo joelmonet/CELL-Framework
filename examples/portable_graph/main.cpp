@@ -262,6 +262,8 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"adaptive", Value(policy == cell::graph::SchedulingPolicy::adaptive)},
             {"adaptiveSerial", Value(result.scheduling.adaptiveSerial)},
             {"widthBatches", Value(std::move(widths))},
+            {"skippedMeasurements", Value(result.scheduling.skippedMeasurements)},
+            {"splitBatches", Value(result.scheduling.splitBatches)},
             {"adaptiveSwitches", Value(result.scheduling.adaptiveSwitches)},
             {"p99Nanoseconds", Value(result.p99Nanoseconds)},
             {"p999Nanoseconds", Value(result.p999Nanoseconds)},

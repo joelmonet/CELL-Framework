@@ -236,6 +236,7 @@ private:
         float gainDb{};
         std::vector<Document::ModulationRoute> modulation{};
         std::size_t controlOffset{};
+        bool splitChannels{};
     };
     struct Event {
         std::uint64_t sample;
@@ -250,6 +251,8 @@ private:
     static void processNode(Node&, AudioBlock<float>, std::span<const float> yaw = {},
                             std::span<const float> azimuth = {}, std::span<const float> distance = {},
                             std::span<float> modulation = {}) noexcept;
+    static void saturateChannels(Node&, AudioBlock<float> output, AudioBlock<float> input,
+                                 unsigned first, unsigned end, std::span<const float> modulation) noexcept;
     void processSegment(AudioBlock<float>, std::uint64_t sample, const Transport* host,
                         DispatchCutoff) noexcept;
     static void appendKeyframe(std::vector<SpatialKeyframe>&, std::uint64_t sample, float value, bool angular);

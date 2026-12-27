@@ -12,7 +12,8 @@ import wave
 
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
-              previous_adaptive=None):
+              previous_adaptive=None, large=False, trials=3):
+    sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
     graph = dict(schema='cell.graph.v2', sampleRate=48000, nodes=[], connections=[], automation=[])
@@ -49,22 +50,26 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
     if len(digests) != 1:
         raise RuntimeError('Different rendered WAVE files')
     runs = []
-    for round_index, order in enumerate(((1, 2, 4), (4, 1, 2), (2, 4, 1))):
+    orders = ((1, 2, 4), (4, 1, 2), (2, 4, 1))
+    for round_index in range(trials):
+        order = orders[round_index % len(orders)]
         for pos, n in enumerate(order):
             # Rotate the execution order to reduce thermal and load bias.
             for build in (list(builds) if (round_index + pos) % 2 else list(reversed(builds))):
                 args = [builds[build], 'profile-project', 'test.cellgraph', *options(build, n),
-                        *profile_options, '64', '128', '256', '512']
+                        *profile_options, *map(str, sizes)]
                 output = subprocess.check_output(args, cwd=root)
                 runs.extend(dict(r, build=build, trial=round_index) for r in json.loads(output)['runs'])
     summary = []
     for build in builds:
-        for size in (64, 128, 256, 512):
+        for size in sizes:
             for threads in (1, 2, 4):
                 group = [r for r in runs if r['build'] == build and r['threads'] == threads and r['blockFrames'] == size]
                 ms = statistics.median(r['processingNanoseconds'] for r in group) / 1e6
                 if threads == 1:
                     serial = ms
+                if len(group) != trials:
+                    raise RuntimeError("Incomplete profile report")
                 widths = {}
                 for r in group:
                     if "widthBatches" not in r or not r["adaptive"]:
@@ -79,6 +84,9 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                 summary.append(dict(widthBatches=widths, build=build, threads=threads, frames=size, medianMs=round(ms, 3),
                                     speedup=round(serial/ms, 3), overBudget=sum(r['overBudgetBlocks'] for r in group),
                                     blocks=sum(r['blocks'] for r in group),
+                                    skippedMeasurements=sum(r.get("skippedMeasurements", 0) for r in group),
+                                    splitBatches=sum(r.get("splitBatches", 0) for r in group),
+                                    slowJoins=sum(r.get("slowJoins", 0) for r in group),
                                     adaptiveSerial=sum(r.get("adaptiveSerial", 0) for r in group),
                                     adaptiveSwitches=sum(r.get("adaptiveSwitches", 0) for r in group),
                                     workerNodes=sum(r['workerNodes'] for r in group)))
@@ -97,8 +105,12 @@ if __name__ == '__main__':
     baseline.add_argument('--baseline', type=Path, help='compare an earlier multicore cell_graph_demo build')
     parser.add_argument('--adaptive', action='store_true', help='also compare adaptive against fixed scheduling')
     parser.add_argument('--min-frames', type=int, help='override the profiler dispatch threshold')
+    parser.add_argument('--large', action='store_true', help='profile 256, 512, 1024 and 2048 frames')
+    parser.add_argument('--trials', type=int, default=3, help='number of passes per configuration')
     args = parser.parse_args()
+    if args.trials < 1:
+        parser.error("--trials must be positive")
     with tempfile.TemporaryDirectory() as directory:
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
-                  args.previous_adaptive and args.previous_adaptive.resolve())
+                  args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials)

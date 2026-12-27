@@ -832,6 +832,20 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
                 firstSizeClass_ = std::bit_width(pool_->minimumFrames() - 1u);
                 timingStride_ = std::bit_width(spec.maxFrames - 1u) - firstSizeClass_ + 1;
                 timings_.resize(levels_.size() * timingStride_);
+                // Only split a dominant branch with independent channel state.
+                // Delayed routes, sums and modulation need their normal owner.
+                if (spec.channels >= 2 && spec.maxFrames >= 512 && pool_->threads() >= 3) {
+                    for (const auto& level : levels_) {
+                        if (level.size() < 3) continue;
+                        const auto first = level.front();
+                        const auto& n = document.nodes_[first];
+                        const auto& routes = routing_[first];
+                        nodes_[first].splitChannels = n.kind == Document::Kind::saturator &&
+                            n.oversampling >= 4 && nodes_[first].modulation.empty() &&
+                            routes.size() == 1 && !routes[0].delay &&
+                            cost(first) * 2 >= cost(level[1]) * 3;
+                    }
+                }
             }
         }
         // Each control curve needs one span. Reuse its space across barriers.
@@ -1068,19 +1082,7 @@ void Player::processNode(Node& node, AudioBlock<float> block, std::span<const fl
         // held across its oversampled subframes and reused for every channel.
         for (auto& offset : modulation)
             offset = dbToGain(std::clamp(node.gainDb + offset, 0.f, 36.f));
-        std::visit([&](auto& states) {
-            for (unsigned c = 0; c < block.channelCount; ++c) {
-                auto* samples = block.channel(c);
-                for (unsigned i = 0; i < block.frames; ++i) {
-                    const auto drive = double(modulation.empty() ? node.gain : modulation[i]);
-                    const auto saturate = [drive](double input) noexcept { return std::tanh(input * drive); };
-                    if constexpr (std::is_same_v<std::decay_t<decltype(states)>, std::monostate>)
-                        samples[i] = static_cast<float>(saturate(samples[i]));
-                    else
-                        samples[i] = static_cast<float>(states[c].process(samples[i], saturate));
-                }
-            }
-        }, node.oversampling);
+        saturateChannels(node, block, block, 0, block.channelCount, modulation);
     } else {
         for (unsigned c = 0; c < block.channelCount; ++c) {
             auto* samples = block.channel(c);
@@ -1088,6 +1090,24 @@ void Player::processNode(Node& node, AudioBlock<float> block, std::span<const fl
                 samples[i] = node.channels[c].process(samples[i]);
         }
     }
+}
+
+void Player::saturateChannels(Node& node, AudioBlock<float> block, AudioBlock<float> input,
+                              unsigned first, unsigned end, std::span<const float> modulation) noexcept {
+    std::visit([&](auto& states) {
+        for (unsigned c = first; c < end; ++c) {
+            auto* samples = block.channel(c);
+            const auto* source = input.channel(c);
+            for (unsigned i = 0; i < block.frames; ++i) {
+                const auto drive = double(modulation.empty() ? node.gain : modulation[i]);
+                const auto saturate = [drive](double input) noexcept { return std::tanh(input * drive); };
+                if constexpr (std::is_same_v<std::decay_t<decltype(states)>, std::monostate>)
+                    samples[i] = static_cast<float>(saturate(source[i]));
+                else
+                    samples[i] = static_cast<float>(states[c].process(source[i], saturate));
+            }
+        }
+    }, node.oversampling);
 }
 
 void Player::FixedDelay::prepare(unsigned channels, std::uint32_t delay) {
@@ -1292,6 +1312,7 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             AudioBlock<float> block;
             std::uint64_t sample;
             const std::vector<std::size_t>& level;
+            bool split{};
         };
         for (std::size_t l = 0; l < levels_.size(); ++l) {
             const auto& level = levels_[l];
@@ -1299,18 +1320,38 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             const auto task = [](void* context, unsigned index) noexcept {
                 auto& b = *static_cast<Batch*>(context);
                 // Zero belongs to the caller. Other claims count down from N-1.
+                // The additional job is the second half of the first node.
+                // All other job indices keep their original mapping.
+                if (b.split && (!index || index == b.level.size())) {
+                    const auto node = b.level.front();
+                    const auto src = b.player.routing_[node].front().source;
+                    const auto input = src ? b.player.nodeAudio_[src - 1].block() : b.block;
+                    const auto output = b.player.nodeAudio_[node].block().slice(0, b.block.frames);
+                    const auto mid = (b.block.channelCount + 1) / 2;
+                    saturateChannels(b.player.nodes_[node], output, input, index ? mid : 0,
+                                     index ? b.block.channelCount : mid, {});
+                    return;
+                }
                 const auto slot = index ? b.level.size() - index : 0;
                 b.player.processRoutedNode(b.level[slot], b.block, b.sample);
             };
             if (level.size() > 1) {
                 using Clock = std::chrono::steady_clock;
-                const auto start = timingStride_ || cutoff != DispatchCutoff::max()
-                    ? Clock::now() : DispatchCutoff::min();
-                if (start >= cutoff) {
+                const bool timed = cutoff != DispatchCutoff::max();
+                const auto now = timed ? Clock::now() : DispatchCutoff::min();
+                if (now >= cutoff) {
                     ++stats_.deadlineFallbacks;
                 } else if (timingStride_) {
                     const auto sizeClass = std::bit_width(block.frames - 1u) - firstSizeClass_;
                     auto& timing = timings_[l * timingStride_ + sizeClass];
+                    if (timing.skipMeasurement(block.frames)) {
+                        ++stats_.skippedMeasurements;
+                        ++stats_.adaptiveSerial;
+                        ++stats_.widthBatches[1];
+                        for (auto i : level) processRoutedNode(i, block, sample);
+                        continue;
+                    }
+                    const auto start = timed ? now : Clock::now();
                     const auto limit = std::min(pool_->threads(), static_cast<unsigned>(level.size()));
                     const double headroom = cutoff == DispatchCutoff::max()
                         ? std::numeric_limits<double>::infinity()
@@ -1321,9 +1362,12 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                         ++stats_.adaptiveSerial;
                         for (auto i : level) processRoutedNode(i, block, sample);
                     }
-                    if (!dispatch || pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_, width)) {
+                    batch.split = width >= 3 && block.frames >= 512 && nodes_[level.front()].splitChannels;
+                    const auto jobs = static_cast<unsigned>(level.size()) + unsigned(batch.split);
+                    if (!dispatch || pool_->run(jobs, &batch, task, stats_, width)) {
                         const std::chrono::duration<double, std::nano> elapsed = Clock::now() - start;
                         ++stats_.widthBatches[width];
+                        if (batch.split) ++stats_.splitBatches;
                         if (timing.observe(width, block.frames, elapsed.count())) ++stats_.adaptiveSwitches;
                         continue;
                     }

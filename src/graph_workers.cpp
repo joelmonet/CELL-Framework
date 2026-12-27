@@ -71,11 +71,25 @@ void detail::LevelTiming::History::push(double cost) noexcept {
 }
 
 double detail::LevelTiming::History::median() const noexcept {
+    if (count == 2) return (b + c) * .5;
     return std::max(std::min(a, b), std::min(std::max(a, b), c));
 }
 
+bool detail::LevelTiming::History::ready(std::uint32_t frames) const noexcept {
+    // Long buffers yield few samples per second. Use an agreeing pair for
+    // expensive work until the third sample supplies the rolling median.
+    return count == 3 || (count == 2 && frames >= 512 &&
+        std::min(b, c) * frames >= 200000. && std::max(b, c) <= 1.25 * std::min(b, c));
+}
+
+bool detail::LevelTiming::skipMeasurement(std::uint32_t frames) noexcept {
+    if (!skip_ || costs_[0].c * frames >= 20000.) return false;
+    --skip_;
+    return true;
+}
+
 unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept {
-    if (limit < 2 || costs_[0].count < 3) return 1;
+    if (limit < 2 || !costs_[0].ready(frames)) return 1;
     const auto serialNs = costs_[0].median() * frames;
     // Require at least 20 us of estimated serial work per participant.
     unsigned last = 0;
@@ -88,11 +102,11 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
         // the fastest measured path, even for a gain below the usual margin.
         unsigned best = 0;
         for (unsigned i = 1; i <= last; ++i)
-            if (costs_[i].count == 3 && costs_[i].median() < costs_[best].median()) best = i;
+            if (costs_[i].ready(frames) && costs_[i].median() < costs_[best].median()) best = i;
         return width(best);
     }
     for (unsigned i = 1; i <= last; ++i)
-        if (costs_[i].count < 3) return width(i);
+        if (!costs_[i].ready(frames)) return width(i);
     const auto current = std::min(preferred_, last);
     if (consecutive_ < 32) return width(current);
     // Rotate through the other measured widths, including the serial path.
@@ -104,15 +118,18 @@ bool detail::LevelTiming::observe(unsigned width, std::uint32_t frames, double n
     if (!frames || !width || width > 64) return false;
     const unsigned index = std::bit_width(width - 1u);
     auto& sample = costs_[index];
-    const bool refresh = sample.count == 3 && consecutive_ >= 32 && index != preferred_;
+    const bool refresh = sample.ready(frames) && consecutive_ >= 32 && index != preferred_;
     sample.width = width;
     sample.push(ns / frames);
-    if (costs_[0].count < 3) return false;
+    if (width == 1) {
+        skip_ = sample.count == 3 && ns < 20000. && sample.median() * frames < 20000. ? 15 : 0;
+    }
+    if (!costs_[0].ready(frames)) return false;
     // Among stable estimates, favor smaller teams. Expanding needs a 15%
     // gain. Retaining an already larger team needs only a 5% gain.
     unsigned next = 0;
     for (unsigned i = 1; i < 7; ++i) {
-        if (costs_[i].count < 3 || costs_[0].median() * frames < 20000. * costs_[i].width) break;
+        if (!costs_[i].ready(frames) || costs_[0].median() * frames < 20000. * costs_[i].width) break;
         const double margin = i <= preferred_ ? 0.95 : 0.85;
         if (costs_[i].median() < costs_[next].median() * margin) next = i;
     }
@@ -129,10 +146,10 @@ struct RenderPool::State {
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
     std::atomic<unsigned> available{0};
     std::atomic<unsigned> remaining{0};
-    // For a reduced team, available counts admission tickets. Only ticket
-    // holders and the caller drain jobs. This also bounds late wakeups.
-    std::atomic<unsigned> jobs{0};
-    bool reduced{};
+    // A team smaller than the batch takes one ticket per helper. Isolate
+    // the hot claim counter from the read-only task and completion counter.
+    alignas(64) std::atomic<unsigned> nextJob{0};
+    alignas(64) unsigned jobCount{};
     std::atomic<unsigned> started{0}, elevated{0};
     Task task{};
     void* context{};
@@ -148,13 +165,11 @@ struct RenderPool::State {
     }
     unsigned drain() noexcept {
         unsigned done = 0;
-        auto n = jobs.load(std::memory_order_relaxed);
-        while (n) {
-            if (jobs.compare_exchange_weak(n, n - 1, std::memory_order_relaxed)) {
-                task(context, n);
-                ++done;
-                --n;
-            }
+        for (;;) {
+            const auto slot = nextJob.fetch_add(1, std::memory_order_relaxed);
+            if (slot >= jobCount) break;
+            task(context, jobCount - slot);
+            ++done;
         }
         return done;
     }
@@ -176,7 +191,7 @@ struct RenderPool::State {
             const auto index = claim();
             if (index == stop) return;
             if (index) {
-                if (reduced) drain();
+                if (jobCount) drain();
                 else task(context, index);
                 const auto before = remaining.fetch_sub(1, std::memory_order_release);
 #if defined(__cpp_lib_atomic_wait)
@@ -233,15 +248,17 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
     }
     s.task = task;
     s.context = context;
-    s.reduced = width < threads_ && width < count;
-    const auto tickets = s.reduced ? width - 1 : count - 1;
-    if (s.reduced) s.jobs.store(count - 1, std::memory_order_relaxed);
+    // A helper reports completion once for its entire share, even when all
+    // pool threads participate. One job per thread needs no extra queue.
+    const auto tickets = std::min(width, count) - 1;
+    s.jobCount = width < count ? count : 0;
+    if (s.jobCount) s.nextJob.store(1, std::memory_order_relaxed);
     s.remaining.store(tickets, std::memory_order_relaxed);
     s.publish(tickets);
     // Reserve node zero for the caller, then take any work still available.
     task(context, 0);
     unsigned local = 0, withdrawn = 0;
-    if (s.reduced) {
+    if (s.jobCount) {
         local = s.drain();
         withdrawn = s.available.exchange(0, std::memory_order_relaxed);
     } else {

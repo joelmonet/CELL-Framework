@@ -86,7 +86,7 @@ void parity(Renderer& serial, Renderer& parallel, unsigned blocks,
 void testTiming() {
     // Synthetic costs make the policy deterministic even on a single core.
     cell::graph::detail::LevelTiming timing;
-    constexpr unsigned frames = 512;
+    constexpr unsigned frames = 256;
     constexpr double ample = 1e9;
     for (unsigned i = 0; i < 48; ++i) {
         check(timing.select(frames, 2, ample) == 1, "cheap work woke helpers");
@@ -94,7 +94,7 @@ void testTiming() {
     }
     for (unsigned i = 0; i < 2; ++i)
         timing.observe(1, frames, 100000);
-    check(timing.select(128, 2, ample) == 1, "ignored actual segment duration");
+    check(timing.select(64, 2, ample) == 1, "ignored actual segment duration");
     for (auto cost : {60000., 800000., 60000.}) {
         check(timing.select(frames, 2, ample) == 2, "missing parallel trial");
         timing.observe(2, frames, cost);
@@ -119,6 +119,26 @@ void testTiming() {
     }
     check(timing.select(frames, 2, ample) == 1, "stale serial estimate");
     check(timing.select(frames, 2, 1000) == 2, "unsafe serial probe near cutoff");
+
+    cell::graph::detail::LevelTiming fast, noisy, cheap;
+    for (unsigned width : {1u, 2u, 4u}) {
+        for (int i = 0; i < 2; ++i) {
+            check(fast.select(2048, 4, ample) == width, "long block calibration");
+            fast.observe(width, 2048, 1600000. / width);
+        }
+    }
+    check(fast.select(2048, 4, ample) == 4, "stable pairs ignored");
+    noisy.observe(1, 1024, 400000);
+    noisy.observe(1, 1024, 800000);
+    check(noisy.select(1024, 4, ample) == 1, "unreliable pair accepted");
+    noisy.observe(1, 1024, 410000);
+    check(noisy.select(1024, 4, ample) == 2, "median ignored");
+    for (int i = 0; i < 3; ++i) cheap.observe(1, 1024, 12000);
+    for (int i = 0; i < 15; ++i)
+        check(cheap.skipMeasurement(1024), "missing low-cost fast path");
+    check(!cheap.skipMeasurement(1024), "skipped periodic sample");
+    cheap.observe(1, 1024, 220000);
+    check(!cheap.skipMeasurement(1024), "failed to leave low-cost path");
 
     // All pool limits including odd sizes, with a clear speedup per step.
     for (unsigned limit = 2; limit <= 64; ++limit) {
@@ -258,6 +278,36 @@ void test() {
           r.widthBatches[2] + r.widthBatches[4] + r.widthBatches[5] == r.parallelBatches &&
           std::accumulate(r.widthBatches.begin(), r.widthBatches.end(), 0ull) == 48,
           "invalid five-thread histogram");
+
+    // A dominant unmodulated branch may split into two channel ranges.
+    // Compare with serial through long, offset, odd-channel blocks and tails.
+    auto dominant = wide;
+    dominant.replace(dominant.find(factor), factor.size(), R"("oversampling":16)");
+    const auto large = Document::parse(dominant + R"(],"connections":[)" + routes + R"(],"automation":[]})");
+    for (const auto channels : {2u, 3u}) {
+        ProcessSpec largeSpec{48000, 2048, channels};
+        Player baseline(large, largeSpec), tested(large, largeSpec, bigger);
+        AudioBuffer<float> left(channels, 2056), right(channels, 2056);
+        for (unsigned n = 0; n < 16; ++n) {
+            const unsigned frames = n < 12 ? 2048 : (n & 1) ? 512 : 127;
+            for (unsigned c = 0; c < channels; ++c)
+                for (unsigned f = 0; f < 2056; ++f)
+                    left.block().channel(c)[f] = right.block().channel(c)[f] =
+                        float(int((c * 7 + f + n) % 49) - 24) / 128;
+            check(baseline.process(left.block().slice(3, frames)), "serial large render");
+            cell_test::allocations = cell_test::deletions = 0;
+            cell_test::audio = true;
+            const bool ok = tested.process(right.block().slice(3, frames));
+            cell_test::audio = false;
+            check(ok && !cell_test::allocations && !cell_test::deletions, "large callback heap activity");
+            for (unsigned c = 0; c < channels; ++c)
+                check(!std::memcmp(left.block().channel(c), right.block().channel(c), 2056 * sizeof(float)),
+                      "split output or guards changed");
+        }
+        const auto counts = tested.renderStats();
+        check(counts.splitBatches == counts.widthBatches[4] + counts.widthBatches[5],
+              "split batch count changed");
+    }
 
     // Two audio owners, distinct players, one bounded pool.
     for (auto sharedPool : {pool, adaptive}) {
