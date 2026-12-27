@@ -27,6 +27,18 @@ def main(cli):
         assert comparison["matches"] and comparison["frames"] == render["frames"]
         assert comparison["tolerance"] == render["tolerance"]["maximumAbsolute"] == 1e-6
         assert comparison["maximumRmsTolerance"] == render["tolerance"]["maximumRms"] == 1e-7
+        serial = root / "serial.wav"
+        concurrent = root / "concurrent.wav"
+        subprocess.run([cli, "render-project", one, serial], check=True)
+        subprocess.run([cli, "render-project", one, concurrent, "--threads", "3"], check=True)
+        assert concurrent.read_bytes() == serial.read_bytes()
+        runs = report("profile-project", one, "--threads", 3, 128, 512)["runs"]
+        assert all(r["threads"] == 3 and r["busyFallbacks"] == 0 for r in runs)
+        assert runs[0]["parallelBatches"] == runs[0]["workerNodes"] == 0
+        assert runs[1]["parallelBatches"] > 0
+        for invalid in ("0", "65", "4294967298", "no"):
+            bad = subprocess.run([cli, "profile-project", one, "--threads", invalid], capture_output=True)
+            assert bad.returncode != 0
         receipt = root / "trusted.json"
         receipt.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         assert report("check-reference", one, "--manifest", receipt)["matches"]

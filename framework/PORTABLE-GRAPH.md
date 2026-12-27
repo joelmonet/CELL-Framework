@@ -340,6 +340,62 @@ one-project.cellgraph` with that system's build. The CLI needs no audio
 hardware. On Android, the matching native executable can run from
 `/data/local/tmp` over ADB.
 
+### Opt into multicore playback and rendering
+
+A DAW can create a shared pool while stopped and pass it to a player or a live
+session. Existing constructors keep the serial renderer. No pool is created by
+default. The project file, parameter IDs, latency and sample clock are unchanged.
+
+```cpp
+// A maximum of four threads includes the calling render thread.
+auto pool = std::make_shared<cell::graph::RenderPool>(4, 256);
+cell::graph::Player player(document, spec, pool);
+cell::graph::LiveSession live(document, spec, 128, pool);
+
+// Choose one renderer for the block. Read counters on the processing owner.
+const bool accepted = player.process(block, transport);
+const auto counts = player.renderStats();
+```
+
+The second pool argument is the minimum segment size in frames, default 256.
+It applies after automation splits. The example's 128 is the live edit fade
+length. Pools accept 1–64 total threads. Use one to force serial execution.
+Construct, retire and destroy players and pools off audio. Stop all processing
+before destroying a session. One thread owns each player's process and reset
+calls. Distinct players may share a pool. A busy pool makes a competing batch
+run locally. Replacements and crossfades reuse the session pool.
+
+Preparation groups routed nodes by dependency depth. A node reads only finished
+upstream audio. Parallel nodes have disjoint output, delay and control scratch.
+They share read-only host input, oscillator and listener curves. The existing
+64 MiB graph scratch budget includes concurrent control curves. The output
+sum and every intermediate sum retain the serial order. Simple chains, short
+segments and non-nearest caller rounding run serially. The processing owner
+takes one node of each parallel batch and then any unclaimed nodes. Helpers
+park while idle. Each barrier finishes before the next level or automation event.
+
+Use this for offline rendering first. The pool uses ordinary OS threads and
+atomic wakeups. A descheduled helper holding a node delays the whole block,
+and the caller can yield while waiting. There is no hard real-time deadline
+guarantee. In a plug-in, account for the DAW's own track scheduling before
+enabling extra threads. Profile the target machine at its actual buffer size.
+For cheap graphs or strict callback deadlines, keep the serial default.
+
+```sh
+build-graph/cell_graph_demo render-project song.cellgraph mix.wav --threads 2
+build-graph/cell_graph_demo profile-project song.cellgraph --threads 2 128 256 512
+python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo
+```
+
+The C++ project APIs accept the pool as the fourth argument after the file
+work check, for example `profileProject(project, 512, {}, pool)`. The profile
+reports the thread budget, `parallelBatches` submitted, `workerNodes` actually
+completed by helpers and `busyFallbacks` run locally due to contention. A
+submitted batch can finish entirely on the caller. Player counters accumulate
+until reset. The benchmark compares byte-identical WAVE output for one, two
+and four threads and prints three wall-time runs per configuration. Review
+over-budget block counts alongside median processing time.
+
 ### Profile DSP by block size
 
 ```sh

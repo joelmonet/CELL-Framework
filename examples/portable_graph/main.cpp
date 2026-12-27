@@ -142,8 +142,16 @@ void automate(int argc, char** argv) {
 }
 
 
-void render(const cell::graph::Project& project, const char* destination) {
-    cell::graph::renderProject(project, cell::File(destination));
+std::shared_ptr<cell::graph::RenderPool> renderPool(int argc, char** argv, int at) {
+    if (at == argc || std::string_view(argv[at]) != "--threads") return {};
+    const auto count = at + 1 < argc ? sampleArgument(argv[at + 1]) : 0;
+    if (count < 1 || count > 64) throw std::invalid_argument("Expected --threads 1..64");
+    return std::make_shared<cell::graph::RenderPool>(static_cast<unsigned>(count));
+}
+
+void render(const cell::graph::Project& project, const char* destination,
+            std::shared_ptr<cell::graph::RenderPool> pool = {}) {
+    cell::graph::renderProject(project, cell::File(destination), {}, std::move(pool));
     const auto& info = project.source->info();
     std::cout << "Rendered " << info.frames + project.graph.renderFlushFrames() << " frames at "
               << info.sampleRate << " Hz\n";
@@ -186,7 +194,8 @@ int checkRender(const cell::graph::Project& project, std::unique_ptr<cell::Input
 void profile(const cell::graph::Project& project, int argc, char** argv) {
     using cell::json::Value;
     std::vector<std::uint32_t> sizes;
-    for (int i = 3; i < argc; ++i) {
+    const auto pool = renderPool(argc, argv, 3);
+    for (int i = pool ? 5 : 3; i < argc; ++i) {
         const auto frames = sampleArgument(argv[i]);
         if (frames == 0 || frames > static_cast<unsigned>(std::numeric_limits<int>::max()))
             throw std::invalid_argument("Profile block size must be a positive frame count");
@@ -197,7 +206,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
 
     Value::Array runs;
     for (const auto frames : sizes) {
-        const auto result = cell::graph::profileProject(project, frames);
+        const auto result = cell::graph::profileProject(project, frames, {}, pool);
         Value slowest;
         if (result.slowestBlock) {
             const auto& block = *result.slowestBlock;
@@ -209,6 +218,10 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"sampleRate", Value(result.sampleRate)}, {"latencyFrames", Value(result.latencyFrames)},
             {"tailFrames", Value(result.tailFrames)},
             {"blockFrames", Value(result.blockFrames)}, {"blocks", Value(result.blocks)},
+            {"threads", Value(result.threads)},
+            {"parallelBatches", Value(result.scheduling.parallelBatches)},
+            {"workerNodes", Value(result.scheduling.workerNodes)},
+            {"busyFallbacks", Value(result.scheduling.busyFallbacks)},
             {"overBudgetBlocks", Value(result.overBudgetBlocks)},
             {"processingNanoseconds", Value(result.processingNanoseconds)},
             {"averageBudgetPercent", Value(result.averageBudgetPercent)},
@@ -333,8 +346,8 @@ int main(int argc, char** argv) {
             graph::extractProjectWave(File(argv[2]), File(argv[3]));
             return 0;
         }
-        if (mode == "render-project" && argc == 4) {
-            render(graph::openProject(File(argv[2])), argv[3]);
+        if (mode == "render-project" && (argc == 4 || (argc == 6 && std::string_view(argv[4]) == "--threads"))) {
+            render(graph::openProject(File(argv[2])), argv[3], renderPool(argc, argv, 4));
             return 0;
         }
         if (mode == "check-render" && (argc == 4 || argc == 5))
@@ -370,8 +383,8 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo replace-graph project.cellgraph edited.json revised.cellgraph\n"
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"
                 "       cell_graph_demo extract-wave project.cellgraph source.wav\n"
-                "       cell_graph_demo render-project project.cellgraph output.wav\n"
-                "       cell_graph_demo profile-project project.cellgraph [block-frames ...]\n"
+                "       cell_graph_demo render-project project.cellgraph output.wav [--threads N]\n"
+                "       cell_graph_demo profile-project project.cellgraph [--threads N] [block-frames ...]\n"
                 "       cell_graph_demo check-render project.cellgraph reference.wav [tolerance]\n"
                 "       cell_graph_demo listener-yaw scene.json output.json sample degrees [sample degrees ...]\n"
                 "       cell_graph_demo intent graph.json output.json id sample value\n"

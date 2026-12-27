@@ -477,13 +477,13 @@ private:
 };
 
 template<bool Measure = false, class Sink>
-void renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
+RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
                   const audio::FileWorkCheck& check, Sink sink,
-                  std::uint32_t blockFrames = renderBlockFrames) {
+                  std::uint32_t blockFrames = renderBlockFrames, std::shared_ptr<RenderPool> pool = {}) {
     const OfflineFloatEnvironment floatEnvironment;
     const ScopedNoDenormals noDenormals;
     const ProcessSpec spec{info.sampleRate, blockFrames, info.channels};
-    Player player(project.graph, spec);
+    Player player(project.graph, spec, std::move(pool));
     AudioBuffer<float> buffer(spec.channels, spec.maxFrames);
     for (std::int64_t offset = 0; offset < frames;) {
         if (check)
@@ -510,11 +510,17 @@ void renderBlocks(const Project& project, const audio::AudioFileInfo& info, std:
         }
         offset += count;
     }
+    return player.renderStats();
 }
 
 } // namespace
 
 void renderProject(const Project& project, const File& destination, const audio::FileWorkCheck& check) {
+    renderProject(project, destination, check, {});
+}
+
+void renderProject(const Project& project, const File& destination, const audio::FileWorkCheck& check,
+                   std::shared_ptr<RenderPool> pool) {
     const auto& info = sourceInfo(project);
     const auto frames = renderLength(project, info);
     require(!destination.exists(), "Choose a new output path");
@@ -530,7 +536,7 @@ void renderProject(const Project& project, const File& destination, const audio:
     renderBlocks(project, info, frames, check, [&](const auto& buffer, AudioBlock<float>, std::int64_t, int count) {
         if (!writer->write(buffer.getArrayOfReadPointers(), info.channels, count, check))
             throw std::runtime_error(writer->status().getErrorMessage().toStdString());
-    });
+    }, renderBlockFrames, std::move(pool));
     const auto finished = writer->finish();
     if (!finished)
         throw std::runtime_error(finished.getErrorMessage().toStdString());
@@ -593,6 +599,11 @@ RenderComparison compareProjectReference(const Project& project, const audio::Fi
 
 RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                              const audio::FileWorkCheck& check) {
+    return profileProject(project, blockFrames, check, {});
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool) {
     require(blockFrames > 0 && blockFrames <= (1u << 20),
             "Profile block size must be in [1, 1048576]");
     const auto& info = sourceInfo(project);
@@ -605,7 +616,8 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     result.tailFrames = project.graph.tail();
     const auto nanosecondsPerFrame = 1e9 / info.sampleRate;
 
-    renderBlocks<true>(project, info, result.frames, check,
+    result.threads = pool ? pool->threads() : 1;
+    result.scheduling = renderBlocks<true>(project, info, result.frames, check,
         [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds) {
             const auto budget = frames * nanosecondsPerFrame;
             ++result.blocks;
@@ -615,7 +627,7 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
             result.peakBudgetPercent = std::max(result.peakBudgetPercent, 100 * nanoseconds / budget);
             if (!result.slowestBlock || nanoseconds > result.slowestBlock->nanoseconds)
                 result.slowestBlock = RenderBlockTiming{firstFrame, frames, nanoseconds};
-        }, blockFrames);
+        }, blockFrames, std::move(pool));
 
     if (result.frames)
         result.averageBudgetPercent = 100 * result.processingNanoseconds /

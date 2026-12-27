@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cell/audio.hpp>
+#include <cell/graph_workers.hpp>
 #include <cell/dsp.hpp>
 #include <cell/oversampling.hpp>
 #include <cell/musical_timeline.hpp>
@@ -182,6 +183,9 @@ private:
 class Player {
 public:
     Player(const Document&, const ProcessSpec&);
+    Player(const Document&, const ProcessSpec&, std::shared_ptr<RenderPool>);
+    // Read on the processing owner between calls. Counts accumulate since reset.
+    RenderStats renderStats() const noexcept { return stats_; }
     void reset() noexcept;
     std::uint32_t latency() const noexcept { return latency_; }
     // A layout/size mismatch leaves the block and playback position untouched.
@@ -230,6 +234,7 @@ private:
         double phase{}, phaseStep{};
         float gainDb{};
         std::vector<Document::ModulationRoute> modulation{};
+        std::size_t controlOffset{};
     };
     struct Event {
         std::uint64_t sample;
@@ -248,6 +253,10 @@ private:
     static void appendKeyframe(std::vector<SpatialKeyframe>&, std::uint64_t sample, float value, bool angular);
     static void fillKeyframes(std::span<const SpatialKeyframe>, std::span<float>, std::uint64_t sample, bool angular) noexcept;
     void mix(AudioBlock<float>, AudioBlock<float>, std::size_t destination) noexcept;
+    void processRoutedNode(std::size_t, AudioBlock<float>, std::uint64_t sample) noexcept;
+    std::shared_ptr<RenderPool> pool_;
+    std::vector<std::vector<std::size_t>> levels_;
+    RenderStats stats_{};
     ProcessSpec spec_;
     std::vector<Node> nodes_;
     std::vector<Event> events_;
@@ -257,7 +266,7 @@ private:
     std::vector<AudioBuffer<float>> nodeAudio_;
     dsp::SmoothedValue listener_;
     float initialYaw_{}, targetYaw_{};
-    std::vector<float> yawFrames_, azimuthFrames_, distanceFrames_;
+    std::vector<float> yawFrames_, controlScratch_;
     struct Lfo {
         struct Segment {
             std::uint64_t sample, phase, step;
@@ -274,7 +283,7 @@ private:
         void fillFromHost(std::span<float>, const Transport&, double rate, std::uint64_t offset) const noexcept;
     };
     std::vector<Lfo> lfos_;
-    std::vector<float> lfoFrames_, modulationFrames_;
+    std::vector<float> lfoFrames_;
     std::vector<std::size_t> listenerEvents_;
     std::vector<SpatialKeyframe> yawKeyframes_;
     std::uint64_t position_{};
@@ -287,6 +296,7 @@ private:
 class LiveSession {
 public:
     LiveSession(Document, const ProcessSpec&, std::uint32_t fadeFrames = 128);
+    LiveSession(Document, const ProcessSpec&, std::uint32_t fadeFrames, std::shared_ptr<RenderPool>);
     // Invalid documents/specs or a change to session latency throw. False means no change (backpressure or
     // empty history). A successful edit may supersede an unplayed edit.
     bool replace(Document);
@@ -311,6 +321,7 @@ public:
 private:
     bool publish(const Document&);
     static constexpr std::size_t historyLimit = 16;
+    std::shared_ptr<RenderPool> pool_;
     Document document_;
     std::vector<Document> history_;
     ProcessSpec spec_;

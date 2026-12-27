@@ -79,6 +79,8 @@ struct RenderComparison {
 // Render to a new float32 WAVE file. Both operations run on a worker/control
 // thread and flush the graph's declared latency and finite tail.
 void renderProject(const Project&, const File& destination, const audio::FileWorkCheck& = {});
+void renderProject(const Project&, const File& destination, const audio::FileWorkCheck&,
+                   std::shared_ptr<RenderPool>);
 // Compare decoded float32 samples. Zero tolerance uses bitwise comparison.
 // A positive tolerance is an absolute per-sample threshold.
 RenderComparison compareProjectRender(const Project&, audio::AudioFileReader& reference,
@@ -99,11 +101,16 @@ struct RenderProfile {
     std::uint64_t blocks{}, overBudgetBlocks{};
     double processingNanoseconds{}, averageBudgetPercent{}, peakBudgetPercent{};
     std::optional<RenderBlockTiming> slowestBlock;
+    unsigned threads = 1;
+    RenderStats scheduling{};
 };
 
 // Time only Player::process on a worker thread. The cost is elapsed time,
 // including scheduler preemption, and is independent of file I/O timings.
 RenderProfile profileProject(const Project&, std::uint32_t blockFrames = 512,
                              const audio::FileWorkCheck& = {});
+
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>);
 
 } // namespace cell::graph

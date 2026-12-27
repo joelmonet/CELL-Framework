@@ -404,6 +404,11 @@
       "sha256": "dc3fae554eff247f99acc3f90aadf449519699541254bb413c7df003cf178ee3"
     },
     {
+      "path": "examples/portable_graph/benchmark_workers.py",
+      "bytes": 2481,
+      "sha256": "0b977381eb55d4b29ea626a9fb2c7e76c6844745e9dc7b4410b9d0460b06ad96"
+    },
+    {
       "path": "examples/portable_graph/compensated.json",
       "bytes": 1041,
       "sha256": "7805a95f7dab90f0b4fc612807c0fd6da7ad5514f7ba52aedc53bea48116cc13"
@@ -420,8 +425,8 @@
     },
     {
       "path": "examples/portable_graph/main.cpp",
-      "bytes": 25348,
-      "sha256": "ed732fe0537d36f4f09189ecf7e7a855ec8201063844d93c1646a7d0d2b5d894"
+      "bytes": 26291,
+      "sha256": "5555310436d96e6ff58a540eaae6750f364da446a7409537390cfa6be0a76fc0"
     },
     {
       "path": "examples/portable_graph/make_archive.py",
@@ -705,8 +710,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 81541,
-      "sha256": "4c68318c223a863fc8f51b824c5a41c03eb135a0547a0f04fbbe650dbdc8095f"
+      "bytes": 81914,
+      "sha256": "dd8562d22bff298b2b524708fe41ea53e343208ecc6130a7a769b2b931d3c8f7"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -865,8 +870,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 40875,
-      "sha256": "e31678f7c63aab58f0de3b13be891251ecb8a6d5c588ba7c98808914dbef6acf"
+      "bytes": 44045,
+      "sha256": "f576bf94066c8eb4c5bc26e0a17429dd606a7592b46d153190069aaf5b6266fb"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -1365,8 +1370,13 @@
     },
     {
       "path": "include/cell/graph_project.hpp",
-      "bytes": 4465,
-      "sha256": "f91e44db04adb1fb14978e8ec2f424b3ec510c466ed41ad6c2459928ba13997e"
+      "bytes": 4820,
+      "sha256": "a71244c67347418e5fe3f86d75bb73d63615b2793d88eb5af9e9693d1d3fd63e"
+    },
+    {
+      "path": "include/cell/graph_workers.hpp",
+      "bytes": 1212,
+      "sha256": "4322f6e5063a946aa0f83a8f189abdd87aab0e6953003d4aec41eb514178a056"
     },
     {
       "path": "include/cell/graphics_effects.hpp",
@@ -1655,8 +1665,8 @@
     },
     {
       "path": "include/cell/portable_graph.hpp",
-      "bytes": 12867,
-      "sha256": "a2e9922b41418373f594a56f5ce0e10148a5e5e5febf2cf4c2c13a5bb1a33383"
+      "bytes": 13475,
+      "sha256": "7f51a307f7d205de0981212fbd768175b23eeb0b521aec64d1fac9fe1c3d3ebd"
     },
     {
       "path": "include/cell/prepared_exchange.hpp",
@@ -2190,8 +2200,13 @@
     },
     {
       "path": "src/graph_project.cpp",
-      "bytes": 30655,
-      "sha256": "a7c336c020c2f16ca2e2d5fb0f8f39c21a202833f4fdb93edf984ef34e2f6204"
+      "bytes": 31329,
+      "sha256": "3cb9848e47ab54f65a68599d14a781d39689e08529f7ec5f69e7611eb076a0e2"
+    },
+    {
+      "path": "src/graph_workers.cpp",
+      "bytes": 3678,
+      "sha256": "2a2de874b7f894e8fe1ffc1a134a3dfe6c399bc16fe81a66034b3dda3edf6cd7"
     },
     {
       "path": "src/graphics_effects.cpp",
@@ -2325,8 +2340,8 @@
     },
     {
       "path": "src/portable_graph.cpp",
-      "bytes": 70815,
-      "sha256": "491889c07781bbf3df1c39191fdfa67b6257cd17e2862fa9710cb434a5b000ca"
+      "bytes": 73578,
+      "sha256": "d3ca2396665d0d9fb749a96041d56cd25aa5899a18140789ff8750013e7d7fd7"
     },
     {
       "path": "src/process.cpp",
@@ -2847,6 +2862,11 @@
       "path": "tests/graph_project_tests.cpp",
       "bytes": 21298,
       "sha256": "9d18980189e54483d5bc7c403f9ecd6930b5632c1b9bcde690bdee7542010684"
+    },
+    {
+      "path": "tests/graph_workers_tests.cpp",
+      "bytes": 6766,
+      "sha256": "d6b8fae4928a90ef18f2f493a1bb948b8460ffc68924c06e9cdc7914d6c8ecd2"
     },
     {
       "path": "tests/graphics_effects_tests.cpp",
@@ -3380,8 +3400,8 @@
     },
     {
       "path": "tests/test_portable_archive_cli.py",
-      "bytes": 2977,
-      "sha256": "62fa2d170ac430e7d1eae0040aa582b709390f5ed0cbabb89fe4880c3332ad49"
+      "bytes": 3770,
+      "sha256": "7cc2e2979b7b5cc030297fae9253e6199d2dbfe5cbedd18e5795dc291e0e0710"
     },
     {
       "path": "tests/test_project_generator.py",
@@ -4045,8 +4065,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 26094,
-      "sha256": "0abf45ea90eeb8985c2b8f428a16a44d126082368074bc01f2a9ee127f5c690a"
+      "bytes": 26200,
+      "sha256": "c1aedb19b4511c42b655f0d1b5810ff8913b57f9aab7d0d50f783d2bef551038"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

@@ -2,6 +2,7 @@
 #include <cell/portable_graph.hpp>
 #include <cell/json.hpp>
 #include <cell/realtime.hpp>
+#include <cfenv>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -665,7 +666,10 @@ Document Document::withMusicalTimeline(const MusicalTimeline& timeline) const {
 }
 
 Player::Player(const Document& document, const ProcessSpec& spec)
-    : spec_(spec), routing_(document.routing_), latency_(document.latency_) {
+    : Player(document, spec, {}) {}
+
+Player::Player(const Document& document, const ProcessSpec& spec, std::shared_ptr<RenderPool> pool)
+    : pool_(std::move(pool)), spec_(spec), routing_(document.routing_), latency_(document.latency_) {
     require(!document.nodes_.empty() && spec.sampleRate == document.sampleRate_ && spec.channels > 0 &&
             spec.channels <= 64 && spec.maxFrames > 0, "Incompatible graph process spec");
     require(document.requiredChannels() == 0 || spec.channels == document.requiredChannels(),
@@ -790,20 +794,45 @@ Player::Player(const Document& document, const ProcessSpec& spec)
             for (const auto route : routes)
                 frames += route.delay;
         const auto yawFrames = document.listenerYaw_ ? spec.maxFrames : 0;
-        const auto azimuthFrames = std::any_of(nodes_.begin(), nodes_.end(),
-            [](const Node& node) { return !node.azimuthKeyframes.empty(); }) ? spec.maxFrames : 0;
-        const auto distanceFrames = std::any_of(nodes_.begin(), nodes_.end(),
-            [](const Node& node) { return !node.distanceKeyframes.empty(); }) ? spec.maxFrames : 0;
-        const auto controlFrames = lfos_.empty() ? 0 : std::uint64_t(spec.maxFrames) * (lfos_.size() + 1);
-        const auto bytes = (frames * spec.channels + yawFrames + azimuthFrames + distanceFrames + controlFrames) * sizeof(float);
-        require(bytes <= scratchLimit, "Parallel graph scratch audio exceeds 64 MiB");
-        if (controlFrames) {
-            lfoFrames_.resize(std::size_t(spec.maxFrames) * lfos_.size());
-            modulationFrames_.resize(spec.maxFrames);
+        // A route source is an earlier one-based node or zero for host input.
+        // Prepare barriers once. Summing within each destination still follows
+        // the document's stable route order, independent of completion order.
+        if (pool_ && pool_->threads() > 1 && spec.maxFrames >= pool_->minimumFrames()) {
+            std::vector<std::size_t> depth(nodes_.size() + 1);
+            for (std::size_t i = 0; i < nodes_.size(); ++i) {
+                std::size_t level = 0;
+                for (const auto& route : routing_[i])
+                    level = std::max(level, depth[route.source]);
+                depth[i + 1] = level + 1;
+                if (level == levels_.size()) levels_.emplace_back();
+                levels_[level].push_back(i);
+            }
+            if (levels_.size() == nodes_.size()) levels_.clear();
         }
+        // Each control curve needs one span. Reuse its space across barriers.
+        std::uint64_t scratch = 0;
+        auto reserveControls = [&](Node& node, std::uint64_t offset) {
+            node.controlOffset = static_cast<std::size_t>(offset);
+            const unsigned curves = unsigned(!node.azimuthKeyframes.empty()) +
+                unsigned(!node.distanceKeyframes.empty()) + unsigned(!node.modulation.empty());
+            const auto end = offset + std::uint64_t(spec.maxFrames) * curves;
+            scratch = std::max(scratch, end);
+            return end;
+        };
+        if (levels_.empty()) {
+            for (auto& node : nodes_) reserveControls(node, 0);
+        } else {
+            for (const auto& level : levels_) {
+                std::uint64_t offset = 0;
+                for (auto i : level) offset = reserveControls(nodes_[i], offset);
+            }
+        }
+        const auto waveFrames = std::uint64_t(spec.maxFrames) * lfos_.size();
+        const auto bytes = (frames * spec.channels + yawFrames + scratch + waveFrames) * sizeof(float);
+        require(bytes <= scratchLimit, "Parallel graph scratch audio exceeds 64 MiB");
+        lfoFrames_.resize(static_cast<std::size_t>(waveFrames));
+        controlScratch_.resize(static_cast<std::size_t>(scratch));
         yawFrames_.resize(yawFrames);
-        azimuthFrames_.resize(azimuthFrames);
-        distanceFrames_.resize(distanceFrames);
         nodeAudio_.reserve(nodes_.size());
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
             nodeAudio_.emplace_back(spec.channels, spec.maxFrames);
@@ -844,6 +873,7 @@ void Player::apply(Node& node, const Setting& setting) noexcept {
 }
 
 void Player::reset() noexcept {
+    stats_ = {};
     position_ = 0;
     nextEvent_ = 0;
     listener_.reset(initialYaw_);
@@ -1226,26 +1256,53 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             lfo.fill(output, sample);
     }
 
-    for (std::size_t i = 0; i < nodes_.size(); ++i) {
-        const auto scratch = nodeAudio_[i].block().slice(0, block.frames);
-        mix(scratch, block, i);
-        auto& node = nodes_[i];
-        const auto azimuth = std::span(azimuthFrames_).first(node.azimuthKeyframes.empty() ? 0 : block.frames);
-        if (!azimuth.empty())
-            fillKeyframes(node.azimuthKeyframes, azimuth, sample, true);
-        const auto distance = std::span(distanceFrames_).first(node.distanceKeyframes.empty() ? 0 : block.frames);
-        if (!distance.empty())
-            fillKeyframes(node.distanceKeyframes, distance, sample, false);
-        auto modulation = std::span(modulationFrames_).first(node.modulation.empty() ? 0 : block.frames);
-        std::fill(modulation.begin(), modulation.end(), 0.f);
-        for (const auto& route : node.modulation) {
-            const auto* wave = lfoFrames_.data() + route.source * spec_.maxFrames;
-            for (unsigned frame = 0; frame < block.frames; ++frame)
-                modulation[frame] += static_cast<float>(route.depth) * wave[frame];
+    if (levels_.empty() || block.frames < pool_->minimumFrames() || std::fegetround() != FE_TONEAREST) {
+        for (std::size_t i = 0; i < nodes_.size(); ++i)
+            processRoutedNode(i, block, sample);
+    } else {
+        struct Batch {
+            Player& player;
+            AudioBlock<float> block;
+            std::uint64_t sample;
+            const std::vector<std::size_t>& level;
+        };
+        for (const auto& level : levels_) {
+            Batch batch{*this, block, sample, level};
+            const auto task = [](void* context, unsigned index) noexcept {
+                auto& b = *static_cast<Batch*>(context);
+                b.player.processRoutedNode(b.level[index], b.block, b.sample);
+            };
+            if (!pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_))
+                for (auto i : level) processRoutedNode(i, block, sample);
         }
-        processNode(node, scratch, yaw, azimuth, distance, modulation);
     }
     mix(block, block, nodes_.size());
+}
+
+void Player::processRoutedNode(std::size_t i, AudioBlock<float> block, std::uint64_t sample) noexcept {
+    const auto scratch = nodeAudio_[i].block().slice(0, block.frames);
+    mix(scratch, block, i);
+    auto& node = nodes_[i];
+    auto offset = node.controlOffset;
+    auto curve = [&](bool enabled) {
+        if (!enabled) return std::span<float>{};
+        const auto buffer = std::span(controlScratch_).subspan(offset, block.frames);
+        offset += spec_.maxFrames;
+        return buffer;
+    };
+    const auto azimuth = curve(!node.azimuthKeyframes.empty());
+    if (!azimuth.empty()) fillKeyframes(node.azimuthKeyframes, azimuth, sample, true);
+    const auto distance = curve(!node.distanceKeyframes.empty());
+    if (!distance.empty()) fillKeyframes(node.distanceKeyframes, distance, sample, false);
+    auto modulation = curve(!node.modulation.empty());
+    std::fill(modulation.begin(), modulation.end(), 0.f);
+    for (const auto& route : node.modulation) {
+        const auto* wave = lfoFrames_.data() + route.source * spec_.maxFrames;
+        for (unsigned frame = 0; frame < block.frames; ++frame)
+            modulation[frame] += static_cast<float>(route.depth) * wave[frame];
+    }
+    const auto yaw = std::span(yawFrames_).first(yawFrames_.empty() ? 0 : block.frames);
+    processNode(node, scratch, yaw, azimuth, distance, modulation);
 }
 
 bool Player::process(AudioBlock<float> block) noexcept {
@@ -1285,7 +1342,12 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
 }
 
 LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32_t fadeFrames)
-    : document_(std::move(document)), spec_(spec), fadeFrames_(fadeFrames), latency_(document_.latency()) {
+    : LiveSession(std::move(document), spec, fadeFrames, {}) {}
+
+LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32_t fadeFrames,
+                         std::shared_ptr<RenderPool> pool)
+    : pool_(std::move(pool)), document_(std::move(document)), spec_(spec), fadeFrames_(fadeFrames),
+      latency_(document_.latency()) {
     if (!publish(document_))
         throw std::logic_error("Could not publish initial graph");
     exchange_.audioUpdate();
@@ -1296,7 +1358,7 @@ LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32
 
 bool LiveSession::publish(const Document& document) {
     require(document.latency() == latency_, "Changing graph latency requires a new playback session");
-    auto player = std::make_unique<Player>(document, spec_);
+    auto player = std::make_unique<Player>(document, spec_, pool_);
     return exchange_.publishLatest(player, [](Player&, std::uint64_t) noexcept {}) != 0;
 }
 
