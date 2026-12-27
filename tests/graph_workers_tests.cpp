@@ -262,9 +262,66 @@ void testBackoff() {
     check(!cold.coolingDown() && cold.select(frames, 8, ample) == 1, "reset retained cap");
 }
 
+void testJoinStalls() {
+    using Timing = cell::graph::detail::LevelTiming;
+    using Stall = Timing::Stall;
+    constexpr double ample = 1e9;
+    constexpr unsigned frames = 512;
+    Timing trained;
+    for (unsigned width : {1u, 2u, 4u})
+        for (unsigned i = 0; i < 3; ++i) trained.observe(width, frames, 1200000. / width);
+
+    // Equal elapsed times, but only the first was dominated by join delay.
+    auto stalled = trained;
+    const auto event = stalled.observe(4, frames, 1100000, ample, true, 800000);
+    check(event.stall == Stall::checking && !event.backedOff && stalled.coolingDown(),
+          "isolated join discarded trained costs");
+    check(stalled.select(frames, 4, ample) == 2, "missing one-batch hold");
+    stalled.observe(2, frames, 600000);
+    check(!stalled.coolingDown() && stalled.select(frames, 4, 800000) == 2,
+          "unsafe confirmation with tight headroom");
+    check(stalled.select(frames, 4, ample) == 4, "failed to probe previous team");
+    auto isolated = stalled;
+    check(isolated.observe(4, frames, 300000).stall == Stall::recovered &&
+          isolated.select(frames, 4, ample) == 4, "failed to recover useful helpers");
+    auto work = trained;
+    check(work.observe(4, frames, 1100000, ample, true, 100000).backedOff,
+          "long DSP treated as wait");
+    auto deadline = trained;
+    check(deadline.observe(4, frames, 1100000, 1000000, true, 800000).backedOff,
+          "missed cutoff was forgiven");
+    auto unused = trained;
+    check(unused.observe(4, frames, 1100000, ample, false, 800000).backedOff,
+          "no useful work on stalled width");
+
+    for (unsigned scenario = 0; scenario < 3; ++scenario) {
+        auto failed = stalled;
+        const auto update = scenario == 0 ? failed.observe(4, frames, 1100000, ample, true, 800000)
+                          : scenario == 1 ? failed.observe(4, frames, 600000)
+                                          : failed.observe(4, frames, 300000, ample, false);
+        check(update.backedOff && update.stall == Stall::rejected,
+              "failed confirmation retained width");
+        for (int n = 0; n < 8; ++n) {
+            check(failed.coolingDown() && failed.select(frames, 4, ample) == 2, "short backoff");
+            failed.observe(2, frames, 600000);
+        }
+        check(!failed.coolingDown(), "excessive backoff");
+    }
+    auto again = isolated;
+    for (int i = 0; i < 15; ++i) again.observe(4, frames, 300000);
+    check(again.observe(4, frames, 1100000, ample, true, 800000).backedOff,
+          "recurring wait escaped guard");
+    for (int i = 0; i < 16; ++i) isolated.observe(4, frames, 300000);
+    check(isolated.observe(4, frames, 1100000, ample, true, 800000).stall == Stall::checking,
+          "guard did not expire");
+    check(isolated.observe(2, frames, 2000000).backedOff &&
+          isolated.select(frames, 4, ample) == 1, "narrow team failure left unsafe probe");
+}
+
 void test() {
     testTiming();
     testBackoff();
+    testJoinStalls();
     for (auto threads : {0u, 65u}) {
         try { RenderPool invalid(threads); throw std::runtime_error("accepted invalid width"); }
         catch (const std::invalid_argument&) {}

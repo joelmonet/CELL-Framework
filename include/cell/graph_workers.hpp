@@ -25,12 +25,14 @@ public:
     // Width includes the caller. limit is constant for this dependency level.
     unsigned select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept;
     bool coolingDown() const noexcept { return cooldown_ != 0; }
+    enum class Stall { none, checking, recovered, rejected };
     struct Update {
         bool changed{}, backedOff{}, unassisted{};
+        Stall stall{Stall::none};
     };
     Update observe(unsigned width, std::uint32_t frames, double nanoseconds,
                    double headroomNs = std::numeric_limits<double>::infinity(),
-                   bool helperWorked = true) noexcept;
+                   bool helperWorked = true, double joinNs = 0) noexcept;
 private:
     struct History {
         double a{}, b{}, c{};
@@ -44,6 +46,8 @@ private:
     // One cap per level and frame range. A failed retry doubles its own delay.
     std::uint8_t retryDelay_[7]{};
     unsigned cooldown_{}, ceiling_{}, unassistedIndex_{};
+    // Zero is serial and cannot be the subject of a helper stall check.
+    unsigned checking_{}, stallGuard_{};
     unsigned preferred_{}, consecutive_{}, probe_{}, skip_{};
 };
 } // namespace detail
@@ -58,6 +62,8 @@ struct RenderStats {
     std::uint64_t adaptiveSwitches{};
     std::uint64_t skippedMeasurements{}, splitBatches{};
     std::uint64_t adaptiveBackoffs{}, cooldownBatches{}, unassistedBackoffs{};
+    std::uint64_t joinStallChecks{}, joinStallRecoveries{}, joinStallBackoffs{};
+    double joinWaitNanoseconds{};
     // Successful adaptive decisions by requested total width (1 = caller only).
     std::array<std::uint64_t, 65> widthBatches{};
 };
@@ -82,7 +88,8 @@ public:
 private:
     friend class Player;
     using Task = void (*)(void*, unsigned) noexcept;
-    bool run(unsigned count, void* context, Task, RenderStats&, unsigned width) noexcept;
+    bool run(unsigned count, void* context, Task, RenderStats&, unsigned width,
+             DispatchCutoff* waitStart = nullptr) noexcept;
     struct State;
     std::unique_ptr<State> state_;
     SchedulingPolicy policy_;

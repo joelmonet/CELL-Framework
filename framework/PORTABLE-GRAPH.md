@@ -418,7 +418,8 @@ segment. This includes the actual cost of waking and joining workers. Each
 player prepares a bounded history per level and per power-of-two size range
 during construction. For example, 257 through 512 frames share one history.
 Each measured level uses two steady-clock reads and bounded arithmetic
-on the caller. Nodes are never executed twice. Fixed scheduling without a
+on the caller. If outstanding helpers force the caller past its spin budget,
+adaptive mode takes one extra timestamp just before waiting. Nodes are never executed twice. Fixed scheduling without a
 cutoff still needs no clock reads. No timings enter the project file.
 
 * The minimum frame threshold, rounding requirements and dispatch cutoff apply
@@ -451,7 +452,8 @@ cutoff still needs no clock reads. No timings enter the project file.
   that preference requires over 5%. Ties favor fewer threads.
 * Back off when a team loses to a smaller calibrated team. Compare elapsed
   cost per frame to the best smaller estimate in this level and size range.
-  For a trained team, one batch at least 50% slower triggers immediate backoff.
+  For a trained team, one batch at least 50% slower triggers an immediate
+  reduction. A wait-dominated spike may qualify for the short check below.
   Two successive measurements at the same width at least 15% slower also
   trigger it, even during calibration. A single moderate delay does not
   trigger this rule. Normal median selection can still change the preference.
@@ -463,7 +465,18 @@ cutoff still needs no clock reads. No timings enter the project file.
   same width, reduce the team even if the caller completed the work quickly.
   A single empty wake is tolerated during normal operation. The first empty
   retry during recalibration restores the cap immediately.
-* Drop the affected width and wider estimates. Limit the next eight measured
+* For a severe slowdown on a previously faster preferred team, check for a
+  temporary stall if helpers did useful work, the cutoff was respected, at
+  least half the elapsed time went into the final wait and the elapsed time
+  before waiting was below 95% of the smaller team's estimate. A cold team,
+  an outstanding retry penalty or a recent recovery excludes this check.
+  Preserve the trained costs and run a smaller team for one measured batch.
+  Retry the suspect width only with more headroom than the estimated serial
+  cost. The retry must use a helper, finish before the cutoff and beat the
+  smaller estimate by more than 5%. On success keep the history and disable
+  this exception for the next 16 measured batches. On failure apply full
+  backoff. The check changes future choices only. Every claimed job completes.
+* Full backoff drops the affected width and wider estimates. Limit the next eight measured
   batches to smaller teams. A retry at least 15% slower immediately extends
   its width's cooldown to 16, then 32, then at most 64 measured batches.
   Recalibration requires enough headroom and fresh timing samples. The retry
@@ -487,12 +500,21 @@ still wait for the entire level. This optimization does not apply to serial
 or fixed scheduling. The caller always owns the first channel
 range. A helper processing the second range counts as one job in `workerNodes`.
 
+The profiler records `joinWaitNanoseconds` from just before the caller parks
+through the return from the pool, summed across measured levels. This includes
+wake-up and final bookkeeping. A long wait can result from a descheduled worker,
+uneven work, or both. It cannot establish the operating system's cause.
+`joinStallChecks` counts one-batch holds. `joinStallRecoveries` counts
+successful confirmations and `joinStallBackoffs` counts rejected checks.
+A check can remain pending at the end of a render. Fixed pools collect no
+wait timings. Total DSP time and budget misses still include every stall.
+
 In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
 `adaptiveSwitches` counts changes in preference. `adaptiveBackoffs` counts
-new caps and failed retries. `unassistedBackoffs` is the subset triggered
+full backoffs and failed retries. `unassistedBackoffs` is the subset triggered
 by empty wakes. `cooldownBatches` counts measured decisions
-made under a cap. An untimed cheap segment or a busy-pool or expired-cutoff
+made under a cap, including a one-batch hold. An untimed cheap segment or a busy-pool or expired-cutoff
 fallback does not consume a cooldown slot. `parallelBatches` includes
 trial submissions. `skippedMeasurements` counts untimed local decisions and
 `splitBatches` counts successful batches with channel splitting. The JSON object `widthBatches` lists counts keyed by

@@ -77,6 +77,9 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                     hist = r["widthBatches"]
                     if (any(not 1 <= int(k) <= min(threads, len(graph["nodes"])) for k in hist)
                             or r.get("unassistedBackoffs", 0) > r.get("adaptiveBackoffs", 0)
+                            or r.get("joinStallChecks", 0) > r.get("slowJoins", 0)
+                            or r.get("joinStallRecoveries", 0) + r.get("joinStallBackoffs", 0)
+                            > r.get("joinStallChecks", 0)
                             or r.get("adaptiveBackoffs", 0) > r["parallelBatches"]
                             or r.get("cooldownBatches", 0) > sum(hist.values())
                             or hist.get("1", 0) != r["adaptiveSerial"]
@@ -91,6 +94,10 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                                     splitBatches=sum(r.get("splitBatches", 0) for r in group),
                                     slowJoins=sum(r.get("slowJoins", 0) for r in group),
                                     adaptiveSerial=sum(r.get("adaptiveSerial", 0) for r in group),
+                                    joinWaitMs=round(sum(r.get("joinWaitNanoseconds", 0) for r in group) / 1e6, 3),
+                                    joinStallChecks=sum(r.get("joinStallChecks", 0) for r in group),
+                                    joinStallRecoveries=sum(r.get("joinStallRecoveries", 0) for r in group),
+                                    joinStallBackoffs=sum(r.get("joinStallBackoffs", 0) for r in group),
                                     adaptiveBackoffs=sum(r.get("adaptiveBackoffs", 0) for r in group),
                                     unassistedBackoffs=sum(r.get("unassistedBackoffs", 0) for r in group),
                                     cooldownBatches=sum(r.get("cooldownBatches", 0) for r in group),

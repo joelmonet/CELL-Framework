@@ -97,6 +97,14 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
            serialNs >= 20000. * std::min(2u << last, limit)) ++last;
     // The cap also applies to trials and to the tight-headroom path.
     if (cooldown_) last = std::min(last, ceiling_);
+    // A suspect width must sit out one measured batch. Its old median
+    // cannot override the cap or trigger an unsafe trial near a cutoff.
+    if (checking_) {
+        if (cooldown_ || headroomNs <= serialNs)
+            last = std::min(last, checking_ - 1);
+        else if (checking_ <= last)
+            return std::min(1u << checking_, limit);
+    }
     if (!last) return 1;
     const auto width = [limit](unsigned i) { return std::min(1u << i, limit); };
     if (headroomNs <= serialNs) {
@@ -117,20 +125,24 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
 }
 
 detail::LevelTiming::Update detail::LevelTiming::observe(
-        unsigned width, std::uint32_t frames, double ns, double headroomNs, bool helperWorked) noexcept {
+        unsigned width, std::uint32_t frames, double ns, double headroomNs, bool helperWorked, double joinNs) noexcept {
     if (!frames || !width || width > 64) return {};
     const unsigned index = std::bit_width(width - 1u);
     auto& sample = costs_[index];
     const bool trained = sample.ready(frames);
     const bool refresh = trained && consecutive_ >= 32 && index != preferred_;
+    const bool guarded = cooldown_ || stallGuard_;
     if (cooldown_) --cooldown_;
+    if (stallGuard_) --stallGuard_;
+    const bool confirming = checking_ && index == checking_;
+    auto stall = Stall::none;
 
     // Compare actual elapsed time with the fastest calibrated smaller team.
     // A refresh of a smaller team must not evict a proven faster, wider one.
     bool backedOff = false, unassisted = false;
     const auto previousUnassisted = unassistedIndex_;
     unassistedIndex_ = helperWorked ? 0 : index;
-    if (index && index >= preferred_ && costs_[0].ready(frames)) {
+    if (index && (index >= preferred_ || checking_) && costs_[0].ready(frames)) {
         auto smaller = costs_[0].median();
         for (unsigned i = 1; i < index; ++i)
             if (costs_[i].ready(frames)) smaller = std::min(smaller, costs_[i].median());
@@ -143,7 +155,25 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         // A fast caller draining the entire batch is not evidence that
         // waking helpers provided a speedup. Allow one isolated empty wake.
         unassisted = !helperWorked && (previousUnassisted == index || retry);
-        if (severe || late || unassisted || (losing && (repeated || retry))) {
+        // A long join can mean a descheduled helper or uneven DSP. Only
+        // consider it transient after a fresh, successful confirmation.
+        // Never forgive a missed cutoff, cold trial, or recurring stall.
+        if (severe && !checking_ && !guarded &&
+            index == preferred_ && !retryDelay_[index] && helperWorked &&
+            sample.median() * frames < .95 * reference && sample.c < smaller &&
+            ns < headroomNs && joinNs >= ns * .5 && joinNs <= ns &&
+            ns - joinNs < .95 * reference) {
+            checking_ = index;
+            cooldown_ = 1;
+            ceiling_ = index - 1;
+            consecutive_ = 0;
+            return {false, false, false, Stall::checking};
+        }
+        const bool failedCheck = confirming &&
+            (!helperWorked || ns >= headroomNs || ns >= .95 * reference);
+        if (severe || late || unassisted || failedCheck || (losing && (repeated || retry))) {
+            if (checking_) stall = Stall::rejected;
+            checking_ = 0;
             backedOff = true;
             auto& delay = retryDelay_[index];
             delay = delay ? std::min(64u, 2u * delay) : 8u;
@@ -152,6 +182,10 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
             // Never promote a stale pre-stall median when the cap expires.
             // The next probe has to establish fresh costs with headroom.
             for (unsigned i = index; i < 7; ++i) costs_[i] = {};
+        } else if (confirming) {
+            stall = Stall::recovered;
+            checking_ = 0;
+            stallGuard_ = 16;
         }
     }
     if (!backedOff) {
@@ -178,7 +212,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     // A couple of good calibration samples must not erase the penalty
     // during recurring contention. Only a sustained preference clears it.
     if (consecutive_ >= 16) retryDelay_[index] = 0;
-    return {changed, backedOff, unassisted};
+    return {changed, backedOff, unassisted, stall};
 }
 
 struct RenderPool::State {
@@ -279,7 +313,8 @@ RenderPool::RenderPool(unsigned threads, std::uint32_t minimumFrames, WorkerPrio
 
 RenderPool::~RenderPool() = default;
 
-bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stats, unsigned width) noexcept {
+bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stats, unsigned width,
+                     DispatchCutoff* waitStart) noexcept {
     if (!state_ || count < 2 || width < 2) return false;
     auto& s = *state_;
     if (s.busy.test_and_set(std::memory_order_acquire)) {
@@ -317,6 +352,7 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
             pending = s.remaining.load(std::memory_order_acquire);
         if (pending) {
             ++stats.slowJoins;
+            if (waitStart) *waitStart = std::chrono::steady_clock::now();
             // A higher-priority caller must give a descheduled worker CPU time.
             // Never abandon a claimed node or run mutable DSP twice.
             do {
