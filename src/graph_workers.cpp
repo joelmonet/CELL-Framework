@@ -97,22 +97,36 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
            serialNs >= 20000. * std::min(2u << last, limit)) ++last;
     // The cap also applies to trials and to the tight-headroom path.
     if (cooldown_) last = std::min(last, ceiling_);
+    // Keep calibration, refreshes and stall confirmations away from the
+    // deadline. The margin matches the spread allowed for a stable pair.
+    const bool tight = headroomNs <= serialNs * 1.25;
     // A suspect width must sit out one measured batch. Its old median
     // cannot override the cap or trigger an unsafe trial near a cutoff.
     if (checking_) {
-        if (cooldown_ || headroomNs <= serialNs)
+        if (cooldown_ || tight)
             last = std::min(last, checking_ - 1);
         else if (checking_ <= last)
             return std::min(1u << checking_, limit);
     }
     if (!last) return 1;
     const auto width = [limit](unsigned i) { return std::min(1u << i, limit); };
-    if (headroomNs <= serialNs) {
-        // Too little room for a serial refresh or unmeasured trial. Choose
-        // the fastest measured path, even for a gain below the usual margin.
+    if (tight) {
+        // Prefer a measured team whose recent worst case still fits. If
+        // none fits, the fastest median is our best available estimate.
+        const auto fits = [&](unsigned i) {
+            const auto& h = costs_[i];
+            return std::max({h.a, h.b, h.c}) * frames < headroomNs;
+        };
         unsigned best = 0;
-        for (unsigned i = 1; i <= last; ++i)
-            if (costs_[i].ready(frames) && costs_[i].median() < costs_[best].median()) best = i;
+        bool safe = fits(best);
+        for (unsigned i = 1; i <= last; ++i) {
+            if (!costs_[i].ready(frames)) continue;
+            const bool candidate = fits(i);
+            if (candidate != safe ? candidate : costs_[i].median() < costs_[best].median()) {
+                best = i;
+                safe = candidate;
+            }
+        }
         return width(best);
     }
     for (unsigned i = 1; i <= last; ++i)
@@ -139,7 +153,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
 
     // Compare actual elapsed time with the fastest calibrated smaller team.
     // A refresh of a smaller team must not evict a proven faster, wider one.
-    bool backedOff = false, unassisted = false;
+    bool backedOff = false, unassisted = false, recurring = false;
     const auto previousUnassisted = unassistedIndex_;
     unassistedIndex_ = helperWorked ? 0 : index;
     if (index && (index >= preferred_ || checking_) && costs_[0].ready(frames)) {
@@ -151,6 +165,12 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         const bool late = ns >= headroomNs && reference < headroomNs;
         const bool repeated = sample.count && sample.c >= smaller * 1.15;
         const bool losing = ns >= reference * 1.15;
+        // Spikes spaced three calls apart never move a three-sample median.
+        // Only count uses of this preference, excluding probes of other teams.
+        if (trained && index == preferred_) {
+            losses_ = static_cast<std::uint8_t>((losses_ << 1) | unsigned(losing));
+            recurring = losing && std::popcount(losses_) >= 3;
+        }
         const bool retry = !trained && retryDelay_[index];
         // A fast caller draining the entire batch is not evidence that
         // waking helpers provided a speedup. Allow one isolated empty wake.
@@ -158,7 +178,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         // A long join can mean a descheduled helper or uneven DSP. Only
         // consider it transient after a fresh, successful confirmation.
         // Never forgive a missed cutoff, cold trial, or recurring stall.
-        if (severe && !checking_ && !guarded &&
+        if (severe && !recurring && !checking_ && !guarded &&
             index == preferred_ && !retryDelay_[index] && helperWorked &&
             sample.median() * frames < .95 * reference && sample.c < smaller &&
             ns < headroomNs && joinNs >= ns * .5 && joinNs <= ns &&
@@ -171,7 +191,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         }
         const bool failedCheck = confirming &&
             (!helperWorked || ns >= headroomNs || ns >= .95 * reference);
-        if (severe || late || unassisted || failedCheck || (losing && (repeated || retry))) {
+        if (severe || recurring || late || unassisted || failedCheck || (losing && (repeated || retry))) {
             if (checking_) stall = Stall::rejected;
             checking_ = 0;
             backedOff = true;
@@ -205,6 +225,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
         if (costs_[i].median() < costs_[next].median() * margin) next = i;
     }
     const bool changed = next != preferred_;
+    if (changed) losses_ = 0;
     if (refresh) ++probe_;
     preferred_ = next;
     if (changed || index != next) consecutive_ = 0;
@@ -212,7 +233,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     // A couple of good calibration samples must not erase the penalty
     // during recurring contention. Only a sustained preference clears it.
     if (consecutive_ >= 16) retryDelay_[index] = 0;
-    return {changed, backedOff, unassisted, stall};
+    return {changed, backedOff, unassisted, stall, recurring};
 }
 
 struct RenderPool::State {

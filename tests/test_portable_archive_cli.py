@@ -49,6 +49,7 @@ def main(cli):
             assert r["joinStallBackoffs"] <= r["adaptiveBackoffs"]
             if not r["adaptive"]:
                 assert r["joinWaitNanoseconds"] == r["joinStallChecks"] == 0
+        assert learned[1]["recurringBackoffs"] <= learned[1]["adaptiveBackoffs"]
         assert learned[1]["unassistedBackoffs"] <= learned[1]["adaptiveBackoffs"] <= learned[1]["parallelBatches"]
         assert learned[1]["cooldownBatches"] <= learned[1]["parallelBatches"] + learned[1]["adaptiveSerial"]
         assert learned[1]["skippedMeasurements"] <= learned[1]["adaptiveSerial"]

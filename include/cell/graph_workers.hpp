@@ -29,6 +29,7 @@ public:
     struct Update {
         bool changed{}, backedOff{}, unassisted{};
         Stall stall{Stall::none};
+        bool recurring{};
     };
     Update observe(unsigned width, std::uint32_t frames, double nanoseconds,
                    double headroomNs = std::numeric_limits<double>::infinity(),
@@ -45,6 +46,7 @@ private:
     History costs_[7]{};
     // One cap per level and frame range. A failed retry doubles its own delay.
     std::uint8_t retryDelay_[7]{};
+    std::uint8_t losses_{}; // Last eight measured uses of the preferred team.
     unsigned cooldown_{}, ceiling_{}, unassistedIndex_{};
     // Zero is serial and cannot be the subject of a helper stall check.
     unsigned checking_{}, stallGuard_{};
@@ -66,6 +68,7 @@ struct RenderStats {
     double joinWaitNanoseconds{};
     // Successful adaptive decisions by requested total width (1 = caller only).
     std::array<std::uint64_t, 65> widthBatches{};
+    std::uint64_t recurringBackoffs{};
 };
 
 // Opt-in synchronous graph execution. Construct and destroy off audio.

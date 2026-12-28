@@ -262,6 +262,56 @@ void testBackoff() {
     check(!cold.coolingDown() && cold.select(frames, 8, ample) == 1, "reset retained cap");
 }
 
+void testTailRisk() {
+    using cell::graph::detail::LevelTiming;
+    constexpr unsigned frames = 512;
+    constexpr double ample = 1e9;
+    LevelTiming trained;
+    for (unsigned w : {1u, 2u, 4u})
+        for (int n = 0; n < 3; ++n) trained.observe(w, frames, 1200000. / w);
+
+    auto noisy = trained;
+    check(!noisy.observe(4, frames, 730000).backedOff, "one jitter sample evicted team");
+    check(noisy.select(frames, 4, ample) == 4, "ample headroom lost preference");
+    check(noisy.select(frames, 4, 730000) == 2, "unsafe recent peak ignored");
+    check(noisy.select(frames, 4, 730001) == 4, "safe recent peak ignored");
+    check(noisy.select(frames, 4, 500000) == 4, "no team fits, use fastest median");
+    check(noisy.select(768, 4, 1000000) == 2, "peak did not scale with frames");
+    for (int i = 0; i < 3; ++i) noisy.observe(4, frames, 300000);
+    check(noisy.select(frames, 4, 700000) == 4, "expired peak retained");
+
+    // Neither two consecutive losses nor a majority in the last three.
+    auto bursts = trained;
+    for (int i = 0; i < 2; ++i) {
+        check(!bursts.observe(4, frames, 730000).backedOff, "premature jitter backoff");
+        for (int j = 0; j < 2; ++j) bursts.observe(4, frames, 300000);
+        check(bursts.select(frames, 4, ample) == 4, "lost stable median");
+    }
+    auto expired = bursts;
+    for (int i = 0; i < 2; ++i) expired.observe(4, frames, 300000);
+    check(!expired.observe(4, frames, 730000).backedOff, "counted ninth-oldest observation");
+    auto boundary = bursts;
+    boundary.observe(4, frames, 300000);
+    check(boundary.observe(4, frames, 690000).recurring, "ignored eighth observation");
+    // A probe of another width does not erase the evidence.
+    bursts.observe(2, frames, 600000);
+    const auto hit = bursts.observe(4, frames, 730000);
+    check(hit.recurring && hit.backedOff && hit.changed, "periodic losses survived");
+    for (int i = 0; i < 8; ++i) {
+        check(bursts.select(frames, 4, ample) == 2, "early return after jitter");
+        bursts.observe(2, frames, 600000);
+    }
+    check(bursts.select(frames, 4, 1500000) == 2, "trial inside safety margin");
+    check(bursts.select(frames, 4, 1500001) == 4, "recovery probe blocked");
+    for (int i = 0; i < 3; ++i) bursts.observe(4, frames, 300000);
+    check(!bursts.observe(4, frames, 730000).recurring, "stale losses after retraining");
+
+    LevelTiming cold;
+    for (int i = 0; i < 3; ++i) cold.observe(1, frames, 400000);
+    check(cold.select(frames, 4, 490000) == 1, "risky cold probe");
+    check(cold.select(frames, 4, 510000) == 2, "safe cold probe suppressed");
+}
+
 void testJoinStalls() {
     using Timing = cell::graph::detail::LevelTiming;
     using Stall = Timing::Stall;
@@ -364,6 +414,7 @@ void test() {
     testTiming();
     testBackoff();
     testJoinStalls();
+    testTailRisk();
     for (auto threads : {0u, 65u}) {
         try { RenderPool invalid(threads); throw std::runtime_error("accepted invalid width"); }
         catch (const std::invalid_argument&) {}

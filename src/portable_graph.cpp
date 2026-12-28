@@ -1454,6 +1454,7 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                         if (update.stall == Stall::checking) ++stats_.joinStallChecks;
                         if (update.stall == Stall::recovered) ++stats_.joinStallRecoveries;
                         if (update.stall == Stall::rejected) ++stats_.joinStallBackoffs;
+                        if (update.recurring) ++stats_.recurringBackoffs;
                         if (update.unassisted) ++stats_.unassistedBackoffs;
                         if (update.changed) ++stats_.adaptiveSwitches;
                         if (update.backedOff) ++stats_.adaptiveBackoffs;

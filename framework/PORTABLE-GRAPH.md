@@ -473,6 +473,12 @@ cutoff still needs no clock reads. No timings enter the project file.
   Two successive measurements at the same width at least 15% slower also
   trigger it, even during calibration. A single moderate delay does not
   trigger this rule. Normal median selection can still change the preference.
+* Intermittent losses also count. If a trained preferred team runs at least
+  15% slower than the best smaller estimate three times in its last eight
+  measured uses, apply full backoff. This catches a spike every third use
+  even when the median stays fast. A byte per level and frame range tracks
+  this history. Probes of other widths do not consume a slot. Changing the
+  preference clears the history.
 * When a batch runs past the host's dispatch cutoff and a smaller team was
   estimated to fit, back off after that batch. The cutoff governs starting
   work. Crossing it does not imply a device underrun. A periodic probe below a
@@ -487,8 +493,8 @@ cutoff still needs no clock reads. No timings enter the project file.
   before waiting was below 95% of the smaller team's estimate. A cold team,
   an outstanding retry penalty or a recent recovery excludes this check.
   Preserve the trained costs and run a smaller team for one measured batch.
-  Retry the suspect width only with more headroom than the estimated serial
-  cost. The retry must use a helper, finish before the cutoff and beat the
+  Retry the suspect width only with headroom above 125% of estimated
+  serial cost. The retry must use a helper, finish before the cutoff and beat the
   smaller estimate by more than 5%. On success keep the history and disable
   this exception for the next 16 measured batches. On failure apply full
   backoff. The check changes future choices only. Every claimed job completes.
@@ -500,10 +506,14 @@ cutoff still needs no clock reads. No timings enter the project file.
   A slowdown on a smaller team can lower the cap again. No workers are created
   or destroyed when the cap changes.
 * After 32 consecutive uses of the preferred width, rotate through eligible
-  alternatives one at a time. When the time left before a supplied cutoff is
-  no greater than the estimated serial cost, skip trials and select the lowest
-  measured estimate among calibrated widths. Without a trained
-  parallel option this stays serial. Warm up with some headroom if needed.
+  alternatives one at a time. If the supplied cutoff leaves at most 125%
+  of estimated serial time, skip probes. Among calibrated widths whose
+  last two or three observations all fit strictly inside the time left,
+  choose the fastest median. Scale observations to the current frame count.
+  If none fit, fall back to the fastest calibrated median. This compares a
+  single level against the remaining time. It cannot guarantee that later
+  levels or the entire callback finish on time. Without a trained parallel
+  option this stays serial. Warm up with headroom if needed.
 * Reset clears history and counters. New players learn independently even
   when they share a pool. A one-thread pool cannot dispatch or collect trials.
 
@@ -529,7 +539,8 @@ In the profiler, `adaptive` indicates the requested policy. `adaptiveSerial`
 counts eligible levels deliberately kept local, including calibration.
 `adaptiveSwitches` counts changes in preference. `adaptiveBackoffs` counts
 full backoffs and failed retries. `unassistedBackoffs` is the subset triggered
-by empty wakes. `cooldownBatches` counts measured decisions
+by empty wakes. `recurringBackoffs` counts backoffs meeting the three-in-eight
+criterion. Reasons can overlap. `cooldownBatches` counts measured decisions
 made under a cap, including a one-batch hold. An untimed cheap segment or a busy-pool or expired-cutoff
 fallback does not consume a cooldown slot. `parallelBatches` includes
 trial submissions. `skippedMeasurements` counts untimed local decisions and
@@ -559,6 +570,12 @@ Use `--previous-adaptive path/to/older/cell_graph_demo` to compare two
 adaptive implementations. The older executable must support `--adaptive`.
 Add `--large --trials 5` to compare 256, 512, 1024 and 2048 frames over
 five interleaved passes. The default remains three passes at 64 through 512.
+Use `--seconds 4` for four seconds of audio per pass (default 1, maximum 60).
+Use `--reserve-us 0` to supply the block deadline, or a positive microsecond
+value to leave extra time for other work. Omit it for no cutoff. The summary
+reports the median of per-pass p99.9 estimates in `medianP999Ms`, and the
+maximum observed block time across all passes in `worstMs`. On short runs
+the p99.9 estimate can reflect a single slow block.
 The benchmark's optional `--min-frames` changes the profiler threshold only.
 Each profile starts with cold history. Compare budget misses and individual
 trials alongside median DSP totals.
