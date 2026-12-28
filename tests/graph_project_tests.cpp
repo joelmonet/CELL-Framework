@@ -171,6 +171,10 @@ void test(const File& root) {
               profile.slowestBlock->frames <= blockFrames &&
               profile.slowestBlock->firstFrame % blockFrames == 0 &&
               profile.slowestBlock->firstFrame + profile.slowestBlock->frames <= profile.frames &&
+              !profile.slowestBlock->parallelBatches && !profile.slowestBlock->workerNodes &&
+              !profile.slowestBlock->slowJoins && profile.slowestBlock->joinWaitNanoseconds == 0 &&
+              profile.overBudgetWithoutDispatch == profile.overBudgetBlocks &&
+              !profile.overBudgetWithSlowJoins && !profile.overBudgetWithBusyFallbacks &&
               profile.slowestBlock->nanoseconds >= 0 &&
               profile.processingNanoseconds >= profile.slowestBlock->nanoseconds &&
               profile.overBudgetBlocks <= profile.blocks &&

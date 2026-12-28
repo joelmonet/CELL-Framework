@@ -243,7 +243,10 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
         if (result.slowestBlock) {
             const auto& block = *result.slowestBlock;
             slowest = Value(Value::Object{{"firstFrame", Value(block.firstFrame)},
-                {"frames", Value(block.frames)}, {"nanoseconds", Value(block.nanoseconds)}});
+                {"frames", Value(block.frames)}, {"nanoseconds", Value(block.nanoseconds)},
+                {"parallelBatches", Value(block.parallelBatches)}, {"workerNodes", Value(block.workerNodes)},
+                {"busyFallbacks", Value(block.busyFallbacks)}, {"deadlineFallbacks", Value(block.deadlineFallbacks)},
+                {"slowJoins", Value(block.slowJoins)}, {"joinWaitNanoseconds", Value(block.joinWaitNanoseconds)}});
         }
         runs.emplace_back(Value::Object{
             {"frames", Value(result.frames)}, {"channels", Value(result.channels)},
@@ -277,6 +280,9 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
             {"p999Nanoseconds", Value(result.p999Nanoseconds)},
             {"busyFallbacks", Value(result.scheduling.busyFallbacks)},
             {"overBudgetBlocks", Value(result.overBudgetBlocks)},
+            {"overBudgetWithSlowJoins", Value(result.overBudgetWithSlowJoins)},
+            {"overBudgetWithBusyFallbacks", Value(result.overBudgetWithBusyFallbacks)},
+            {"overBudgetWithoutDispatch", Value(result.overBudgetWithoutDispatch)},
             {"processingNanoseconds", Value(result.processingNanoseconds)},
             {"averageBudgetPercent", Value(result.averageBudgetPercent)},
             {"peakBudgetPercent", Value(result.peakBudgetPercent)}, {"slowestBlock", std::move(slowest)}});

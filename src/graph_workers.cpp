@@ -239,7 +239,9 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
 struct RenderPool::State {
     static constexpr unsigned stop = ~0u;
     std::atomic_flag busy = ATOMIC_FLAG_INIT;
-    std::atomic<unsigned> available{0};
+    // Competing players touch only busy. Keep that traffic off the line
+    // shared by workers publishing claims and completions.
+    alignas(64) std::atomic<unsigned> available{0};
     std::atomic<unsigned> remaining{0};
     // A team smaller than the batch takes one ticket per helper. Isolate
     // the hot claim counter from the read-only task and completion counter.
@@ -258,11 +260,19 @@ struct RenderPool::State {
                    n, n - 1, std::memory_order_acquire, std::memory_order_relaxed)) {}
         return n;
     }
-    unsigned drain() noexcept {
+    unsigned drain(unsigned& withdrawn) noexcept {
         unsigned done = 0;
         for (;;) {
             const auto slot = nextJob.fetch_add(1, std::memory_order_relaxed);
             if (slot >= jobCount) break;
+            // The last claimant can retire all unused helper tickets before
+            // starting the final job. Otherwise a late helper can join an
+            // empty queue and keep the caller waiting until it runs again.
+            if (slot + 1 == jobCount) {
+                withdrawn = available.exchange(0, std::memory_order_relaxed);
+                task(context, 1);
+                return done + 1;
+            }
             task(context, jobCount - slot);
             ++done;
         }
@@ -272,7 +282,11 @@ struct RenderPool::State {
         available.store(count, std::memory_order_release);
 #if defined(__cpp_lib_atomic_wait)
         if (count >= workers.size()) available.notify_all();
-        else for (unsigned i = 0; i < count; ++i) available.notify_one();
+        else for (unsigned i = 0; i < count; ++i) {
+            // A running helper may already have closed the queue.
+            if (i && !available.load(std::memory_order_relaxed)) break;
+            available.notify_one();
+        }
 #endif
     }
     void work(WorkerPriority priority) noexcept {
@@ -286,11 +300,14 @@ struct RenderPool::State {
             const auto index = claim();
             if (index == stop) return;
             if (index) {
-                if (jobCount) drain();
+                unsigned withdrawn = 0;
+                if (jobCount) drain(withdrawn);
                 else task(context, index);
-                const auto before = remaining.fetch_sub(1, std::memory_order_release);
+                // Complete the helper and its retired tickets together.
+                const auto completed = 1 + withdrawn;
+                const auto before = remaining.fetch_sub(completed, std::memory_order_release);
 #if defined(__cpp_lib_atomic_wait)
-                if (before == 1) remaining.notify_one();
+                if (before == completed) remaining.notify_one();
 #else
                 (void)before;
 #endif
@@ -355,8 +372,7 @@ bool RenderPool::run(unsigned count, void* context, Task task, RenderStats& stat
     task(context, 0);
     unsigned local = 0, withdrawn = 0;
     if (s.jobCount) {
-        local = s.drain();
-        withdrawn = s.available.exchange(0, std::memory_order_relaxed);
+        local = s.drain(withdrawn);
     } else {
         while (const auto index = s.claim()) {
             task(context, index);

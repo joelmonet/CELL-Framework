@@ -446,7 +446,12 @@ cutoff still needs no clock reads. No timings enter the project file.
   creates its helpers once. For a smaller team, each helper must claim an
   admission ticket before taking nodes from a shared queue. A late wakeup
   cannot bypass the limit. The caller can also claim remaining work. When jobs
-  outnumber threads, each helper reports completion once for its entire share.
+  outnumber threads, the thread taking the final queued node closes admission
+  before processing that node. It retires any unused tickets together with
+  its own completion. A helper admitted before closure must still finish,
+  even if the queue emptied before it could take work. Each helper reports
+  completion once for its entire share. A competing player checking whether
+  the pool is busy uses a separate cache line from the ticket counters.
 * Collect serial samples and allow at least 20 microseconds of estimated
   serial work per participant before trying a width. For example, a level
   estimated at 65 microseconds can try two threads, or three if the limit is
@@ -647,6 +652,19 @@ blocks make p99.9 equal the peak. The budget for each block is
 its actual frame count divided by the sample rate. Partial final blocks and
 the declared latency flush are included. Supported block sizes range from
 1 to 1,048,576 frames, subject to the graph's prepared-storage limit.
+
+The `slowestBlock` object includes per-block values for `parallelBatches`,
+`workerNodes`, `slowJoins`, `joinWaitNanoseconds`, `busyFallbacks` and
+`deadlineFallbacks`. The same fields at the top of a run are cumulative.
+Only adaptive mode times the wait after the spin budget expires. A zero
+wait value in fixed mode gives no evidence about time spent waiting.
+
+`overBudgetWithSlowJoins` and `overBudgetWithBusyFallbacks` count over-budget
+blocks with at least one such event. `overBudgetWithoutDispatch` counts
+over-budget blocks that submitted no parallel batches. These counts can
+overlap. A slow join in a missed block does not establish the cause.
+The profiler samples counters after stopping its block timer. Rebuild
+clients with matching headers and library for the expanded profile structs.
 
 The timer measures elapsed wall time inside `Player::process`. Preparation,
 archive verification, file reads, and report generation are outside the timed

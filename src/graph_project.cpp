@@ -529,7 +529,8 @@ RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& inf
             const bool processed = player.process(block, {}, reserve ? start + allowance : DispatchCutoff::max());
             const auto end = Clock::now();
             require(processed, "Graph player rejected its render block");
-            sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count());
+            sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count(),
+                 player.renderStats());
         } else {
             require(player.process(block), "Graph player rejected its render block");
             sink(buffer, block, offset, count);
@@ -651,17 +652,31 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     const auto nanosecondsPerFrame = 1e9 / info.sampleRate;
 
     result.threads = pool ? pool->threads() : 1;
+    RenderStats previous{};
     result.scheduling = renderBlocks<true>(project, info, result.frames, check,
-        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds) {
+        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds, const RenderStats& total) {
+            // Sample only after the timer stops. No per-job clocks or history.
+            const RenderBlockTiming block{firstFrame, frames, nanoseconds,
+                total.parallelBatches - previous.parallelBatches,
+                total.workerNodes - previous.workerNodes,
+                total.slowJoins - previous.slowJoins,
+                total.busyFallbacks - previous.busyFallbacks,
+                total.deadlineFallbacks - previous.deadlineFallbacks,
+                total.joinWaitNanoseconds - previous.joinWaitNanoseconds};
+            previous = total;
             const auto budget = frames * nanosecondsPerFrame;
             timings.add(nanoseconds);
             ++result.blocks;
-            if (nanoseconds > budget)
+            if (nanoseconds > budget) {
                 ++result.overBudgetBlocks;
+                if (block.slowJoins) ++result.overBudgetWithSlowJoins;
+                if (block.busyFallbacks) ++result.overBudgetWithBusyFallbacks;
+                if (!block.parallelBatches) ++result.overBudgetWithoutDispatch;
+            }
             result.processingNanoseconds += nanoseconds;
             result.peakBudgetPercent = std::max(result.peakBudgetPercent, 100 * nanoseconds / budget);
             if (!result.slowestBlock || nanoseconds > result.slowestBlock->nanoseconds)
-                result.slowestBlock = RenderBlockTiming{firstFrame, frames, nanoseconds};
+                result.slowestBlock = block;
         }, blockFrames, std::move(pool), reserve);
 
     if (result.slowestBlock) {

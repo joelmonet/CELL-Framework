@@ -518,6 +518,21 @@ void test() {
           std::accumulate(r.widthBatches.begin(), r.widthBatches.end(), 0ull) == 48,
           "invalid five-thread histogram");
 
+    // Alternate queued (8 jobs, 3 threads) and direct (3 jobs, 3 threads)
+    // batches on the same pool. A stale ticket or an early return can
+    // corrupt a later batch even if the first output happened to match.
+    auto alternatingPool = std::make_shared<RenderPool>(3, 16);
+    Player fanSerial(fan, spec), fanShared(fan, spec, alternatingPool);
+    Player docSerial(doc, spec), docShared(doc, spec, alternatingPool);
+    for (int i = 0; i < 32; ++i) {
+        parity(fanSerial, fanShared, 8);
+        parity(docSerial, docShared, 8);
+    }
+    const auto queued = fanShared.renderStats();
+    check(queued.parallelBatches == 160 && queued.workerNodes <= 7 * queued.parallelBatches &&
+          !queued.busyFallbacks, "lost queued jobs or stale pool owner");
+    check(docShared.renderStats().parallelBatches == 322, "direct batch after queued work");
+
     // A dominant unmodulated branch may split into two channel ranges.
     // Compare with serial through long, offset, odd-channel blocks and tails.
     auto dominant = wide;

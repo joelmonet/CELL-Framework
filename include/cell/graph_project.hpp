@@ -92,6 +92,9 @@ struct RenderBlockTiming {
     std::int64_t firstFrame;
     std::uint32_t frames;
     double nanoseconds;
+    // Per-block deltas, not the cumulative totals at this frame.
+    std::uint64_t parallelBatches{}, workerNodes{}, slowJoins{}, busyFallbacks{}, deadlineFallbacks{};
+    double joinWaitNanoseconds{};
 };
 
 struct RenderProfile {
@@ -105,6 +108,8 @@ struct RenderProfile {
     RenderStats scheduling{};
     // Conservative histogram estimates, in ns, clamped to the observed peak.
     double p99Nanoseconds{}, p999Nanoseconds{};
+    // Overlapping subsets of overBudgetBlocks. Correlation does not imply cause.
+    std::uint64_t overBudgetWithSlowJoins{}, overBudgetWithBusyFallbacks{}, overBudgetWithoutDispatch{};
 };
 
 // Time only Player::process on a worker thread. The cost is elapsed time,

@@ -67,7 +67,24 @@ def main(cli):
         assert expired["parallelBatches"] == expired["workerNodes"] == expired["slowJoins"] == 0
         assert expired["reserveUs"] == 1000000 and not expired["audioPriority"]
         assert runs[1]["reserveUs"] is None and runs[1]["elevatedWorkers"] == 0
-        for stats in [*runs, expired]:
+        # At 64 frames the fixture's only automation event lands on a
+        # boundary. A one-frame threshold includes the short final blocks.
+        single = report("profile-project", one, "--threads", 3, "--min-frames", 1, 64)["runs"][0]
+        assert single["parallelBatches"] == single["blocks"] > 1
+        assert single["slowestBlock"]["parallelBatches"] == 1
+        assert single["slowestBlock"]["workerNodes"] <= 1
+        assert single["overBudgetWithoutDispatch"] == 0
+        for stats in [*runs, *learned, expired, single]:
+            slow = stats["slowestBlock"]
+            for key in ("parallelBatches", "workerNodes", "slowJoins", "busyFallbacks",
+                        "deadlineFallbacks", "joinWaitNanoseconds"):
+                assert 0 <= slow[key] <= stats[key]
+            assert slow["joinWaitNanoseconds"] <= slow["nanoseconds"]
+            assert slow["slowJoins"] <= slow["parallelBatches"]
+            assert stats["overBudgetWithSlowJoins"] + stats["overBudgetWithoutDispatch"] <= stats["overBudgetBlocks"]
+            assert stats["overBudgetWithBusyFallbacks"] <= stats["overBudgetBlocks"]
+            if not stats["parallelBatches"]:
+                assert stats["overBudgetWithoutDispatch"] == stats["overBudgetBlocks"]
             assert 0 <= stats["p99Nanoseconds"] <= stats["p999Nanoseconds"] <= stats["slowestBlock"]["nanoseconds"]
             assert stats["slowJoins"] <= stats["parallelBatches"]
         for flag, value in [("--reserve-us", "1000001"), ("--min-frames", "0"), ("--bad", "1")]:
