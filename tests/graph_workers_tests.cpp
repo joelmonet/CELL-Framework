@@ -318,7 +318,49 @@ void testJoinStalls() {
           isolated.select(frames, 4, ample) == 1, "narrow team failure left unsafe probe");
 }
 
+void testBranchAlignment() {
+    // {a, g}, {b, c} can become {g}, {a, b, c} when the last two jobs
+    // share a lane cheaply enough even if the pool backs off to width two.
+    const std::string graph = R"({
+      "schema":"cell.graph.v4","sampleRate":48000,
+      "nodes":[{"id":"a","type":"saturator","driveDb":3,"oversampling":4},
+               {"id":"b","type":"saturator","driveDb":4,"oversampling":4},
+               {"id":"c","type":"saturator","driveDb":5,"oversampling":2},
+               {"id":"g","type":"gain","gainDb":-6}],
+      "connections":[{"from":"input","to":"a"},{"from":"input","to":"g"},
+        {"from":"g","to":"b"},{"from":"g","to":"c"},{"from":"a","to":"output"},
+        {"from":"b","to":"output"},{"from":"c","to":"output"}],
+      "intents":[],"automation":[{"sample":271,"node":"a","parameter":"driveDb","value":8}],
+      "lfos":[{"id":"x","rateHz":5}],"modulation":[)";
+    const auto plain = Document::parse(graph + "]}");
+    // Concurrent a and b would double the peak number of control spans.
+    const auto modulated = Document::parse(graph + R"(
+      {"source":"x","node":"a","parameter":"driveDb","depth":2},
+      {"source":"x","node":"b","parameter":"driveDb","depth":-3}]})");
+    const auto verify = [&](const Document& doc, unsigned width, SchedulingPolicy policy, unsigned batches) {
+        auto pool = std::make_shared<RenderPool>(width, 16, WorkerPriority::normal, policy);
+        Player reference(doc, spec), candidate(doc, spec, pool);
+        parity(reference, candidate, 1, DispatchCutoff::min());
+        check(candidate.renderStats().deadlineFallbacks == 2 * batches, "wrong dependency levels");
+        reference.reset();
+        candidate.reset();
+        parity(reference, candidate, 96);
+        const auto history = candidate.renderStats();
+        check(history.parallelBatches + history.adaptiveSerial == 61 * batches, "branch batches");
+    };
+    verify(plain, 3, SchedulingPolicy::adaptive, 1);
+    verify(plain, 2, SchedulingPolicy::adaptive, 1);
+    // Three equal saturators would win at width three but lose at two.
+    auto equal = graph;
+    const std::string factor = R"("oversampling":2)";
+    equal.replace(equal.find(factor), factor.size(), R"("oversampling":4)");
+    verify(Document::parse(equal + "]}"), 3, SchedulingPolicy::adaptive, 2);
+    verify(plain, 3, SchedulingPolicy::fixed, 2);
+    verify(modulated, 3, SchedulingPolicy::adaptive, 2);
+}
+
 void test() {
+    testBranchAlignment();
     testTiming();
     testBackoff();
     testJoinStalls();

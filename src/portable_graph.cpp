@@ -15,6 +15,74 @@ namespace {
 
 using json::Value;
 
+// Try placing each node immediately before its earliest consumer. The
+// longest chain pins one job to every level. No extra barriers are needed.
+template<class Routing, class Cost, class Curves>
+void alignBranches(std::vector<std::vector<std::size_t>>& levels, const Routing& routing,
+                   std::size_t count, std::size_t threads, Cost cost, Curves curves) {
+    if (levels.size() < 2) return;
+    std::vector<std::size_t> latest(count, levels.size() - 1);
+    for (std::size_t i = count; i-- > 0;)
+        for (const auto& route : routing[i])
+            if (route.source) {
+                auto& producer = latest[route.source - 1];
+                producer = std::min(producer, latest[i] - 1);
+            }
+
+    std::vector<std::vector<std::size_t>> candidate(levels.size());
+    for (std::size_t i = 0; i < count; ++i)
+        candidate[latest[i]].push_back(i);
+    for (auto& jobs : candidate)
+        std::stable_sort(jobs.begin(), jobs.end(),
+            [&](auto a, auto b) { return cost(a) > cost(b); });
+    if (candidate == levels) return;
+
+    // Never add a dispatch opportunity or increase the control scratch
+    // requirement. The original layout may be right at the memory limit.
+    std::size_t widest = 0;
+    const auto resources = [&](const auto& plan) {
+        std::size_t batches = 0, peak = 0;
+        for (const auto& jobs : plan) {
+            widest = std::max(widest, jobs.size());
+            batches += jobs.size() > 1;
+            std::size_t spans = 0;
+            for (auto job : jobs) spans += curves(job);
+            peak = std::max(peak, spans);
+        }
+        return std::pair{batches, peak};
+    };
+    const auto [batches, scratch] = resources(levels);
+    const auto [newBatches, newScratch] = resources(candidate);
+    if (newBatches > batches || newScratch > scratch) return;
+
+    // Approximate longest-job-first dispatch. Compare all usable team
+    // sizes because adaptive scheduling can back off below the pool size.
+    const auto limit = std::min(threads, widest);
+    std::vector<std::size_t> load(limit);
+    const auto score = [&](const auto& plan, std::size_t width) {
+        std::size_t total = 0;
+        for (const auto& jobs : plan) {
+            const auto lanes = std::min(width, jobs.size());
+            std::fill_n(load.begin(), lanes, std::size_t{0});
+            std::size_t peak = 0;
+            for (auto job : jobs) {
+                auto& lane = *std::min_element(load.data(), load.data() + lanes);
+                lane += cost(job);
+                peak = std::max(peak, lane);
+            }
+            total += peak;
+        }
+        return total;
+    };
+    for (std::size_t width = 2; width <= limit; ++width) {
+        const auto before = score(levels, width);
+        const auto after = score(candidate, width);
+        if (after > before) return;
+        if (width == limit && (before - after) * 16 < before) return;
+    }
+    levels.swap(candidate);
+}
+
 void require(bool condition, const char* message) {
     if (!condition)
         throw std::invalid_argument(message);
@@ -795,6 +863,10 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
             for (const auto route : routes)
                 frames += route.delay;
         const auto yawFrames = document.listenerYaw_ ? spec.maxFrames : 0;
+        const auto controlCurves = [](const Node& node) {
+            return unsigned(!node.azimuthKeyframes.empty()) +
+                unsigned(!node.distanceKeyframes.empty()) + unsigned(!node.modulation.empty());
+        };
         // A route source is an earlier one-based node or zero for host input.
         // Prepare barriers once. Summing within each destination still follows
         // the document's stable route order, independent of completion order.
@@ -829,6 +901,8 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
                 std::stable_sort(level.begin(), level.end(),
                     [&](auto a, auto b) { return cost(a) > cost(b); });
             if (pool_->policy() == SchedulingPolicy::adaptive && !levels_.empty()) {
+                alignBranches(levels_, routing_, nodes_.size(), pool_->threads(), cost,
+                              [&](auto i) { return controlCurves(nodes_[i]); });
                 firstSizeClass_ = std::bit_width(pool_->minimumFrames() - 1u);
                 timingStride_ = std::bit_width(spec.maxFrames - 1u) - firstSizeClass_ + 1;
                 timings_.resize(levels_.size() * timingStride_);
@@ -852,9 +926,7 @@ Player::Player(const Document& document, const ProcessSpec& spec, std::shared_pt
         std::uint64_t scratch = 0;
         auto reserveControls = [&](Node& node, std::uint64_t offset) {
             node.controlOffset = static_cast<std::size_t>(offset);
-            const unsigned curves = unsigned(!node.azimuthKeyframes.empty()) +
-                unsigned(!node.distanceKeyframes.empty()) + unsigned(!node.modulation.empty());
-            const auto end = offset + std::uint64_t(spec.maxFrames) * curves;
+            const auto end = offset + std::uint64_t(spec.maxFrames) * controlCurves(node);
             scratch = std::max(scratch, end);
             return end;
         };

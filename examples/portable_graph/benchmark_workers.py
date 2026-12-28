@@ -12,17 +12,33 @@ import wave
 
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
-              previous_adaptive=None, large=False, trials=3):
+              previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False):
     sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
     graph = dict(schema='cell.graph.v2', sampleRate=48000, nodes=[], connections=[], automation=[])
-    factors = (1, 16, 8, 4, 2, 1, 1, 1) if uneven else (8,) * 8
-    for i, factor in enumerate(factors):
-        node = 'fx' + str(i)
-        graph['nodes'].append(dict(id=node, type='gain', gainDb=-18) if cheap else
-                              dict(id=node, type='saturator', driveDb=3+i, oversampling=factor))
-        graph['connections'] += [{'from': 'input', 'to': node}, {'from': node, 'to': 'output'}]
+    if staggered or reverse:
+        # Four equally expensive branches with zero to three cheap stages.
+        # Reversing puts all saturators at the earliest possible level.
+        for branch in range(4):
+            source = 'input'
+            for stage in range(branch + 1):
+                node = f'b{branch}n{stage}'
+                if stage == (0 if reverse else branch):
+                    graph['nodes'].append(dict(id=node, type='saturator', driveDb=6, oversampling=16))
+                    graph['automation'].append(dict(sample=3073+branch*31, node=node, parameter='driveDb', value=12))
+                else:
+                    graph['nodes'].append(dict(id=node, type='gain', gainDb=0))
+                graph['connections'].append({'from': source, 'to': node})
+                source = node
+            graph['connections'].append({'from': source, 'to': 'output'})
+    else:
+        factors = (1, 16, 8, 4, 2, 1, 1, 1) if uneven else (8,) * 8
+        for i, factor in enumerate(factors):
+            node = 'fx' + str(i)
+            graph['nodes'].append(dict(id=node, type='gain', gainDb=-18) if cheap else
+                                  dict(id=node, type='saturator', driveDb=3+i, oversampling=factor))
+            graph['connections'] += [{'from': 'input', 'to': node}, {'from': node, 'to': 'output'}]
     (root / 'mix.json').write_text(json.dumps(graph))
     with wave.open(str(root / 'probe.wav'), 'wb') as f:
         f.setparams((2, 2, 48000, 0, 'NONE', ''))
@@ -113,6 +129,8 @@ if __name__ == '__main__':
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument('--cheap', action='store_true', help='eight parallel gain nodes')
     workload.add_argument('--uneven', action='store_true', help='use 1x through 16x oversampling across branches')
+    workload.add_argument('--staggered', action='store_true', help='16x saturators after unequal gain chains')
+    workload.add_argument('--reverse', action='store_true', help='16x saturators before unequal gain chains')
     baseline = parser.add_mutually_exclusive_group()
     baseline.add_argument('--previous-adaptive', type=Path, help='run both builds in adaptive mode')
     baseline.add_argument('--baseline', type=Path, help='compare an earlier multicore cell_graph_demo build')
@@ -126,4 +144,5 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as directory:
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
-                  args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials)
+                  args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials,
+                  args.staggered, args.reverse)

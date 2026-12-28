@@ -413,6 +413,22 @@ auto pool = std::make_shared<RenderPool>(4, 256, WorkerPriority::normal,
 Player player(document, spec, pool);
 ```
 
+During preparation, an adaptive player also tries aligning independent
+branches at the output. A reverse walk places each producer in the level
+immediately before its earliest consumer. This can put expensive effects
+behind unequal chains of cheap nodes in the same batch. The candidate must
+use no more parallel batches or control scratch spans. The planner simulates
+longest-job-first dispatch at every usable team size from two to the pool
+limit, capped at the widest level in either plan. It requires at least 6.25%
+lower estimated cost at the widest size and no estimated regression at any
+smaller size. Serial execution and fixed pools keep their original order.
+Mixing within a destination always uses the original route order.
+
+These estimates use node type, oversampling, routing and modulation. They
+do not predict worker wakeups, channel splitting or independent width changes
+between levels. Planning finishes before control buffers are assigned and
+adds no work to the audio callback. Benchmark on the intended machine.
+
 The unit of measurement is a whole dependency level within one automation
 segment. This includes the actual cost of waking and joining workers. Each
 player prepares a bounded history per level and per power-of-two size range
@@ -536,6 +552,9 @@ python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo
 The benchmark compares fixed (`candidate`) and adaptive passes in alternating
 order and checks WAVE hashes across modes and thread counts before profiling.
 Omit `--uneven` for equal-cost branches or use `--cheap` for gain-only branches.
+Use `--staggered` for four 16x saturators following zero to three unity gain
+stages. Use `--reverse` to place the saturators first as a control. Both
+graphs automate drive at the same offsets.
 Use `--previous-adaptive path/to/older/cell_graph_demo` to compare two
 adaptive implementations. The older executable must support `--adaptive`.
 Add `--large --trials 5` to compare 256, 512, 1024 and 2048 frames over
