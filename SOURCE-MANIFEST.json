@@ -409,6 +409,11 @@
       "sha256": "cefce1ae1cdf0a0b44debb2501cbbb7b49672d673923b1bd16af9198732bd482"
     },
     {
+      "path": "examples/portable_graph/callback_probe.cpp",
+      "bytes": 12016,
+      "sha256": "8c7313b73a7df4d5fda7e3491756777e3e37e6222a4c4a06a2e815c39609a2a8"
+    },
+    {
       "path": "examples/portable_graph/compensated.json",
       "bytes": 1041,
       "sha256": "7805a95f7dab90f0b4fc612807c0fd6da7ad5514f7ba52aedc53bea48116cc13"
@@ -482,6 +487,11 @@
       "path": "examples/portable_graph/tempo-modulation.json",
       "bytes": 477,
       "sha256": "db8e68f4f2c693196690fa2f793bda5d392948ce9a721d6db2b7296174568e6b"
+    },
+    {
+      "path": "examples/portable_graph/trace_scheduling.py",
+      "bytes": 6426,
+      "sha256": "1bef7437f8608cfec42a8c332f5a308540b45b468cc83fa0e5bdccbff6692867"
     },
     {
       "path": "examples/portable_graph/tremolo.json",
@@ -710,8 +720,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 81914,
-      "sha256": "dd8562d22bff298b2b524708fe41ea53e343208ecc6130a7a769b2b931d3c8f7"
+      "bytes": 83330,
+      "sha256": "ea409a7b2219edaae4c00a8904fd954ded8a8e268ecc5a597657dc4d87f774fd"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -870,8 +880,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 66869,
-      "sha256": "2680fceca5ad08ca3eab53406a8a19062bebcbc86d8a84c7ab6fa5b198a1c021"
+      "bytes": 71652,
+      "sha256": "610fa75a484a04d05ed7c26ff4cc8f0d1d76c81d3adedc5a39f980400c20a94d"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -2025,8 +2035,8 @@
     },
     {
       "path": "src/audio_device.cpp",
-      "bytes": 37037,
-      "sha256": "1ed10f6d810b659fbd69bf63cb7859ac67c6693368f5fedc7222c87499042ad2"
+      "bytes": 37545,
+      "sha256": "13b0a2f1a411f4a3efdc80bf708a25ab45c4426e923154defbda5ae6d04ec745"
     },
     {
       "path": "src/audio_file.cpp",
@@ -3379,6 +3389,11 @@
       "sha256": "4b14b63368bc6f29c83274e66a03117532a081e626d8582c07470022d8a4fd47"
     },
     {
+      "path": "tests/test_graph_callback_probe.py",
+      "bytes": 4348,
+      "sha256": "f662906e8aeecfb9905aa42e47a14d8b9460552213ff43f48c8007470d528313"
+    },
+    {
       "path": "tests/test_macos_editor.py",
       "bytes": 7165,
       "sha256": "114f37cf8c0748b4a93285eec72ea50a1f3a37e65fcf7db81d4bee35bcd19c75"
@@ -4065,8 +4080,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 26200,
-      "sha256": "c1aedb19b4511c42b655f0d1b5810ff8913b57f9aab7d0d50f783d2bef551038"
+      "bytes": 26339,
+      "sha256": "4833c1b9f8f389d322304628ce87647b0782018515ca1bda5ac5ab39f342704a"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

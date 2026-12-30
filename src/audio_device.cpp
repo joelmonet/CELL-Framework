@@ -176,6 +176,14 @@ struct Device::Impl {
         for(unsigned iteration=0;iteration<256&&pulseActive(p.device);++iteration){
             const auto writable=reinterpret_cast<ma_pa_stream_writable_size_proc>(api.pa_stream_writable_size)(stream);
             if(writable==size_t(-1)){p.interrupted.store(true,std::memory_order_release);break;}
+#if defined(CELL_EXPERIMENTAL_PULSE_REMAINDERS)
+            // A wake can expose one period plus just a few frames. After
+            // servicing it, leave a sub-eighth-period remainder writable for
+            // the next notification. Never defer a first request or duplex I/O.
+            if (iteration && !p.device.capture.channels && p.negotiated.playbackPeriods >= 3 &&
+                writable / stride < std::min(p.pulseQuantum, p.negotiated.playbackPeriodFrames) / 8)
+                break;
+#endif
             const auto requested=std::min(writable,std::size_t(p.pulseQuantum)*stride);if(requested<stride)break;
             size_t bytes=requested;void* output{};
             if(reinterpret_cast<ma_pa_stream_begin_write_proc>(api.pa_stream_begin_write)(stream,&output,&bytes)<0||!bytes){p.interrupted.store(true,std::memory_order_release);break;}

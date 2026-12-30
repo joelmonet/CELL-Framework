@@ -737,6 +737,84 @@ worst miss. Pacing uses the operating system's sleep timer on the offline
 driver. Its resolution and scheduling can dominate short buffers. Confirm
 suspected underruns with a host or device trace before tuning the audio path.
 
+### Correlating callbacks with Linux scheduling and server underruns
+
+Build `cell_graph_callback_probe` with the desktop SDK examples. This is a
+silent diagnostic. It preloads stereo source samples and the graph flush,
+runs the adaptive player in memory and writes zeros to any opened output.
+It never requests an input device. The digest covers the processed planar
+float samples before silencing. Compare it on the same architecture across
+thread counts and callback sizes. The callback only records into prepared
+storage. JSON serialization and hashing take place after stop.
+
+```sh
+cmake -S framework -B build-trace -DCMAKE_BUILD_TYPE=Release -DCELL_SDK_EXAMPLES=ON
+cmake --build build-trace --target cell_graph_callback_probe --config Release
+build-trace/cell_graph_callback_probe --paced song.cellgraph 4 256 150 > paced.json
+```
+
+Arguments after the mode are the archive, thread count (1–64), requested
+frames (16–4096) and optional dispatch reserve in microseconds (0–1000000).
+Without a reserve the dispatch cutoff is disabled. The adaptive threshold
+is 256 frames. Limit the fixture to 30 seconds, 4194304 frames including the
+flush and 65536 callbacks. Exceeding a limit fails the run. With `--paced`
+the driver schedules against frame zero. A final partial block has a full
+callback period, as it does during device playback. This differs from
+`profile-project`, which budgets the file and flush slices independently.
+
+To exercise the output device, enable `CELL_SDK_AUDIO_DEVICE` and supply
+the existing device dependency. For example, on Linux with miniaudio 0.11.23
+
+```sh
+cmake -S framework -B build-trace -DCELL_SDK_AUDIO_DEVICE=ON -DCELL_MINIAUDIO_INCLUDE_DIR=/path/to/miniaudio
+cmake --build build-trace --target cell_graph_callback_probe --config Release
+python3 examples/portable_graph/trace_scheduling.py build-trace/cell_graph_callback_probe --pulse song.cellgraph 4 256 150 > pulse.json
+```
+
+Use `--device` for the default backend, `--pulse` for PulseAudio or
+`--alsa` for ALSA. An unavailable device or incompatible stereo rate fails
+the run. Device callbacks can arrive in bursts. They have no synthesized
+release timestamp. A reserve applies to the delivered callback period from
+entry, shared by all chunks if the backend supplies a larger block.
+
+The `cell.graph-callback-trace.v1` report records the start and end of
+processing in monotonic nanoseconds, callback and processed frame counts,
+dispatches, helper waits and deadline fallbacks. Linux adds caller CPU
+time and endpoint CPU numbers. Only paced Linux runs sample thread context
+switches and page faults. Unavailable values are null. The device's own
+`callbackOverruns` counts the whole callback including instrumentation
+and silence, and can include extra callbacks around stop. PulseAudio
+`serverPlaybackUnderruns` counts server notifications during playback,
+separate from startup. Windows around notifications are bounded by polls
+on the lifecycle thread. A single server underrun can affect several
+blocks, or arrive after the associated block. Other backends report null
+for those counters. A virtual sink cannot qualify a physical interface.
+
+The optional Linux Python wrapper accepts the same probe arguments. It
+samples /proc/stat and, where accessible at the current cgroup root,
+cpu.stat about every 4 ms in another process. The `scheduling` section
+retains counter changes, maximum sample window, over-budget counts and
+the 16 longest calls among missed blocks. `sameCpuStealWindow` requires
+matching CPU numbers at entry and exit and an overlapping interval with
+an increase in that virtual CPU's steal ticks. It is null for different
+or unobserved CPUs. Matching endpoints cannot exclude a migration away
+and back. Throttling is cgroup-wide. Sampling, delayed accounting and
+counter resolution can all affect overlap. These are associations only.
+Compare with direct runs without the sampler and confirm on hardware.
+
+The default PulseAudio path drains the writable area. To compare an
+experimental Linux build, configure a separate build directory with
+`-DCELL_SDK_EXPERIMENTAL_PULSE_REMAINDERS=ON` and the same device settings.
+The probe records this setting in `device.experimentalPulseRemainders`.
+The experiment reduced callback overruns on a virtual sink, but some runs
+had **more server underruns**. Check both counters before using it.
+For playback-only streams with at least three reported periods, this
+build can leave a remainder smaller than one eighth of the smaller of the
+requested and negotiated periods writable for the next notification.
+It services the first write immediately. This avoids issuing very short
+extra callbacks while preserving the DSP sample sequence. Duplex streams
+still drain the full writable area to keep capture and playback aligned.
+
 ### Serial CPU diagnostics
 
 ```sh
