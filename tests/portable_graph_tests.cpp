@@ -2,6 +2,7 @@
 #include "../examples/portable_graph/processor.hpp"
 #include "allocation_watch.hpp"
 #include <cell/json.hpp>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -516,6 +517,39 @@ graph::Document saturationGraph(unsigned factor, bool dry = false) {
     if (dry)
         text += R"(,{"from":"input","to":"output"})";
     return graph::Document::parse(text + R"(],"automation":[]})");
+}
+
+void halfbandHistory() {
+    // Independent shift registers exercise the half-band phases without
+    // using the implementation's circular indexing or mirrored storage.
+    dsp::HalfbandCoefficients h;
+    dsp::HalfbandUp up;
+    dsp::HalfbandDown down;
+    const auto push = [](auto& history, double sample) {
+        std::move_backward(history.begin(), history.end() - 1, history.end());
+        history[0] = sample;
+    };
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        std::array<double, 32> input{};
+        std::array<double, 64> output{};
+        up.reset();
+        down.reset();
+        for (unsigned i = 0; i < 509; ++i) {
+            const double x = (int(i * 71 % 503) - 251) / 256.;
+            const double y = (int(i * 13 % 211) - 105) / 128.;
+            push(input, x);
+            push(output, y);
+            double odd = 0, value = .5 * output[32];
+            for (unsigned j = 0; j < 16; ++j) {
+                odd += (input[j] + input[31 - j]) * (2 * h.odd[j]);
+                value += (output[2 * j + 1] + output[63 - 2 * j]) * h.odd[j];
+            }
+            const auto pair = up.process(x, h);
+            check(pair[0] == input[16] && pair[1] == odd, "Half-band interpolation history");
+            check(down.process(y, x, h) == value, "Half-band decimation history");
+            push(output, x);
+        }
+    }
 }
 
 void saturation() {
@@ -1381,6 +1415,7 @@ int main() {
         liveCompensation();
         automationControls();
         musicalIntents();
+        halfbandHistory();
         saturation();
         multichannelRouting();
         stereoPosition();

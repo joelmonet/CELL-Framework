@@ -870,8 +870,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 63057,
-      "sha256": "9cff34fe993989d19b3018a1d3a6ead0947c16c18ee27fd49804535b18cf65dc"
+      "bytes": 63480,
+      "sha256": "624cd44295cff7f87570e315883f951eb225faffc4463400c1fe4c4353c184c0"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -1590,8 +1590,8 @@
     },
     {
       "path": "include/cell/oversampling.hpp",
-      "bytes": 6838,
-      "sha256": "927b18141516ae1115c97103e1067e5ea212f7dd01f530d8418563f85a2ef39a"
+      "bytes": 7120,
+      "sha256": "55d0268774ffd849e9a6e14abfc85fc7a497de5e15dd9dba0826c234e85cc307"
     },
     {
       "path": "include/cell/owned_audio.hpp",
@@ -3115,8 +3115,8 @@
     },
     {
       "path": "tests/portable_graph_tests.cpp",
-      "bytes": 71370,
-      "sha256": "95ea214797f17d63ad3f041f75d97d19966bb1738406567e8657c47b718c03ea"
+      "bytes": 72779,
+      "sha256": "c5bd622f28a95badfc4adb198e03ee0536ac17a481fc05e39c3135c443276873"
     },
     {
       "path": "tests/prepared_exchange_transition_tests.cpp",

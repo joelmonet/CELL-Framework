@@ -27,35 +27,41 @@ public:
     std::array<double, 16> odd{};
 };
 
+// Mirror the 32-sample history so the symmetric FIR can read a contiguous
+// window from both ends. Keep the original tap and accumulation order.
 class HalfbandUp {
 public:
     void reset() noexcept { history_.fill(0); next_ = 0; }
     std::array<double, 2> process(double input, const HalfbandCoefficients& h) noexcept {
-        history_[next_] = input; next_ = (next_ + 1) & 31;
+        history_[next_] = history_[next_ + 32] = input;
+        next_ = (next_ + 1) & 31;
+        const auto* window = history_.data() + next_;
         double odd{};
-        for (unsigned j = 0; j < 16; ++j) odd += (delay(j) + delay(31 - j)) * (2 * h.odd[j]);
-        return {delay(16), odd};
+        for (unsigned j = 0; j < 16; ++j) odd += (window[31 - j] + window[j]) * (2 * h.odd[j]);
+        return {window[15], odd};
     }
 private:
-    double delay(unsigned n) const noexcept { return history_[(next_ + 31 - n) & 31]; }
-    std::array<double, 32> history_{};
+    std::array<double, 64> history_{};
     unsigned next_{};
 };
 
 class HalfbandDown {
 public:
-    void reset() noexcept { history_.fill(0); next_ = 0; }
+    void reset() noexcept { even_.fill(0); odd_.fill(0); next_ = 0; }
     double process(double even, double odd, const HalfbandCoefficients& h) noexcept {
-        push(even);
-        double output = .5 * delay(32);
-        for (unsigned j = 0; j < 16; ++j) output += (delay(2 * j + 1) + delay(63 - 2 * j)) * h.odd[j];
-        push(odd);
+        // The center tap needs only the even sample from 16 pairs ago.
+        // The odd phase uses the 32 previous odd samples, before this pair.
+        const auto* window = odd_.data() + next_;
+        double output = .5 * even_[next_ & 15];
+        even_[next_ & 15] = even;
+        for (unsigned j = 0; j < 16; ++j) output += (window[31 - j] + window[j]) * h.odd[j];
+        odd_[next_] = odd_[next_ + 32] = odd;
+        next_ = (next_ + 1) & 31;
         return output;
     }
 private:
-    void push(double input) noexcept { history_[next_] = input; next_ = (next_ + 1) & 63; }
-    double delay(unsigned n) const noexcept { return history_[(next_ + 63 - n) & 63]; }
-    std::array<double, 64> history_{};
+    std::array<double, 16> even_{};
+    std::array<double, 64> odd_{};
     unsigned next_{};
 };
 

@@ -723,6 +723,13 @@ integer group delay. The declared delays are 0, 32, 48, 56 and 60 samples,
 respectively. Frequency response and phase around the filter cutoff are
 properties of the selected DSP.
 
+The half-band stages mirror the odd-phase input history to avoid wrapping
+indices for every filter tap. Decimation keeps just the 16 even samples
+needed for the center tap. This costs 384 extra bytes per stage per channel
+(1,536 bytes at 16×) with no additional latency or callback allocations.
+Rebuild the SDK and all clients that embed the oversampling classes together
+because the in-memory filter layout has changed.
+
 Drive supports sample-timed automation and V3 intent bindings. A parameter
 edit retains the oversampling filter history. An oversampling factor is a
 structural setting. If changing it alters total graph latency, open a new
