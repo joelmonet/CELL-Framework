@@ -125,4 +125,24 @@ RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
                              const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
                              std::optional<std::chrono::microseconds> reserve);
 
+// Optional offline diagnostics for blocks with no parallel dispatch.
+// CPU time belongs to the calling thread. Elapsed time also includes waits
+// and preemption. Resolution and timer overhead depend on the operating system.
+struct SerialBlockProfile {
+    struct Sample {
+        std::int64_t firstFrame{};
+        std::uint32_t frames{};
+        double nanoseconds{}, cpuNanoseconds{};
+    };
+    std::uint64_t blocks{}, overBudgetOnCpu{}, overBudgetPartial{};
+    double elapsedNanoseconds{}, cpuNanoseconds{}, peakBudgetPercent{};
+    std::optional<Sample> slowestBlock, peakBudgetBlock;
+};
+
+// A non-null output requests a per-thread clock and throws if unavailable.
+// The output is replaced only after a successful pass.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile*);
+
 } // namespace cell::graph

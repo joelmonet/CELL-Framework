@@ -682,6 +682,37 @@ a DAW callback or physical device need their own run.
 SDK clients can call `graph::profileProject()` from
 `<cell/graph_project.hpp>`.
 
+### Serial CPU diagnostics
+
+```sh
+build-graph/cell_graph_demo profile-project song.cellgraph --serial-cpu --threads 4 --adaptive 256 512 1024 2048
+```
+
+Use `--serial-cpu` to compare elapsed time with caller thread CPU time.
+The offline profiler samples the CPU clock just outside the elapsed timer.
+It retains results only for blocks that never dispatched a parallel batch,
+including serial calibration and fallback blocks. A partially parallel block
+is excluded even when the caller did all the work. A one-thread run measures
+every block. The graph player and live audio callback never read this clock.
+
+The optional `serialCpu` object reports block count, elapsed and CPU totals,
+and paired CPU and elapsed times for the longest call (`slowestBlock`) and
+highest percentage of available time (`peakBudgetBlock`). Both are null
+when no block qualified. `overBudgetPartial` counts misses on blocks shorter
+than the chosen size, including a short tail flush. `overBudgetOnCpu` counts
+serial blocks exceeding their own audio budget on both clocks. Subtract
+that count from `overBudgetWithoutDispatch` to find wall-time misses where
+the thread used less than or equal to the budget in CPU time. A large gap
+can reflect preemption or waiting. It cannot identify a particular cause.
+The clocks have different resolution and reading them costs time. CPU time
+can exceed elapsed time, particularly on Windows where thread accounting
+can be coarse. Compare totals over repeated runs before drawing conclusions.
+
+The C++ overload of `profileProject` takes a final `SerialBlockProfile*`.
+An unavailable thread clock raises an error when requested. Omitting the
+option leaves `serialCpu` null and avoids CPU clock reads. The benchmark
+script accepts the same flag when both profiled executables support it.
+
 ### Oversampled saturation
 
 V2 and V3 accept a `saturator` node with `driveDb` in [0, 36] and a fixed

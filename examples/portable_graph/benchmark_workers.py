@@ -12,7 +12,8 @@ import wave
 
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
-              previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False, seconds=1, reserve=None):
+              previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False,
+              seconds=1, reserve=None, serial_cpu=False):
     sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
@@ -59,6 +60,8 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
         return ["--threads", str(threads)] + (["--adaptive"] if build in ("previousAdaptive", "adaptive") else [])
 
     profile_options = ['--min-frames', str(minimum)] if minimum is not None else []
+    if serial_cpu:
+        profile_options.append('--serial-cpu')
     if reserve is not None:
         profile_options.extend(['--reserve-us', str(reserve)])
     digests = set()
@@ -112,6 +115,15 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                 misses = {key: sum(r[key] for r in group) if all(key in r for r in group) else None
                           for key in ("overBudgetWithoutDispatch", "overBudgetWithSlowJoins",
                                       "overBudgetWithBusyFallbacks")}
+                if serial_cpu:
+                    samples = [r["serialCpu"] for r in group]
+                    if any(s["blocks"] > r["blocks"] or
+                           max(s["overBudgetOnCpu"], s["overBudgetPartial"]) > r["overBudgetWithoutDispatch"]
+                           for s, r in zip(samples, group)):
+                        raise RuntimeError("Inconsistent serial CPU accounting")
+                    misses["serialCpu"] = {k: sum(s[k] for s in samples) for k in
+                                           ("blocks", "elapsedNanoseconds", "cpuNanoseconds",
+                                            "overBudgetOnCpu", "overBudgetPartial")}
                 summary.append(dict(**misses, widthBatches=widths, build=build, threads=threads, frames=size, medianMs=round(ms, 3),
                                     speedup=round(serial/ms, 3), overBudget=sum(r['overBudgetBlocks'] for r in group),
                                     medianP999Ms=round(statistics.median(r['p999Nanoseconds'] for r in group) / 1e6, 3),
@@ -151,6 +163,7 @@ if __name__ == '__main__':
     parser.add_argument('--min-frames', type=int, help='override the profiler dispatch threshold')
     parser.add_argument('--seconds', type=int, default=1, help='input duration in seconds (1-60)')
     parser.add_argument('--reserve-us', type=int, help='enable cutoff with this much time reserved per block')
+    parser.add_argument('--serial-cpu', action='store_true', help='measure caller CPU on undispatched blocks in both builds')
     parser.add_argument('--large', action='store_true', help='profile 256, 512, 1024 and 2048 frames')
     parser.add_argument('--trials', type=int, default=3, help='number of passes per configuration')
     args = parser.parse_args()
@@ -164,4 +177,4 @@ if __name__ == '__main__':
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
                   args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials,
-                  args.staggered, args.reverse, args.seconds, args.reserve_us)
+                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu)

@@ -198,6 +198,7 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
     using cell::json::Value;
     std::vector<std::uint32_t> sizes;
     unsigned threads = 1, minimum = 256;
+    bool measureSerial = false;
     auto priority = cell::graph::WorkerPriority::normal;
     auto policy = cell::graph::SchedulingPolicy::fixed;
     std::optional<std::chrono::microseconds> reserve;
@@ -206,6 +207,10 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
         const std::string_view option(argv[first++]);
         if (option == "--adaptive") {
             policy = cell::graph::SchedulingPolicy::adaptive;
+            continue;
+        }
+        if (option == "--serial-cpu") {
+            measureSerial = true;
             continue;
         }
         if (option == "--audio-priority") {
@@ -234,7 +239,9 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
 
     Value::Array runs;
     for (const auto frames : sizes) {
-        const auto result = cell::graph::profileProject(project, frames, {}, pool, reserve);
+        cell::graph::SerialBlockProfile serial;
+        const auto result = cell::graph::profileProject(project, frames, {}, pool, reserve,
+                                                        measureSerial ? &serial : nullptr);
         Value::Object widths;
         for (unsigned i = 1; i < result.scheduling.widthBatches.size(); ++i)
             if (const auto n = result.scheduling.widthBatches[i])
@@ -248,7 +255,21 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
                 {"busyFallbacks", Value(block.busyFallbacks)}, {"deadlineFallbacks", Value(block.deadlineFallbacks)},
                 {"slowJoins", Value(block.slowJoins)}, {"joinWaitNanoseconds", Value(block.joinWaitNanoseconds)}});
         }
+        Value serialCpu;
+        if (measureSerial) {
+            const auto sample = [](const std::optional<cell::graph::SerialBlockProfile::Sample>& b) {
+                if (!b) return Value{};
+                return Value(Value::Object{{"firstFrame", Value(b->firstFrame)}, {"frames", Value(b->frames)},
+                    {"nanoseconds", Value(b->nanoseconds)}, {"cpuNanoseconds", Value(b->cpuNanoseconds)}});
+            };
+            serialCpu = Value(Value::Object{{"blocks", Value(serial.blocks)},
+                {"elapsedNanoseconds", Value(serial.elapsedNanoseconds)}, {"cpuNanoseconds", Value(serial.cpuNanoseconds)},
+                {"overBudgetOnCpu", Value(serial.overBudgetOnCpu)}, {"overBudgetPartial", Value(serial.overBudgetPartial)},
+                {"peakBudgetPercent", Value(serial.peakBudgetPercent)}, {"peakBudgetBlock", sample(serial.peakBudgetBlock)},
+                {"slowestBlock", sample(serial.slowestBlock)}});
+        }
         runs.emplace_back(Value::Object{
+            {"serialCpu", std::move(serialCpu)},
             {"frames", Value(result.frames)}, {"channels", Value(result.channels)},
             {"sampleRate", Value(result.sampleRate)}, {"latencyFrames", Value(result.latencyFrames)},
             {"tailFrames", Value(result.tailFrames)},
@@ -446,7 +467,7 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"
                 "       cell_graph_demo extract-wave project.cellgraph source.wav\n"
                 "       cell_graph_demo render-project project.cellgraph output.wav [--threads N [--adaptive]]\n"
-                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [--adaptive] [block-frames ...]\n"
+                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [--serial-cpu] [--adaptive] [block-frames ...]\n"
                 "       cell_graph_demo check-render project.cellgraph reference.wav [tolerance]\n"
                 "       cell_graph_demo listener-yaw scene.json output.json sample degrees [sample degrees ...]\n"
                 "       cell_graph_demo intent graph.json output.json id sample value\n"

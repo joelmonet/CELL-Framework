@@ -11,6 +11,14 @@
 #include <cfenv>
 #include <cstring>
 #include <mutex>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 namespace cell::graph {
 namespace {
@@ -498,11 +506,30 @@ struct BlockTimes {
     }
 };
 
+// Read outside the elapsed-time interval. Never substitute process time,
+// which would count workers and unrelated threads in the same host.
+std::uint64_t threadCpuNanoseconds() {
+#if defined(_WIN32)
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        const auto ticks = [](FILETIME v) {
+            return (std::uint64_t(v.dwHighDateTime) << 32) | v.dwLowDateTime;
+        };
+        return (ticks(kernel) + ticks(user)) * 100;
+    }
+#elif defined(CLOCK_THREAD_CPUTIME_ID) && !defined(__EMSCRIPTEN__)
+    timespec t{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0)
+        return std::uint64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+#endif
+    throw std::runtime_error("Graph profiling requires a working per-thread CPU clock for --serial-cpu");
+}
+
 template<bool Measure = false, class Sink>
 RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
                   const audio::FileWorkCheck& check, Sink sink,
                   std::uint32_t blockFrames = renderBlockFrames, std::shared_ptr<RenderPool> pool = {},
-                  std::optional<std::chrono::microseconds> reserve = {}) {
+                  std::optional<std::chrono::microseconds> reserve = {}, bool measureCpu = false) {
     const OfflineFloatEnvironment floatEnvironment;
     const ScopedNoDenormals noDenormals;
     const ProcessSpec spec{info.sampleRate, blockFrames, info.channels};
@@ -525,12 +552,15 @@ RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& inf
             const auto budget = std::chrono::duration<double>(double(count) / spec.sampleRate);
             const auto allowance = reserve ? std::chrono::duration_cast<Clock::duration>(
                 std::max(std::chrono::duration<double>::zero(), budget - std::chrono::duration<double>(*reserve))) : Clock::duration::zero();
+            const auto cpuStart = measureCpu ? threadCpuNanoseconds() : 0;
             const auto start = Clock::now();
             const bool processed = player.process(block, {}, reserve ? start + allowance : DispatchCutoff::max());
             const auto end = Clock::now();
+            const auto cpuEnd = measureCpu ? threadCpuNanoseconds() : 0;
+            require(cpuEnd >= cpuStart, "Thread CPU clock moved backwards");
             require(processed, "Graph player rejected its render block");
             sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count(),
-                 player.renderStats());
+                 player.renderStats(), double(cpuEnd - cpuStart));
         } else {
             require(player.process(block), "Graph player rejected its render block");
             sink(buffer, block, offset, count);
@@ -637,6 +667,13 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
 RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                              const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
                              std::optional<std::chrono::microseconds> reserve) {
+    return profileProject(project, blockFrames, check, std::move(pool), reserve, nullptr);
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile* serial) {
+    SerialBlockProfile local;
     require(!reserve || reserve->count() >= 0, "Negative dispatch reserve");
     BlockTimes timings;
     require(blockFrames > 0 && blockFrames <= (1u << 20),
@@ -654,7 +691,7 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     result.threads = pool ? pool->threads() : 1;
     RenderStats previous{};
     result.scheduling = renderBlocks<true>(project, info, result.frames, check,
-        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds, const RenderStats& total) {
+        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds, const RenderStats& total, double cpuNs) {
             // Sample only after the timer stops. No per-job clocks or history.
             const RenderBlockTiming block{firstFrame, frames, nanoseconds,
                 total.parallelBatches - previous.parallelBatches,
@@ -665,6 +702,25 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                 total.joinWaitNanoseconds - previous.joinWaitNanoseconds};
             previous = total;
             const auto budget = frames * nanosecondsPerFrame;
+            const auto percent = 100 * nanoseconds / budget;
+            if (serial && !block.parallelBatches) {
+                ++local.blocks;
+                local.elapsedNanoseconds += nanoseconds;
+                local.cpuNanoseconds += cpuNs;
+                if (nanoseconds > budget) {
+                    if (cpuNs > budget) ++local.overBudgetOnCpu;
+                    if (frames < blockFrames) ++local.overBudgetPartial;
+                }
+                const SerialBlockProfile::Sample sample{firstFrame, frames, nanoseconds, cpuNs};
+                if (!local.slowestBlock || nanoseconds > local.slowestBlock->nanoseconds)
+                    local.slowestBlock = sample;
+                // A short final block can use more of its budget than the
+                // longest single call. Preserve both locations and clocks.
+                if (!local.peakBudgetBlock || percent > local.peakBudgetPercent) {
+                    local.peakBudgetBlock = sample;
+                    local.peakBudgetPercent = percent;
+                }
+            }
             timings.add(nanoseconds);
             ++result.blocks;
             if (nanoseconds > budget) {
@@ -674,10 +730,10 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                 if (!block.parallelBatches) ++result.overBudgetWithoutDispatch;
             }
             result.processingNanoseconds += nanoseconds;
-            result.peakBudgetPercent = std::max(result.peakBudgetPercent, 100 * nanoseconds / budget);
+            result.peakBudgetPercent = std::max(result.peakBudgetPercent, percent);
             if (!result.slowestBlock || nanoseconds > result.slowestBlock->nanoseconds)
                 result.slowestBlock = block;
-        }, blockFrames, std::move(pool), reserve);
+        }, blockFrames, std::move(pool), reserve, serial != nullptr);
 
     if (result.slowestBlock) {
         const auto peak = result.slowestBlock->nanoseconds;
@@ -688,6 +744,7 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     if (result.frames)
         result.averageBudgetPercent = 100 * result.processingNanoseconds /
                                       (double(result.frames) * nanosecondsPerFrame);
+    if (serial) *serial = local;
     return result;
 }
 

@@ -74,6 +74,32 @@ def main(cli):
         assert single["slowestBlock"]["parallelBatches"] == 1
         assert single["slowestBlock"]["workerNodes"] <= 1
         assert single["overBudgetWithoutDispatch"] == 0
+        assert single["serialCpu"] is None
+        # CPU diagnostics count undispatched blocks only. Avoid timing thresholds
+        # because the per-thread clock resolution is platform dependent.
+        measured = report("profile-project", one, "--serial-cpu", 64)["runs"][0]
+        cpu = measured["serialCpu"]
+        assert cpu["blocks"] == measured["blocks"]
+        assert cpu["elapsedNanoseconds"] == measured["processingNanoseconds"]
+        assert cpu["cpuNanoseconds"] >= cpu["slowestBlock"]["cpuNanoseconds"] >= 0
+        assert cpu["slowestBlock"]["firstFrame"] == measured["slowestBlock"]["firstFrame"]
+        assert cpu["slowestBlock"]["nanoseconds"] == measured["slowestBlock"]["nanoseconds"]
+        assert 0 <= cpu["overBudgetOnCpu"] <= measured["overBudgetWithoutDispatch"]
+        assert 0 <= cpu["overBudgetPartial"] <= measured["overBudgetWithoutDispatch"]
+        assert cpu["peakBudgetPercent"] == measured["peakBudgetPercent"]
+        peak = cpu["peakBudgetBlock"]
+        expected = peak["nanoseconds"] * measured["sampleRate"] / (1e7 * peak["frames"])
+        assert abs(expected - cpu["peakBudgetPercent"]) < 1e-6
+        partial = report("profile-project", one, "--serial-cpu", 32768)["runs"][0]
+        assert partial["serialCpu"]["overBudgetPartial"] == partial["overBudgetBlocks"]
+        dispatched = report("profile-project", one, "--threads", 3, "--min-frames", 1,
+                            "--serial-cpu", 64)["runs"][0]["serialCpu"]
+        assert dispatched == dict(blocks=0, cpuNanoseconds=0, elapsedNanoseconds=0,
+                                  overBudgetOnCpu=0, overBudgetPartial=0, peakBudgetPercent=0,
+                                  peakBudgetBlock=None, slowestBlock=None)
+        local = report("profile-project", one, "--threads", 3, "--min-frames", 1, "--serial-cpu",
+                       "--reserve-us", 1000000, 64)["runs"][0]
+        assert local["serialCpu"]["blocks"] == local["blocks"] and local["deadlineFallbacks"]
         for stats in [*runs, *learned, expired, single]:
             slow = stats["slowestBlock"]
             for key in ("parallelBatches", "workerNodes", "slowJoins", "busyFallbacks",
