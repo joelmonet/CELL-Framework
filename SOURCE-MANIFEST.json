@@ -210,8 +210,8 @@
     },
     {
       "path": "examples/auv3_gain/main.mm",
-      "bytes": 14156,
-      "sha256": "b3ceff417efc4a8d580f7b9c967afb6098e7903bd9dfbac23803fcd0da29418e"
+      "bytes": 14626,
+      "sha256": "47160ee556487cf61f3da212ef8bf13d1d4621f5f19b3b93feb2b21365de40ba"
     },
     {
       "path": "examples/auv3_gain/midi_check.mm",
@@ -4140,8 +4140,8 @@
     },
     {
       "path": "tools/qualify_reaper.lua",
-      "bytes": 9477,
-      "sha256": "3868325a4793c1cc1e8d067f48e47abb6d05843f209d0066eafe4127e1c91ef3"
+      "bytes": 9786,
+      "sha256": "c85845e5ae6e1844cf25600702dacd86042bc87256d99e899928144d403e823b"
     },
     {
       "path": "tools/qualify_reaper.py",

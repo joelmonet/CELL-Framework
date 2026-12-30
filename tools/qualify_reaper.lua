@@ -156,7 +156,16 @@ local function finish(ok, result)
         reaper.OnStopButton()
         reaper.Main_SaveProjectEx(0, root .. "/" .. format .. "-failed.rpp", 8)
     end
-    reaper.Main_OnCommand(40004, 0) -- File: Quit REAPER
+    local function quit()
+        reaper.Main_OnCommand(40004, 0) -- File: Quit REAPER
+    end
+    if os.getenv("CELL_REAPER_OFFLINE_SETUP") == "1" then
+        -- Return from the Mac startup script before asking the host to tear
+        -- down its project. The parent still requires a clean process exit.
+        reaper.defer(quit)
+    else
+        quit()
+    end
 end
 
 if inspect then

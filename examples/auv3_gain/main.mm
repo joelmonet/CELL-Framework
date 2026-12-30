@@ -42,8 +42,12 @@ constexpr UInt32 frames = 128;
 constexpr double sampleRate = 48000;
 #if TARGET_OS_OSX
 constexpr auto instantiationOptions = kAudioComponentInstantiation_LoadOutOfProcess;
+// PlugInKit can list the extensions before Core Audio publishes them. Allow
+// 15 seconds for initial registration within the host's 30-second watchdog.
+constexpr unsigned initialDiscoveryRetries = 60;
 #else
 constexpr AudioComponentInstantiationOptions instantiationOptions{};
+constexpr unsigned initialDiscoveryRetries = 20;
 #endif
 
 float inputValue(UInt32 channel) { return channel == 0 ? 0.25f : -0.5f; }
@@ -140,8 +144,13 @@ void discover(AudioComponentDescription component, NSString* name, void (^comple
             dispatch_get_main_queue(), ^{ discover(component, name, complete, discoveryAttempts - 1); });
     };
     if (!AudioComponentFindNext(nullptr, &component)) {
-        if (discoveryAttempts) retry();
-        else complete(nil, [NSString stringWithFormat:@"Core Audio did not discover %@", name]);
+        if (discoveryAttempts) {
+            if (discoveryAttempts % 20 == 0)
+                NSLog(@"Waiting for Core Audio to register %@ (%u retries left)", name, discoveryAttempts);
+            retry();
+        } else {
+            complete(nil, [NSString stringWithFormat:@"Core Audio did not discover %@", name]);
+        }
         return;
     }
 
@@ -207,7 +216,7 @@ void runGainCheck(void (^complete)(NSString*)) {
             complete(nil);
 #endif
         }, 0);
-    });
+    }, initialDiscoveryRetries);
 }
 
 void runCheck(void (^complete)(NSString*)) {
