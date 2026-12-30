@@ -1412,7 +1412,14 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
                 const bool timed = cutoff != DispatchCutoff::max();
                 const auto now = timed ? Clock::now() : DispatchCutoff::min();
                 if (now >= cutoff) {
-                    ++stats_.deadlineFallbacks;
+                    // A steady clock cannot reopen this segment's dispatch
+                    // window. Finish in prepared order with no more clock reads.
+                    for (; l < levels_.size(); ++l) {
+                        const auto& remaining = levels_[l];
+                        if (remaining.size() > 1) ++stats_.deadlineFallbacks;
+                        for (auto i : remaining) processRoutedNode(i, block, sample);
+                    }
+                    break;
                 } else if (timingStride_) {
                     const auto sizeClass = std::bit_width(block.frames - 1u) - firstSizeClass_;
                     auto& timing = timings_[l * timingStride_ + sizeClass];

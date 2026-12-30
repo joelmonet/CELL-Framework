@@ -632,7 +632,9 @@ off in plug-ins unless the host supports that arrangement.
 The third process argument is the last time to **start** a parallel batch.
 It applies to both Player and LiveSession, across event splits and both sides
 of a graph transition. On reaching the cutoff, remaining levels run on the
-caller. The scheduler always finishes work already claimed. It cannot recover
+caller in prepared order. The player stops reading the clock for the rest of
+that segment and counts each remaining parallel level as a fallback.
+The scheduler always finishes work already claimed. It cannot recover
 time lost in an earlier level or guarantee completion by the buffer deadline.
 The return value still means the block was accepted. The original overloads
 skip the clock check.
@@ -691,6 +693,50 @@ a DAW callback or physical device need their own run.
 SDK clients can call `graph::profileProject()` from
 `<cell/graph_project.hpp>`.
 
+### Measuring late starts and missed deadlines
+
+```sh
+build-graph/cell_graph_demo profile-project song.cellgraph --paced --serial-cpu --adaptive --threads 4 --reserve-us 150 256
+python3 examples/portable_graph/benchmark_workers.py build-graph/cell_graph_demo --reverse --paced --large --trials 1 --adaptive
+```
+
+By default the profiler runs as quickly as it can. With `--paced` the offline
+driver waits until each block's scheduled start before calling the player.
+Frame zero starts the clock after the first read. Frame N is due to start
+N / sample rate seconds later, including after a missed deadline. The driver
+processes all frames in order to catch up. A partial input block and the
+tail flush each get their actual frame budget. Each size and trial takes
+roughly the source duration plus the tail, or longer under overload.
+
+With `--reserve-us` the dispatch cutoff is the scheduled end minus the
+reserve. Starting late consumes available headroom. Omit the reserve to
+measure deadlines without imposing a cutoff. The reserve never changes
+the deadline used for accounting. In C++, pass a non-null `PacedProfile*`
+after the optional `SerialBlockProfile*` to request pacing.
+
+The `pacing` object is null by default. When enabled, inspect these fields.
+
+- `deadlineMisses` counts blocks finishing after their scheduled end.
+  It equals `overBudgetBlocks` plus `lateStartOnly`. The latter counts
+  missed blocks whose processing time alone fit the budget.
+- `expiredAtEntry` counts misses where the deadline had already arrived
+  before processing started. It can overlap either group.
+- `longestMissRun` measures consecutive misses. `maxStartDelayNanoseconds`
+  includes late wakeups, read or bookkeeping delays and previous overruns.
+- `missesWithoutDispatch` and `missesWithSlowJoins` describe the affected
+  blocks. A previous block can cause a later block to start late.
+- `worstMiss` is null on a clean pass. Otherwise it records the block that
+  finished furthest past its deadline, with the same fields as `slowestBlock`,
+  plus `startDelayNanoseconds`, `lateNanoseconds` and, with `--serial-cpu`,
+  `callerCpuNanoseconds` even if workers participated. The caller clock
+  excludes helper CPU. Join wait is part of elapsed processing time.
+
+The benchmark totals counts across trials and retains the largest start
+delay and longest run per configuration. Per-trial reports include the
+worst miss. Pacing uses the operating system's sleep timer on the offline
+driver. Its resolution and scheduling can dominate short buffers. Confirm
+suspected underruns with a host or device trace before tuning the audio path.
+
 ### Serial CPU diagnostics
 
 ```sh
@@ -699,7 +745,7 @@ build-graph/cell_graph_demo profile-project song.cellgraph --serial-cpu --thread
 
 Use `--serial-cpu` to compare elapsed time with caller thread CPU time.
 The offline profiler samples the CPU clock just outside the elapsed timer.
-It retains results only for blocks that never dispatched a parallel batch,
+The `serialCpu` summary covers blocks that never dispatched a parallel batch,
 including serial calibration and fallback blocks. A partially parallel block
 is excluded even when the caller did all the work. A one-thread run measures
 every block. The graph player and live audio callback never read this clock.
@@ -717,7 +763,7 @@ The clocks have different resolution and reading them costs time. CPU time
 can exceed elapsed time, particularly on Windows where thread accounting
 can be coarse. Compare totals over repeated runs before drawing conclusions.
 
-The C++ overload of `profileProject` takes a final `SerialBlockProfile*`.
+The C++ overload of `profileProject` takes a `SerialBlockProfile*` after the reserve.
 An unavailable thread clock raises an error when requested. Omitting the
 option leaves `serialCpu` null and avoids CPU clock reads. The benchmark
 script accepts the same flag when both profiled executables support it.

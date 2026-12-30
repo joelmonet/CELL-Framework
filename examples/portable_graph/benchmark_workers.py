@@ -13,7 +13,7 @@ import wave
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
               previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False,
-              seconds=1, reserve=None, serial_cpu=False):
+              seconds=1, reserve=None, serial_cpu=False, paced=False):
     sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
@@ -60,6 +60,8 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
         return ["--threads", str(threads)] + (["--adaptive"] if build in ("previousAdaptive", "adaptive") else [])
 
     profile_options = ['--min-frames', str(minimum)] if minimum is not None else []
+    if paced:
+        profile_options.append('--paced')
     if serial_cpu:
         profile_options.append('--serial-cpu')
     if reserve is not None:
@@ -115,6 +117,20 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                 misses = {key: sum(r[key] for r in group) if all(key in r for r in group) else None
                           for key in ("overBudgetWithoutDispatch", "overBudgetWithSlowJoins",
                                       "overBudgetWithBusyFallbacks")}
+                if paced:
+                    samples = [r["pacing"] for r in group]
+                    if any(s["deadlineMisses"] != s["lateStartOnly"] + r["overBudgetBlocks"]
+                           or s["deadlineMisses"] > r["blocks"]
+                           or max(s["expiredAtEntry"], s["longestMissRun"],
+                                  s["missesWithSlowJoins"] + s["missesWithoutDispatch"]) > s["deadlineMisses"]
+                           or bool(s["worstMiss"]) != bool(s["deadlineMisses"])
+                           for s, r in zip(samples, group)):
+                        raise RuntimeError("Inconsistent paced deadline accounting")
+                    misses["pacing"] = {k: sum(s[k] for s in samples) for k in
+                                        ("deadlineMisses", "lateStartOnly", "expiredAtEntry",
+                                         "missesWithSlowJoins", "missesWithoutDispatch")}
+                    for key in ("maxStartDelayNanoseconds", "longestMissRun"):
+                        misses["pacing"][key] = max(s[key] for s in samples)
                 if serial_cpu:
                     samples = [r["serialCpu"] for r in group]
                     if any(s["blocks"] > r["blocks"] or
@@ -144,7 +160,7 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                                     adaptiveSwitches=sum(r.get("adaptiveSwitches", 0) for r in group),
                                     workerNodes=sum(r['workerNodes'] for r in group)))
     print(json.dumps(dict(machine=platform.machine(), system=platform.system(), graph=graph,
-                          waveSha256=digests.pop(), seconds=seconds, reserveUs=reserve,
+                          waveSha256=digests.pop(), seconds=seconds, reserveUs=reserve, paced=paced,
                           summary=summary, runs=runs), indent=2))
 
 
@@ -163,6 +179,7 @@ if __name__ == '__main__':
     parser.add_argument('--min-frames', type=int, help='override the profiler dispatch threshold')
     parser.add_argument('--seconds', type=int, default=1, help='input duration in seconds (1-60)')
     parser.add_argument('--reserve-us', type=int, help='enable cutoff with this much time reserved per block')
+    parser.add_argument('--paced', action='store_true', help='pace each profile pass at the source rate')
     parser.add_argument('--serial-cpu', action='store_true', help='measure caller CPU on undispatched blocks in both builds')
     parser.add_argument('--large', action='store_true', help='profile 256, 512, 1024 and 2048 frames')
     parser.add_argument('--trials', type=int, default=3, help='number of passes per configuration')
@@ -177,4 +194,4 @@ if __name__ == '__main__':
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
                   args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials,
-                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu)
+                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu, args.paced)

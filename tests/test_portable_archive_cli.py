@@ -74,7 +74,23 @@ def main(cli):
         assert single["slowestBlock"]["parallelBatches"] == 1
         assert single["slowestBlock"]["workerNodes"] <= 1
         assert single["overBudgetWithoutDispatch"] == 0
-        assert single["serialCpu"] is None
+        assert single["serialCpu"] is None and single["pacing"] is None
+        paced = report("profile-project", one, "--threads", 3, "--min-frames", 1, "--paced",
+                       "--serial-cpu", "--reserve-us", 0, 64)["runs"][0]
+        timing = paced["pacing"]
+        missed = timing["deadlineMisses"]
+        assert paced["blocks"] == single["blocks"] and paced["frames"] == single["frames"]
+        assert missed == timing["lateStartOnly"] + paced["overBudgetBlocks"] <= paced["blocks"]
+        assert 0 <= timing["expiredAtEntry"] <= missed
+        assert 0 <= timing["longestMissRun"] <= missed
+        assert timing["missesWithoutDispatch"] + timing["missesWithSlowJoins"] <= missed
+        worst = timing["worstMiss"]
+        assert bool(worst) == bool(missed) == bool(timing["longestMissRun"])
+        if worst:
+            assert 0 <= worst["startDelayNanoseconds"] <= timing["maxStartDelayNanoseconds"]
+            assert worst["callerCpuNanoseconds"] >= 0 and worst["lateNanoseconds"] > 0
+            expected = worst["startDelayNanoseconds"] + worst["nanoseconds"] - 1e9 * worst["frames"] / paced["sampleRate"]
+            assert abs(expected - worst["lateNanoseconds"]) < 1e-5
         # CPU diagnostics count undispatched blocks only. Avoid timing thresholds
         # because the per-thread clock resolution is platform dependent.
         measured = report("profile-project", one, "--serial-cpu", 64)["runs"][0]

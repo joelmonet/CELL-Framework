@@ -145,4 +145,25 @@ RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
                              const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
                              std::optional<std::chrono::microseconds> reserve, SerialBlockProfile*);
 
+// Optional offline playback at the source rate. Deadlines stay anchored to
+// the first block through late starts. No device or driver is involved.
+struct PacedProfile {
+    struct Miss {
+        RenderBlockTiming block;
+        double startDelayNanoseconds{}, lateNanoseconds{};
+        std::optional<double> callerCpuNanoseconds;
+    };
+    std::uint64_t deadlineMisses{}, lateStartOnly{}, expiredAtEntry{}, longestMissRun{};
+    std::uint64_t missesWithoutDispatch{}, missesWithSlowJoins{};
+    double maxStartDelayNanoseconds{};
+    std::optional<Miss> worstMiss;
+};
+
+// A non-null PacedProfile requests pacing. CPU clocks are still opt-in.
+// Both output objects are replaced only after a successful pass.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile*,
+                             PacedProfile*);
+
 } // namespace cell::graph
