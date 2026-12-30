@@ -514,8 +514,17 @@ cutoff still needs no clock reads. No timings enter the project file.
   works alone for eight batches. The two-thread team can then recalibrate,
   but the four-thread team still has 55 batches left to wait. No workers
   are created or destroyed when the cap changes.
+* When a cap lifts after at least eight consecutive measured uses of the
+  preferred serial path, rebuild the smaller teams' stale estimates starting
+  with one helper. For example, after a four-thread failure and eight local
+  batches, measure two threads again before retrying four. If a smaller
+  team remained active, keep its measurements. The usual cost, cooldown
+  and headroom rules still apply.
 * After 32 consecutive uses of the preferred width, rotate through eligible
-  alternatives one at a time. If the supplied cutoff leaves at most 125%
+  alternatives one at a time. Skip a periodic refresh if the alternative's
+  recent peak, scaled to the current frame count, reaches the remaining
+  dispatch time. Try the next measured alternative or keep the preferred
+  width if none fit. If the supplied cutoff leaves at most 125%
   of estimated serial time, skip probes. Among calibrated widths whose
   last two or three observations all fit strictly inside the time left,
   choose the fastest median. Scale observations to the current frame count.

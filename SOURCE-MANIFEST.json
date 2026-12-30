@@ -870,8 +870,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 63480,
-      "sha256": "624cd44295cff7f87570e315883f951eb225faffc4463400c1fe4c4353c184c0"
+      "bytes": 64095,
+      "sha256": "3dd70a665413db21a2d7d93deef659b172e252f09bb84b93d988e9b662bbe95a"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -2205,8 +2205,8 @@
     },
     {
       "path": "src/graph_workers.cpp",
-      "bytes": 17921,
-      "sha256": "1db4573a6b2be4769a8ebc102849689e6e0a6dea6ceb5c78b2904454e2202307"
+      "bytes": 18698,
+      "sha256": "6ed25b5e057a7e98dc780648991531e99d5dd600ba1d965a843eb519f1f5c4f1"
     },
     {
       "path": "src/graphics_effects.cpp",
@@ -2865,8 +2865,8 @@
     },
     {
       "path": "tests/graph_workers_tests.cpp",
-      "bytes": 32404,
-      "sha256": "c6220573da15cd1a4ad269a818e42d4a9bd2cad12e4b892dc1aaf20061921d17"
+      "bytes": 35524,
+      "sha256": "d560cd2780598bd4908fc403aaa4cf514dbf3df0cdc82949059f36cc462eac87"
     },
     {
       "path": "tests/graphics_effects_tests.cpp",

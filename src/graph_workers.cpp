@@ -123,13 +123,13 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
     }
     if (!last) return 1;
     const auto width = [limit](unsigned i) { return std::min(1u << i, limit); };
+    const auto fits = [&](unsigned i) {
+        const auto& h = costs_[i];
+        return std::max({h.a, h.b, h.c}) * frames < headroomNs;
+    };
     if (tight) {
         // Prefer a measured team whose recent worst case still fits. If
         // none fits, the fastest median is our best available estimate.
-        const auto fits = [&](unsigned i) {
-            const auto& h = costs_[i];
-            return std::max({h.a, h.b, h.c}) * frames < headroomNs;
-        };
         unsigned best = 0;
         bool safe = fits(best);
         for (unsigned i = 1; i <= last; ++i) {
@@ -147,8 +147,14 @@ unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, doubl
     const auto current = std::min(preferred_, last);
     if (consecutive_ < 32) return width(current);
     // Rotate through the other measured widths, including the serial path.
-    const auto other = probe_ % last;
-    return width(other < current ? other : other + 1);
+    // A low serial median can conceal a recent spike. Skip refreshes
+    // that could repeat it, without starving the other measured widths.
+    for (unsigned n = 0; n < last; ++n) {
+        const auto other = (probe_ + n) % last;
+        const auto trial = other < current ? other : other + 1;
+        if (fits(trial)) return width(trial);
+    }
+    return width(current);
 }
 
 detail::LevelTiming::Update detail::LevelTiming::observe(
@@ -159,7 +165,16 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     const bool trained = sample.ready(frames);
     const bool refresh = trained && consecutive_ >= 32 && index != preferred_;
     const bool guarded = coolingDown() || stallGuard_;
-    if (coolingDown()) advanceHolds();
+    if (coolingDown()) {
+        const unsigned oldCap = ceiling_;
+        advanceHolds();
+        // If the caller took the last eight batches alone, the smaller
+        // teams' old estimates no longer establish that helpers are ready.
+        // Recalibrate up from one helper instead of retrying the wide team
+        // immediately. A team still doing useful work keeps its history.
+        if (oldCap && ceiling_ > oldCap && !index && !preferred_ && consecutive_ >= 7)
+            for (unsigned i = 1; i <= oldCap; ++i) costs_[i] = {};
+    }
     if (stallGuard_) --stallGuard_;
     const bool confirming = checking_ && index == checking_;
     auto stall = Stall::none;

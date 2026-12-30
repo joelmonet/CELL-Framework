@@ -304,6 +304,62 @@ void testOverlappingBackoffs() {
     }
 }
 
+void testSerialRecovery() {
+    using cell::graph::detail::LevelTiming;
+    constexpr unsigned frames = 512;
+    constexpr double ample = 1e9;
+    for (unsigned limit = 3; limit <= 64; ++limit) {
+        LevelTiming level;
+        // A wide team wins, but no smaller team pays for itself. After
+        // a loss the entire hold runs on the caller, leaving stale helpers.
+        for (unsigned w = 1; ; w = std::min(2 * w, limit)) {
+            const double cost = w == limit ? 400000 : w == 1 ? 2000000 : 2100000;
+            for (int n = 0; n < 3; ++n) level.observe(w, frames, cost);
+            if (w == limit) break;
+        }
+        check(level.select(frames, limit, ample) == limit, "wide team was not preferred");
+        check(level.observe(limit, frames, 3400000).backedOff, "missing wide hold");
+        for (int n = 0; n < 8; ++n) {
+            check(level.select(frames, limit, ample) == 1, "serial hold ended early");
+            level.observe(1, frames, 2000000);
+        }
+        check(level.select(frames, limit, 2200000) == 1, "recalibration near cutoff");
+        check(level.select(frames, limit, ample) == 2, "jumped straight to wide retry");
+        auto bad = level;
+        bad.observe(2, frames, 2600000);
+        check(bad.select(frames, limit, ample) == 2, "one cold result granted expansion");
+        check(bad.observe(2, frames, 2800000).backedOff &&
+              bad.select(frames, limit, ample) == 1, "expanded past a losing recovery team");
+        // Restore capacity one measured step at a time, including clamped widths.
+        for (unsigned w = 2; w < limit; w *= 2) {
+            for (int n = 0; n < 2; ++n) {
+                check(level.select(frames, limit, ample) == w, "recovery skipped a team");
+                level.observe(w, frames, 600000);
+            }
+        }
+        check(level.select(frames, limit, ample) == limit, "recovery never reached original width");
+    }
+
+    // An isolated serial spike leaves the median low. Do not refresh on
+    // the caller when the recent peak would miss the supplied cutoff.
+    LevelTiming refresh;
+    for (double ns : {1000000., 1800000., 1000000.}) refresh.observe(1, frames, ns);
+    for (int i = 0; i < 36; ++i) refresh.observe(2, frames, 500000);
+    check(refresh.select(frames, 2, 1800000) == 2, "unsafe serial refresh");
+    check(refresh.select(frames, 2, 1800001) == 1, "safe serial refresh blocked");
+    check(refresh.select(768, 2, 2000000) == 2, "refresh peak did not scale");
+
+    LevelTiming rotate;
+    for (double ns : {1000000., 1800000., 1000000.}) rotate.observe(1, frames, ns);
+    for (int i = 0; i < 3; ++i) rotate.observe(2, frames, 500000);
+    for (int i = 0; i < 36; ++i) rotate.observe(4, frames, 250000);
+    check(rotate.select(frames, 4, 1800000) == 2, "safe alternate refresh skipped");
+    rotate.observe(2, frames, 1900000);
+    for (int i = 0; i < 36; ++i) rotate.observe(4, frames, 250000);
+    check(rotate.select(frames, 4, 1800000) == 4, "forced an unsafe refresh");
+    check(rotate.select(frames, 4, ample) == 2, "refresh lost once headroom returned");
+}
+
 void testTailRisk() {
     using cell::graph::detail::LevelTiming;
     constexpr unsigned frames = 512;
@@ -458,6 +514,7 @@ void test() {
     testOverlappingBackoffs();
     testJoinStalls();
     testTailRisk();
+    testSerialRecovery();
     for (auto threads : {0u, 65u}) {
         try { RenderPool invalid(threads); throw std::runtime_error("accepted invalid width"); }
         catch (const std::invalid_argument&) {}
