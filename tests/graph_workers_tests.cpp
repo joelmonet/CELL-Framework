@@ -2,6 +2,7 @@
 #include <cell/portable_graph.hpp>
 #include "allocation_watch.hpp"
 #include <atomic>
+#include <bit>
 #include <cfenv>
 #include <cstring>
 #include <iostream>
@@ -262,6 +263,47 @@ void testBackoff() {
     check(!cold.coolingDown() && cold.select(frames, 8, ample) == 1, "reset retained cap");
 }
 
+void testOverlappingBackoffs() {
+    using cell::graph::detail::LevelTiming;
+    constexpr unsigned frames = 512;
+    constexpr double ample = 1e9;
+    for (unsigned limit = 3; limit <= 64; ++limit) {
+        const auto narrow = std::bit_floor(limit - 1);
+        const auto serial = 600000. * narrow;
+        LevelTiming level;
+        for (unsigned width = 1; ; width = std::min(limit, width * 2)) {
+            // A clamped final width must also beat the promotion margin.
+            const auto cost = width == limit ? 300000. : serial / width;
+            for (int i = 0; i < 3; ++i) level.observe(width, frames, cost);
+            if (width == limit) break;
+        }
+
+        // Repeatedly fail the wide team until it earns a 64-batch hold.
+        for (unsigned delay : {8u, 16u, 32u, 64u}) {
+            check(level.select(frames, limit, ample) == limit, "missing wide retry");
+            check(level.observe(limit, frames, 1000000).backedOff, "wide failure ignored");
+            if (delay == 64) break;
+            for (unsigned n = 0; n < delay; ++n) level.observe(narrow, frames, 600000);
+        }
+        // The first of those 64 measured batches forces a second, shorter
+        // hold. Its eight smaller batches must count towards both timers.
+        check(level.observe(narrow, frames, 2000000).backedOff, "narrow failure ignored");
+        for (int n = 0; n < 8; ++n) {
+            const auto width = level.select(frames, limit, ample);
+            check(width < narrow, "narrow hold bypassed");
+            level.observe(width, frames, serial / width);
+        }
+        for (int n = 9; n < 64; ++n) {
+            const auto width = level.select(frames, limit, ample);
+            check(width <= narrow, "short hold erased long hold");
+            if (n == 9) check(width == narrow, "narrow team could not recalibrate");
+            level.observe(width, frames, serial / width);
+        }
+        check(!level.coolingDown() && level.select(frames, limit, 800000) == narrow &&
+              level.select(frames, limit, ample) == limit, "wide hold expired incorrectly");
+    }
+}
+
 void testTailRisk() {
     using cell::graph::detail::LevelTiming;
     constexpr unsigned frames = 512;
@@ -413,6 +455,7 @@ void test() {
     testBranchAlignment();
     testTiming();
     testBackoff();
+    testOverlappingBackoffs();
     testJoinStalls();
     testTailRisk();
     for (auto threads : {0u, 65u}) {

@@ -108,7 +108,11 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
                         raise RuntimeError("Inconsistent adaptive width accounting")
                     for k, v in hist.items():
                         widths[k] = widths.get(k, 0) + v
-                summary.append(dict(widthBatches=widths, build=build, threads=threads, frames=size, medianMs=round(ms, 3),
+                # Older baselines may not have recorded missed-block diagnostics.
+                misses = {key: sum(r[key] for r in group) if all(key in r for r in group) else None
+                          for key in ("overBudgetWithoutDispatch", "overBudgetWithSlowJoins",
+                                      "overBudgetWithBusyFallbacks")}
+                summary.append(dict(**misses, widthBatches=widths, build=build, threads=threads, frames=size, medianMs=round(ms, 3),
                                     speedup=round(serial/ms, 3), overBudget=sum(r['overBudgetBlocks'] for r in group),
                                     medianP999Ms=round(statistics.median(r['p999Nanoseconds'] for r in group) / 1e6, 3),
                                     worstMs=round(max(r['slowestBlock']['nanoseconds'] for r in group) / 1e6, 3),

@@ -508,8 +508,12 @@ cutoff still needs no clock reads. No timings enter the project file.
   its width's cooldown to 16, then 32, then at most 64 measured batches.
   Recalibration requires enough headroom and fresh timing samples. The retry
   penalty clears after 16 consecutive measured uses of that preferred width.
-  A slowdown on a smaller team can lower the cap again. No workers are created
-  or destroyed when the cap changes.
+  A slowdown on a smaller team can lower the cap again. Each measured batch
+  advances all outstanding cooldowns at once. For example, if four threads
+  are held for 64 batches and two threads fail on the next batch, the caller
+  works alone for eight batches. The two-thread team can then recalibrate,
+  but the four-thread team still has 55 batches left to wait. No workers
+  are created or destroyed when the cap changes.
 * After 32 consecutive uses of the preferred width, rotate through eligible
   alternatives one at a time. If the supplied cutoff leaves at most 125%
   of estimated serial time, skip probes. Among calibrated widths whose
@@ -583,7 +587,10 @@ maximum observed block time across all passes in `worstMs`. On short runs
 the p99.9 estimate can reflect a single slow block.
 The benchmark's optional `--min-frames` changes the profiler threshold only.
 Each profile starts with cold history. Compare budget misses and individual
-trials alongside median DSP totals.
+trials alongside median DSP totals. The summary includes counts of over-budget
+blocks without parallel dispatch, with slow joins and with busy-pool fallbacks.
+These categories can overlap. A null count means the older executable did
+not report that field.
 
 ### Recording and host scheduling
 

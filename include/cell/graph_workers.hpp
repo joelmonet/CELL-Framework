@@ -24,7 +24,7 @@ public:
     bool skipMeasurement(std::uint32_t frames) noexcept;
     // Width includes the caller. limit is constant for this dependency level.
     unsigned select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept;
-    bool coolingDown() const noexcept { return cooldown_ != 0; }
+    bool coolingDown() const noexcept { return ceiling_ < maxIndex; }
     enum class Stall { none, checking, recovered, rejected };
     struct Update {
         bool changed{}, backedOff{}, unassisted{};
@@ -44,10 +44,15 @@ private:
     };
     // Powers of two with the final slot clamped to the exact level limit.
     History costs_[7]{};
-    // One cap per level and frame range. A failed retry doubles its own delay.
+    // Each hold excludes its own width and all wider teams. Keep the
+    // strictest active cap cached so selection takes a single comparison.
+    static constexpr unsigned maxIndex = 6;
     std::uint8_t retryDelay_[7]{};
+    std::uint8_t holds_[7]{}, ceiling_{maxIndex};
+    void hold(unsigned index, unsigned batches) noexcept;
+    void advanceHolds() noexcept;
     std::uint8_t losses_{}; // Last eight measured uses of the preferred team.
-    unsigned cooldown_{}, ceiling_{}, unassistedIndex_{};
+    unsigned unassistedIndex_{};
     // Zero is serial and cannot be the subject of a helper stall check.
     unsigned checking_{}, stallGuard_{};
     unsigned preferred_{}, consecutive_{}, probe_{}, skip_{};

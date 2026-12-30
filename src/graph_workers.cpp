@@ -88,22 +88,35 @@ bool detail::LevelTiming::skipMeasurement(std::uint32_t frames) noexcept {
     return true;
 }
 
+void detail::LevelTiming::hold(unsigned index, unsigned batches) noexcept {
+    holds_[index] = static_cast<std::uint8_t>(batches);
+    if (index <= ceiling_) ceiling_ = static_cast<std::uint8_t>(index - 1);
+}
+
+void detail::LevelTiming::advanceHolds() noexcept {
+    // A measured batch counts against every active hold. Expiring a short
+    // hold on a smaller team must not lift a longer one on a wider team.
+    const unsigned previous = ceiling_;
+    ceiling_ = maxIndex;
+    for (unsigned i = maxIndex; i > previous; --i)
+        if (holds_[i] && --holds_[i]) ceiling_ = static_cast<std::uint8_t>(i - 1);
+}
+
 unsigned detail::LevelTiming::select(std::uint32_t frames, unsigned limit, double headroomNs) const noexcept {
     if (limit < 2 || !costs_[0].ready(frames)) return 1;
     const auto serialNs = costs_[0].median() * frames;
     // Require at least 20 us of estimated serial work per participant.
     unsigned last = 0;
-    while (last < 6 && (1u << last) < limit &&
+    while (last < ceiling_ && (1u << last) < limit &&
            serialNs >= 20000. * std::min(2u << last, limit)) ++last;
     // The cap also applies to trials and to the tight-headroom path.
-    if (cooldown_) last = std::min(last, ceiling_);
     // Keep calibration, refreshes and stall confirmations away from the
     // deadline. The margin matches the spread allowed for a stable pair.
     const bool tight = headroomNs <= serialNs * 1.25;
     // A suspect width must sit out one measured batch. Its old median
     // cannot override the cap or trigger an unsafe trial near a cutoff.
     if (checking_) {
-        if (cooldown_ || tight)
+        if (checking_ > ceiling_ || tight)
             last = std::min(last, checking_ - 1);
         else if (checking_ <= last)
             return std::min(1u << checking_, limit);
@@ -145,8 +158,8 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
     auto& sample = costs_[index];
     const bool trained = sample.ready(frames);
     const bool refresh = trained && consecutive_ >= 32 && index != preferred_;
-    const bool guarded = cooldown_ || stallGuard_;
-    if (cooldown_) --cooldown_;
+    const bool guarded = coolingDown() || stallGuard_;
+    if (coolingDown()) advanceHolds();
     if (stallGuard_) --stallGuard_;
     const bool confirming = checking_ && index == checking_;
     auto stall = Stall::none;
@@ -184,8 +197,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
             ns < headroomNs && joinNs >= ns * .5 && joinNs <= ns &&
             ns - joinNs < .95 * reference) {
             checking_ = index;
-            cooldown_ = 1;
-            ceiling_ = index - 1;
+            hold(index, 1);
             consecutive_ = 0;
             return {false, false, false, Stall::checking};
         }
@@ -197,8 +209,7 @@ detail::LevelTiming::Update detail::LevelTiming::observe(
             backedOff = true;
             auto& delay = retryDelay_[index];
             delay = delay ? std::min(64u, 2u * delay) : 8u;
-            cooldown_ = delay;
-            ceiling_ = index - 1;
+            hold(index, delay);
             // Never promote a stale pre-stall median when the cap expires.
             // The next probe has to establish fresh costs with headroom.
             for (unsigned i = index; i < 7; ++i) costs_[i] = {};
