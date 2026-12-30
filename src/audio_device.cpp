@@ -3,6 +3,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <cstddef>
+#include <string_view>
 #include <stdexcept>
 #include <algorithm>
 #include <array>
@@ -75,6 +77,16 @@ std::string id(const ma_device_id& value,ma_backend backend){
 const char* backendName(Backend b)noexcept{switch(b){case Backend::pulse:return "PulseAudio";case Backend::alsa:return "ALSA";case Backend::jack:return "JACK";case Backend::wasapi:return "WASAPI";case Backend::coreAudio:return "CoreAudio";case Backend::aAudio:return "AAudio";case Backend::openSL:return "OpenSL ES";default:return "Automatic";}}
 struct Device::Impl {
     ma_context context{};ma_device device{};bool contextReady{},deviceReady{};Backend requested=Backend::automatic;
+#if defined(MA_SUPPORT_ALSA)
+    std::atomic<std::uint64_t> writeEpipeEvents{};
+    bool observingAlsa{};
+    static void observeAlsa(void* owner, ma_uint32 level, const char* message) noexcept {
+        // The pinned 0.11.23 backend posts this event once per -EPIPE
+        // returned by snd_pcm_writei, immediately before trying recovery.
+        if (level == MA_LOG_LEVEL_DEBUG && message && std::strcmp(message, "EPIPE (write)\n") == 0)
+            static_cast<Impl*>(owner)->writeEpipeEvents.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     std::vector<ma_device_info> capture,playback;DeviceFormat negotiated;Callback callback{};void* owner{};std::string message;
     std::atomic<std::uint64_t> callbacks{},frames{},missing{},overruns{},maximum{},captureUnderruns{},captureOverruns{},capturePreroll{};
     std::atomic<std::uint64_t> serverPlaybackUnderruns{},serverCaptureOverruns{},startupPlaybackUnderruns{},startupCaptureOverruns{},serverPlaybackOverruns{},startupPlaybackOverruns{};
@@ -231,6 +243,9 @@ struct Device::Impl {
         const auto result=ma_context_init(backend==Backend::automatic?nullptr:&selected,backend==Backend::automatic?0:1,&config,&context);
         if(result!=MA_SUCCESS)throw std::runtime_error(std::string("Audio backend initialization failed: ")+ma_result_description(result));
         contextReady=true;(void)portable(context.backend);
+#if defined(MA_SUPPORT_ALSA)
+        observingAlsa = false;
+#endif
 #if defined(MA_SUPPORT_PULSEAUDIO)
         if(context.backend==ma_backend_pulseaudio){
             pulsePlayback.store(reinterpret_cast<ma_pa_stream_connect_playback_proc>(context.pulse.pa_stream_connect_playback),std::memory_order_release);
@@ -249,6 +264,28 @@ struct Device::Impl {
         if(result!=MA_SUCCESS)throw std::runtime_error(std::string("Audio device enumeration failed: ")+ma_result_description(result));
         playback.clear();capture.clear();if(outputs)playback.assign(out,out+outputs);if(inputs)capture.assign(in,in+inputs);DeviceList list;list.backend=portable(context.backend);
         for(const auto& item:capture)list.inputs.push_back({id(item.id,context.backend),item.name,item.isDefault!=0});
+#if defined(MA_SUPPORT_ALSA)
+        // Keep existing shorthand IDs (which allow dmix). Also expose an
+        // explicit hardware choice for each enumerated numeric card/device.
+        if (context.backend == ma_backend_alsa) {
+            const auto count = playback.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                const std::string_view key(playback[i].id.alsa);
+                const auto comma = key.find(',');
+                if (!key.starts_with(':') || comma == key.npos || comma <= 1 || comma + 1 >= key.size() ||
+                    key.substr(1, comma - 1).find_first_not_of("0123456789") != key.npos ||
+                    key.substr(comma + 1).find_first_not_of("0123456789") != key.npos) continue;
+                const auto direct = "hw" + std::string(key);
+                if (direct.size() >= sizeof(playback[i].id.alsa) ||
+                    std::any_of(playback.begin(), playback.end(), [&](const auto& d) { return direct == d.id.alsa; }))
+                    continue;
+                auto copy = playback[i];
+                std::memcpy(copy.id.alsa, direct.c_str(), direct.size() + 1);
+                copy.isDefault = MA_FALSE;
+                playback.push_back(copy);
+            }
+        }
+#endif
         for(const auto& item:playback)list.outputs.push_back({id(item.id,context.backend),item.name,item.isDefault!=0});
         return list;
     }
@@ -413,6 +450,9 @@ DeviceFormat Device::open(const DeviceConfig& config,Callback callback,void* own
         overflow(stream,Impl::pulseOverflow,&p);
     }
 #endif
+#if defined(MA_SUPPORT_ALSA)
+    p.writeEpipeEvents = 0;
+#endif
     p.callbacks=p.frames=p.missing=p.overruns=p.maximum=p.captureUnderruns=p.captureOverruns=p.capturePreroll=0;p.serverPlaybackUnderruns=p.serverCaptureOverruns=p.startupPlaybackUnderruns=p.startupCaptureOverruns=p.serverPlaybackOverruns=p.startupPlaybackOverruns=0;p.running=false;p.interrupted=false;rollback.committed=true;return p.negotiated;
 }
 bool Device::start(){
@@ -438,5 +478,72 @@ std::optional<AAudioPlaybackInfo> Device::aAudioPlaybackInfo() const noexcept {
 #endif
 }
 DeviceStats Device::stats()const noexcept{auto& p=*impl_;return {p.callbacks.load(std::memory_order_acquire),p.frames.load(),p.missing.load(),p.overruns.load(),p.maximum.load(),p.running.load(),p.interrupted.load(),p.captureUnderruns.load(),p.captureOverruns.load(),p.capturePreroll.load(),p.serverPlaybackUnderruns.load(),p.serverCaptureOverruns.load(),p.startupPlaybackUnderruns.load(),p.startupCaptureOverruns.load(),p.serverPlaybackOverruns.load(),p.startupPlaybackOverruns.load()};}
+#if defined(__linux__) && !defined(__ANDROID__)
+std::optional<LinuxPlaybackInfo> Device::linuxPlaybackInfo() const {
+    auto& p = *impl_;
+    if (!p.deviceReady || !p.negotiated.outputChannels || ma_device_get_state(&p.device) != ma_device_state_stopped)
+        return std::nullopt;
+    LinuxPlaybackInfo result;
+#if defined(MA_SUPPORT_PULSEAUDIO)
+    if (p.context.backend == ma_backend_pulseaudio) {
+        auto* stream = static_cast<ma_pa_stream*>(p.device.pulse.pStreamPlayback);
+        const auto& api = p.context.pulse;
+        const auto name = reinterpret_cast<ma_pa_stream_get_device_name_proc>(api.pa_stream_get_device_name);
+        if (name && stream)
+            if (const auto* value = name(stream)) result.endpoint = value;
+        const auto attr = reinterpret_cast<ma_pa_stream_get_buffer_attr_proc>(api.pa_stream_get_buffer_attr);
+        if (const auto* params = stream && attr ? attr(stream) : nullptr) {
+            const auto stride = sizeof(float) * p.negotiated.outputChannels;
+            if (params->minreq != UINT32_MAX) result.periodFrames = params->minreq / stride;
+            if (params->tlength != UINT32_MAX) result.bufferFrames = params->tlength / stride;
+        }
+        return result;
+    }
+#endif
+#if defined(MA_SUPPORT_ALSA) && !defined(MA_NO_RUNTIME_LINKING)
+    if (p.context.backend == ma_backend_alsa) {
+        auto& api = p.context.alsa;
+        auto* pcm = static_cast<ma_snd_pcm_t*>(p.device.alsa.pPCMPlayback);
+        if (!pcm) return std::nullopt;
+        auto* log = ma_context_get_log(&p.context);
+        if (!p.observingAlsa)
+            p.observingAlsa = ma_log_register_callback(log, ma_log_callback_init(Impl::observeAlsa, &p)) == MA_SUCCESS;
+        if (p.observingAlsa) result.alsaWriteEpipeEvents = p.writeEpipeEvents.load(std::memory_order_relaxed);
+        const auto symbol = [&](const char* key) { return ma_dlsym(log, api.asoundSO, key); };
+        using Name = const char* (*)(ma_snd_pcm_t*);
+        using Params = int (*)(ma_snd_pcm_t*, ma_snd_pcm_uframes_t*, ma_snd_pcm_uframes_t*);
+        if (const auto name = reinterpret_cast<Name>(symbol("snd_pcm_name")))
+            if (const auto* value = name(pcm)) result.endpoint = value;
+        const auto params = reinterpret_cast<Params>(symbol("snd_pcm_get_params"));
+        ma_snd_pcm_uframes_t buffer{}, period{};
+        if (params && params(pcm, &buffer, &period) == 0) {
+            result.bufferFrames = buffer;
+            result.periodFrames = period;
+        }
+        // SND_PCM_TYPE_HW is zero. A plugin or mixer can also name a card,
+        // so require a direct handle before exposing hardware coordinates.
+        using Type = int (*)(ma_snd_pcm_t*);
+        using Card = int (*)(const ma_snd_pcm_info_t*);
+        using Index = unsigned (*)(const ma_snd_pcm_info_t*);
+        const auto type = reinterpret_cast<Type>(symbol("snd_pcm_type"));
+        const auto card = reinterpret_cast<Card>(symbol("snd_pcm_info_get_card"));
+        const auto device = reinterpret_cast<Index>(symbol("snd_pcm_info_get_device"));
+        const auto sub = reinterpret_cast<Index>(symbol("snd_pcm_info_get_subdevice"));
+        const auto size = reinterpret_cast<ma_snd_pcm_info_sizeof_proc>(api.snd_pcm_info_sizeof);
+        const auto read = reinterpret_cast<ma_snd_pcm_info_proc>(api.snd_pcm_info);
+        if (type && type(pcm) == 0 && card && device && sub && size && read) {
+            std::vector<std::max_align_t> storage(size() / sizeof(std::max_align_t) + 1);
+            auto* info = reinterpret_cast<ma_snd_pcm_info_t*>(storage.data());
+            if (read(pcm, info) == 0 && card(info) >= 0)
+                result.alsaHardware = LinuxPlaybackInfo::Hardware{
+                    static_cast<unsigned>(card(info)), device(info), sub(info)};
+        }
+        return result;
+    }
+#endif
+    return std::nullopt;
+}
+#endif
+
 std::string Device::error()const{return impl_->message;}
 }

@@ -26,6 +26,15 @@ struct AAudioPlaybackInfo {
     int sampleRate{},deviceId{},framesPerBurst{},bufferFrames{},capacityFrames{},xruns{-1};
     bool exclusive{},lowLatency{};
 };
+// Observations from the open stream. ALSA buffer size can be different
+// from the nominal period size times the reported number of periods.
+struct LinuxPlaybackInfo {
+    std::string endpoint;
+    std::uint64_t periodFrames{}, bufferFrames{};
+    struct Hardware { unsigned card, device, subdevice; };
+    std::optional<Hardware> alsaHardware;
+    std::optional<std::uint64_t> alsaWriteEpipeEvents;
+};
 struct DeviceFormat {
     Backend backend{};
     unsigned sampleRate{},inputChannels{},outputChannels{},requestedPeriodFrames{};
@@ -56,6 +65,11 @@ public:
     // Read the active AAudio stream on the lifecycle thread. Buffer frames
     // describe the software queue threshold. Hardware latency needs a loopback measurement.
     std::optional<AAudioPlaybackInfo> aAudioPlaybackInfo() const noexcept;
+#if defined(__linux__) && !defined(__ANDROID__)
+    // Lifecycle thread only, while open and stopped. The first query enables
+    // counting ALSA write EPIPE diagnostics for subsequent playback.
+    std::optional<LinuxPlaybackInfo> linuxPlaybackInfo() const;
+#endif
     std::string error()const; // lifecycle thread only
 private:struct Impl;std::unique_ptr<Impl> impl_;
 };

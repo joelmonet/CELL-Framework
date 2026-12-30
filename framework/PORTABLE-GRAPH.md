@@ -756,7 +756,8 @@ build-trace/cell_graph_callback_probe --paced song.cellgraph 4 256 150 > paced.j
 Arguments after the mode are the archive, thread count (1–64), requested
 frames (16–4096) and optional dispatch reserve in microseconds (0–1000000).
 Without a reserve the dispatch cutoff is disabled. The adaptive threshold
-is 256 frames. Limit the fixture to 30 seconds, 4194304 frames including the
+defaults to 256 frames. Override it with `--min-frames N` (1–4096).
+Limit the fixture to 30 seconds, 4194304 frames including the
 flush and 65536 callbacks. Exceeding a limit fails the run. With `--paced`
 the driver schedules against frame zero. A final partial block has a full
 callback period, as it does during device playback. This differs from
@@ -814,6 +815,80 @@ requested and negotiated periods writable for the next notification.
 It services the first write immediately. This avoids issuing very short
 extra callbacks while preserving the DSP sample sequence. Duplex streams
 still drain the full writable area to keep capture and playback aligned.
+
+### Checking a specific output and qualifying Linux USB playback
+
+Build the desktop examples with device I/O as above. List playback
+endpoints without starting them. Pass an exact ID from the same backend
+with `--output`. A missing ID is an error. Omitting the flag retains the
+backend's default selection.
+
+```sh
+build-trace/cell_graph_callback_probe --list-outputs --device
+build-trace/cell_graph_callback_probe --list-outputs --alsa
+build-trace/cell_graph_callback_probe --list-outputs --pulse
+```
+
+Linux ALSA enumeration preserves the existing `:CARD,DEVICE` IDs and adds
+`hw:CARD,DEVICE` for numeric pairs. The shorthand can open a mixer. Select
+the direct hardware ID for USB qualification. Direct access may require
+closing other clients of the interface. The example below assumes card 2,
+device 0. Use the listed card and device numbers for the interface under test.
+Confirm its vendor and product ID against the intended unit before starting.
+Two units of the same model can share those IDs.
+
+```sh
+cat /proc/asound/card2/usbid
+python3 examples/portable_graph/benchmark_workers.py build-trace/cell_graph_demo \
+    --reverse --seconds 10 --pack-only stress.cellgraph
+build-trace/cell_graph_callback_probe --alsa stress.cellgraph 4 128 150 \
+    --output hw:2,0 --periods 2 --exact-period --min-frames 128 \
+    --require-usb 1234:abcd > usb-trace.json
+python3 examples/portable_graph/qualify_usb.py build-trace/cell_graph_callback_probe \
+    stress.cellgraph usb-results --output hw:2,0 --usb-id 1234:abcd \
+    --frames 128 --periods 2 --reserve-us 150 --trials 3
+```
+
+For the single trace, `--periods` requests a period count. The backend
+can negotiate a different count. `--exact-period` fails unless the backend
+confirms the requested frames per period. The Linux probe reads both
+`observedPeriodFrames` and `observedBufferFrames` directly from the stream.
+PulseAudio reports its minimum request and target queue length. Multiplying
+the nominal period count by the period size can overestimate that target.
+Neither value measures analog latency. ALSA reports its open PCM parameters.
+
+On desktop Linux, call `Device::linuxPlaybackInfo()` from the lifecycle
+thread between open and start and again after stop. It returns an empty
+optional when unavailable. The probe checks the stream name and buffers
+across both observations. It uses the PulseAudio sink name or ALSA PCM
+name as `openedEndpoint`. The command also reports the requested ID
+and the name found during enumeration. Other platforms retain these
+selection fields without claiming an independently observed endpoint.
+Unavailable observations in the trace are null.
+
+`--require-usb` requires a direct ALSA hardware handle, matching card and
+device coordinates, the expected PCM name and the specified USB vendor and
+product ID from the kernel's card entry. A virtual PCM with a hardware-like
+name fails. The first ALSA info query enables counting the pinned miniaudio
+0.11.23 backend's write-side EPIPE diagnostics. `alsaWriteEpipeEvents` is
+the difference between the two snapshots. It counts reported write errors
+before recovery, distinct from callback overruns. It cannot detect every
+driver or converter glitch. Recheck this diagnostic when updating miniaudio.
+
+The USB runner creates a new directory, stores each raw trace and writes
+`summary.json`. It rotates one, two and four requested threads across
+trials, checking the PCM coordinates, observed buffer and period sizes,
+rate, processed frames and output hash. The minimum dispatch threshold
+is the smaller of 256 and the requested block size. A multicore pass
+must show actual helper work in `workerNodes`. Select a parallel graph.
+The runner also fails on a missing error counter, a write EPIPE event,
+a graph budget miss or a whole callback overrun. A failing check exits
+nonzero. The report includes project and executable hashes, per-pass
+p99.9 and worst graph times, helper work, and the device callback peak.
+Use `--sample-os` for separate runs with the Linux scheduler sampler.
+Compare the same device and settings with and without sampling. Hardware
+qualification still requires running on the actual unit. The probe is
+silent and covers playback only. Round-trip timing needs physical loopback.
 
 ### Serial CPU diagnostics
 

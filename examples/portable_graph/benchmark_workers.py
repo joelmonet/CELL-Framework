@@ -13,7 +13,7 @@ import wave
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
               previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False,
-              seconds=1, reserve=None, serial_cpu=False, paced=False):
+              seconds=1, reserve=None, serial_cpu=False, paced=False, pack_only=None):
     sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
@@ -46,6 +46,9 @@ def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=Fals
         for offset in range(0, 48000 * seconds, 48000):
             f.writeframes(b''.join(struct.pack('<hh', (i*71)%500-250, (i*23)%700-350)
                                    for i in range(offset, offset+48000)))
+    if pack_only is not None:
+        run('pack', 'mix.json', 'probe.wav', pack_only.resolve())
+        return
     run('pack', 'mix.json', 'probe.wav', 'test.cellgraph')
     builds = {'candidate': cli}
     if baseline:
@@ -177,6 +180,7 @@ if __name__ == '__main__':
     baseline.add_argument('--baseline', type=Path, help='compare an earlier multicore cell_graph_demo build')
     parser.add_argument('--adaptive', action='store_true', help='also compare adaptive against fixed scheduling')
     parser.add_argument('--min-frames', type=int, help='override the profiler dispatch threshold')
+    parser.add_argument('--pack-only', type=Path, help='save the benchmark project without running comparisons')
     parser.add_argument('--seconds', type=int, default=1, help='input duration in seconds (1-60)')
     parser.add_argument('--reserve-us', type=int, help='enable cutoff with this much time reserved per block')
     parser.add_argument('--paced', action='store_true', help='pace each profile pass at the source rate')
@@ -194,4 +198,4 @@ if __name__ == '__main__':
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
                   args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials,
-                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu, args.paced)
+                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu, args.paced, args.pack_only)

@@ -405,13 +405,13 @@
     },
     {
       "path": "examples/portable_graph/benchmark_workers.py",
-      "bytes": 12893,
-      "sha256": "cefce1ae1cdf0a0b44debb2501cbbb7b49672d673923b1bd16af9198732bd482"
+      "bytes": 13149,
+      "sha256": "75e5823e41df3fd5ef5f8f65302a180edc5bb362af9152a2d595227f8d6d68da"
     },
     {
       "path": "examples/portable_graph/callback_probe.cpp",
-      "bytes": 12016,
-      "sha256": "8c7313b73a7df4d5fda7e3491756777e3e37e6222a4c4a06a2e815c39609a2a8"
+      "bytes": 19236,
+      "sha256": "2fd3dc31927ea00b53adc6f7dcf3e49982157f32245d7a27a3e2735c214b5335"
     },
     {
       "path": "examples/portable_graph/compensated.json",
@@ -464,6 +464,11 @@
       "sha256": "f42ba9d12952e6942e82118a9f45807c19d679b504e0336189fb30bf2ccbad9b"
     },
     {
+      "path": "examples/portable_graph/qualify_usb.py",
+      "bytes": 7378,
+      "sha256": "3f6602cca6f7f5997b7641fd1c2fa32e5605e499829d4851c8628da6c4a6c35b"
+    },
+    {
       "path": "examples/portable_graph/reordered.json",
       "bytes": 540,
       "sha256": "2e614fff26d004cd6e80dff9e4c781361f778f1cb9d57f74b19a39738382b125"
@@ -490,8 +495,8 @@
     },
     {
       "path": "examples/portable_graph/trace_scheduling.py",
-      "bytes": 6426,
-      "sha256": "1bef7437f8608cfec42a8c332f5a308540b45b468cc83fa0e5bdccbff6692867"
+      "bytes": 6433,
+      "sha256": "4d999653f8fa5e58183f70774f2749ddca1d6d950ff0752a439ef9cdfa3abcb6"
     },
     {
       "path": "examples/portable_graph/tremolo.json",
@@ -720,8 +725,8 @@
     },
     {
       "path": "framework/CMakeLists.txt",
-      "bytes": 83330,
-      "sha256": "ea409a7b2219edaae4c00a8904fd954ded8a8e268ecc5a597657dc4d87f774fd"
+      "bytes": 83826,
+      "sha256": "51d6500b796acc3673a876028ca8babb1a75aa6442eef929c02bf38dd4421e8d"
     },
     {
       "path": "framework/CPP-STANDARDS.md",
@@ -880,8 +885,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 71652,
-      "sha256": "610fa75a484a04d05ed7c26ff4cc8f0d1d76c81d3adedc5a39f980400c20a94d"
+      "bytes": 75949,
+      "sha256": "140f07a8e5069a036dc6d6bc49bae1ec13baa106ed78dfd25720ec1fcabbf1c5"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -1235,8 +1240,8 @@
     },
     {
       "path": "include/cell/audio_device.hpp",
-      "bytes": 3721,
-      "sha256": "d3d7d81de89ac18cef512471e86c671f7389e007acb30817c451a0a0322204e6"
+      "bytes": 4392,
+      "sha256": "1b6b2cec192abf791d4afaeb0476099e275573b96c5df6fdba0d6a9822d6044b"
     },
     {
       "path": "include/cell/audio_file.hpp",
@@ -2035,8 +2040,8 @@
     },
     {
       "path": "src/audio_device.cpp",
-      "bytes": 37545,
-      "sha256": "13b0a2f1a411f4a3efdc80bf708a25ab45c4426e923154defbda5ae6d04ec745"
+      "bytes": 43384,
+      "sha256": "5e7b71504367ac94ce53196d19bcee50b78152a344f1c2fc1ee18eeb7a772288"
     },
     {
       "path": "src/audio_file.cpp",
@@ -3390,8 +3395,13 @@
     },
     {
       "path": "tests/test_graph_callback_probe.py",
-      "bytes": 4348,
-      "sha256": "f662906e8aeecfb9905aa42e47a14d8b9460552213ff43f48c8007470d528313"
+      "bytes": 5577,
+      "sha256": "ad22f2989e756c68f454685a1a0e0cae86ef9842e8fe038f91e01cfa28fd6af7"
+    },
+    {
+      "path": "tests/test_graph_usb_playback.py",
+      "bytes": 4884,
+      "sha256": "b9b41c7a843c7aad5515172c2d54ff551b41ba90f5b00fae4e6abab1d1280db1"
     },
     {
       "path": "tests/test_macos_editor.py",
@@ -4080,8 +4090,8 @@
     },
     {
       "path": "tools/package_framework.py",
-      "bytes": 26339,
-      "sha256": "4833c1b9f8f389d322304628ce87647b0782018515ca1bda5ac5ab39f342704a"
+      "bytes": 26421,
+      "sha256": "eb70dd420357ad2bc0e512b9da68287f3db170e90dd415d3282c28ccc018e854"
     },
     {
       "path": "tools/project/CMakeLists.txt.in",

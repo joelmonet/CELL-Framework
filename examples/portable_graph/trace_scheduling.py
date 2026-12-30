@@ -142,7 +142,7 @@ def capture(command):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (6, 7):
-        raise SystemExit("Usage: trace_scheduling.py PROBE MODE PROJECT THREADS FRAMES [RESERVE_US]")
+    if len(sys.argv) < 6:
+        raise SystemExit("Usage: trace_scheduling.py PROBE MODE PROJECT THREADS FRAMES [RESERVE_US] [DEVICE OPTIONS]")
     json.dump(capture(sys.argv[1:]), sys.stdout, separators=(",", ":"))
     print()
