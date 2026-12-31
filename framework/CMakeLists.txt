@@ -498,9 +498,12 @@ if(CELL_SDK_TESTS)
                     "$<TARGET_FILE:cell_graph_demo>" "$<TARGET_FILE:cell_graph_callback_probe>")
                 set_tests_properties(cell_graph_callback_probe PROPERTIES TIMEOUT 30)
                 if(TARGET Cell::AudioDevice AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                    add_executable(cell_alsa_restart_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/alsa_restart_tests.cpp")
+                    target_link_libraries(cell_alsa_restart_tests PRIVATE Cell::AudioDevice)
                     add_test(NAME cell_graph_usb_playback COMMAND "${Python3_EXECUTABLE}"
                         "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_graph_usb_playback.py"
-                        "$<TARGET_FILE:cell_graph_demo>" "$<TARGET_FILE:cell_graph_callback_probe>")
+                        "$<TARGET_FILE:cell_graph_demo>" "$<TARGET_FILE:cell_graph_callback_probe>"
+                        "$<TARGET_FILE:cell_alsa_restart_tests>")
                     set_tests_properties(cell_graph_usb_playback PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
                 endif()
             endif()

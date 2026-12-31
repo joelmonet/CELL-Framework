@@ -28,6 +28,11 @@
 #define ma_atomic_global_lock cell_device_backend_atomic_lock
 #define MINIAUDIO_IMPLEMENTATION
 #include <miniaudio.h>
+#if defined(MA_SUPPORT_ALSA)
+#include <cerrno>
+#include <poll.h>
+#include <sys/eventfd.h>
+#endif
 #if defined(MA_SUPPORT_AAUDIO) && !defined(MA_NO_RUNTIME_LINKING)
 #include <aaudio/AAudio.h>
 #endif
@@ -79,12 +84,37 @@ struct Device::Impl {
     ma_context context{};ma_device device{};bool contextReady{},deviceReady{};Backend requested=Backend::automatic;
 #if defined(MA_SUPPORT_ALSA)
     std::atomic<std::uint64_t> writeEpipeEvents{};
+    std::vector<AlsaWriteEpipe> writeErrors;
     bool observingAlsa{};
+    // With 0.11.23 the worker can notice the stopping state, drain its
+    // wakeup fd and finish before the lifecycle thread writes the signal.
+    // While stopped we are the only reader. Clear any late signal before
+    // restarting or ALSA's first poll will terminate the new stream.
+    static bool clearStopSignal(int fd) noexcept {
+        pollfd descriptor{fd, POLLIN, 0};
+        int result;
+        do { result = ::poll(&descriptor, 1, 0); } while (result < 0 && errno == EINTR);
+        if (!result) return true;
+        if (result < 0 || !(descriptor.revents & POLLIN)) return false;
+        eventfd_t value;
+        do { result = ::eventfd_read(fd, &value); } while (result < 0 && errno == EINTR);
+        return result == 0;
+    }
+
     static void observeAlsa(void* owner, ma_uint32 level, const char* message) noexcept {
         // The pinned 0.11.23 backend posts this event once per -EPIPE
         // returned by snd_pcm_writei, immediately before trying recovery.
-        if (level == MA_LOG_LEVEL_DEBUG && message && std::strcmp(message, "EPIPE (write)\n") == 0)
-            static_cast<Impl*>(owner)->writeEpipeEvents.fetch_add(1, std::memory_order_relaxed);
+        if (level != MA_LOG_LEVEL_DEBUG || !message || std::strcmp(message, "EPIPE (write)\n") != 0) return;
+        auto& self = *static_cast<Impl*>(owner);
+        // miniaudio serializes log delivery. Only publish completed entries.
+        // The normal write path has no additional clock reads or counters.
+        const auto index = self.writeEpipeEvents.load(std::memory_order_relaxed);
+        if (index < self.writeErrors.size()) {
+            using namespace std::chrono;
+            self.writeErrors[index] = {duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count(),
+                                       self.callbacks.load(std::memory_order_relaxed)};
+        }
+        self.writeEpipeEvents.store(index + 1, std::memory_order_release);
     }
 #endif
     std::vector<ma_device_info> capture,playback;DeviceFormat negotiated;Callback callback{};void* owner{};std::string message;
@@ -457,6 +487,16 @@ DeviceFormat Device::open(const DeviceConfig& config,Callback callback,void* own
 }
 bool Device::start(){
     auto& p=*impl_;if(!p.deviceReady){p.message="Open the audio device before starting";return false;}
+#if defined(MA_SUPPORT_ALSA)
+    if (p.context.backend == ma_backend_alsa && ma_device_get_state(&p.device) == ma_device_state_stopped) {
+        const auto& stream = p.device.alsa;
+        if ((stream.pPollDescriptorsPlayback && !Impl::clearStopSignal(stream.wakeupfdPlayback)) ||
+            (stream.pPollDescriptorsCapture && !Impl::clearStopSignal(stream.wakeupfdCapture))) {
+            p.message = "Cannot clear the ALSA stop signal";
+            return false;
+        }
+    }
+#endif
     const auto result=ma_device_start(&p.device);if(result!=MA_SUCCESS){p.message=std::string("Cannot start audio: ")+ma_result_description(result);return false;}
 #if defined(MA_SUPPORT_PULSEAUDIO)
     if(p.context.backend==ma_backend_pulseaudio&&p.negotiated.outputChannels){
@@ -479,6 +519,19 @@ std::optional<AAudioPlaybackInfo> Device::aAudioPlaybackInfo() const noexcept {
 }
 DeviceStats Device::stats()const noexcept{auto& p=*impl_;return {p.callbacks.load(std::memory_order_acquire),p.frames.load(),p.missing.load(),p.overruns.load(),p.maximum.load(),p.running.load(),p.interrupted.load(),p.captureUnderruns.load(),p.captureOverruns.load(),p.capturePreroll.load(),p.serverPlaybackUnderruns.load(),p.serverCaptureOverruns.load(),p.startupPlaybackUnderruns.load(),p.startupCaptureOverruns.load(),p.serverPlaybackOverruns.load(),p.startupPlaybackOverruns.load()};}
 #if defined(__linux__) && !defined(__ANDROID__)
+std::optional<std::vector<Device::AlsaWriteEpipe>> Device::alsaWriteEpipeTrace() const {
+#if defined(MA_SUPPORT_ALSA) && !defined(MA_NO_RUNTIME_LINKING)
+    const auto& p = *impl_;
+    if (p.deviceReady && p.observingAlsa && p.negotiated.outputChannels &&
+        ma_device_get_state(&impl_->device) == ma_device_state_stopped) {
+        const auto count = std::min<std::uint64_t>(p.writeErrors.size(),
+                                                   p.writeEpipeEvents.load(std::memory_order_acquire));
+        return std::vector<AlsaWriteEpipe>(p.writeErrors.begin(), p.writeErrors.begin() + count);
+    }
+#endif
+    return std::nullopt;
+}
+
 std::optional<LinuxPlaybackInfo> Device::linuxPlaybackInfo() const {
     auto& p = *impl_;
     if (!p.deviceReady || !p.negotiated.outputChannels || ma_device_get_state(&p.device) != ma_device_state_stopped)
@@ -506,8 +559,10 @@ std::optional<LinuxPlaybackInfo> Device::linuxPlaybackInfo() const {
         auto* pcm = static_cast<ma_snd_pcm_t*>(p.device.alsa.pPCMPlayback);
         if (!pcm) return std::nullopt;
         auto* log = ma_context_get_log(&p.context);
-        if (!p.observingAlsa)
+        if (!p.observingAlsa) {
+            p.writeErrors.resize(128);
             p.observingAlsa = ma_log_register_callback(log, ma_log_callback_init(Impl::observeAlsa, &p)) == MA_SUCCESS;
+        }
         if (p.observingAlsa) result.alsaWriteEpipeEvents = p.writeEpipeEvents.load(std::memory_order_relaxed);
         const auto symbol = [&](const char* key) { return ma_dlsym(log, api.asoundSO, key); };
         using Name = const char* (*)(ma_snd_pcm_t*);

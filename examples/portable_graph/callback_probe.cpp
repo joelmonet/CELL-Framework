@@ -311,6 +311,20 @@ Value deviceRun(Probe& probe, const Options& options) {
     const auto& hw = info.alsaHardware;
     const auto beginCount = initial.info.alsaWriteEpipeEvents;
     const auto endCount = info.alsaWriteEpipeEvents;
+    Value writeTrace;
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (beginCount && endCount && *endCount >= *beginCount) {
+        if (const auto errors = device.alsaWriteEpipeTrace()) {
+            Value::Array entries;
+            for (auto i = *beginCount; i < errors->size() && i < *endCount; ++i) {
+                const auto& entry = (*errors)[i];
+                entries.emplace_back(Value::Object{{"atNs", Value(entry.atNs)},
+                                                    {"callbacksCompleted", Value(entry.callbacksCompleted)}});
+            }
+            writeTrace = Value(std::move(entries));
+        }
+    }
+#endif
     return Value(Value::Object{{"backend", Value(audio::backendName(format.backend))},
         {"requestedOutput", config.output.empty() ? Value{} : Value(config.output)},
         {"selectedName", selectedName.empty() ? Value{} : Value(selectedName)},
@@ -323,6 +337,7 @@ Value deviceRun(Probe& probe, const Options& options) {
         {"usbId", final.usb.empty() ? Value{} : Value(final.usb)},
         {"alsaWriteEpipeEvents", beginCount && endCount && *endCount >= *beginCount
             ? Value(*endCount - *beginCount) : Value{}},
+        {"alsaWriteEpipeTrace", std::move(writeTrace)},
         {"experimentalPulseRemainders", pulse ? Value(deferRemainders) : Value{}},
         {"periodFrames", Value(format.playbackPeriodFrames)}, {"periods", Value(format.playbackPeriods)},
         {"callbacks", Value(stats.callbacks)}, {"callbackOverruns", Value(stats.callbackOverruns)},

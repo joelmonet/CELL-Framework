@@ -132,6 +132,7 @@ def main(demo, probe, pulse=False):
                 assert device["selectedName"] == selected["name"] and device["requestedPeriods"] == 2
                 assert device["observedBufferFrames"] >= device["observedPeriodFrames"] > 0
                 assert device["alsaWriteEpipeEvents"] is None and device["usbId"] is None
+                assert device["alsaWriteEpipeTrace"] is None
                 assert device["serverPlaybackUnderruns"] == sum(w["count"] for w in device["underrunWindows"])
             if "scheduling" in report:
                 assert report["scheduling"]["overBudget"] == over

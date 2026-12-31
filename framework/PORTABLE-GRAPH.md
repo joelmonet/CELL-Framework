@@ -820,7 +820,8 @@ python3 examples/portable_graph/trace_scheduling.py --analyze paced.json > recov
 The `cell.paced-recovery.v1` report preserves the run settings and audio
 digest. The Linux sampler also includes the same summary in
 `scheduling.recovery` for paced runs. Analysis happens after playback.
-Device traces lack scheduled releases and cannot be analyzed this way.
+Device traces lack scheduled releases. For ALSA traces the same command
+reports write error context instead, as described below.
 
 - `deadlineMisses` counts callbacks that finished past their scheduled
   end. `overBudget` counts those whose processing alone took longer than
@@ -931,6 +932,71 @@ Use `--sample-os` for separate runs with the Linux scheduler sampler.
 Compare the same device and settings with and without sampling. Hardware
 qualification still requires running on the actual unit. The probe is
 silent and covers playback only. Round-trip timing needs physical loopback.
+
+### Locating ALSA write errors
+
+```sh
+python3 examples/portable_graph/trace_scheduling.py --analyze usb-trace.json > write-context.json
+```
+
+The `cell.alsa-write-context.v1` output and each USB qualification run
+include `writeContext`. The first 128 reported write errors per device open
+carry a steady-clock timestamp and a count of completed callbacks. The
+total keeps counting after that limit. The `unrecorded` field covers the
+excess, or all errors in an older trace that only supplied a count.
+
+Each entry in `errors` shows the previous and next graph callbacks,
+including frame positions, processing and caller CPU times, helper jobs,
+slow joins, join wait time and deadline fallbacks. `sincePreviousEndNs`
+and `untilNextStartNs` refer to the graph processing boundaries. A missing
+neighbor is null. Several failed writes can fall between the same two
+callbacks. If the device continues with silence after the graph finishes,
+errors after those extra callbacks have no neighboring graph records.
+
+The timestamp marks the backend diagnostic before recovery. The actual
+buffer depletion can occur earlier. A callback near a write error may
+have finished on time. Check the measured durations and gaps before
+drawing conclusions about DSP or scheduling. No device deadlines are
+synthesized from these timestamps.
+
+For native code, the stopped `linuxPlaybackInfo()` query arms the ALSA
+observer and prepares its storage. After `stop()`, call
+`Device::alsaWriteEpipeTrace()` on the lifecycle thread to copy the
+records. An empty optional means tracing is unavailable. The same open
+device accumulates records across starts. Opening a new stream resets
+the count. Successful writes and normal callbacks do no extra tracing.
+
+After a stop, the Linux backend checks for a pending ALSA stop signal
+before starting playback, capture or duplex again. This handles an
+immediate restart where the preceding worker went idle before the stop
+signal arrived. The check runs on the lifecycle thread. The Linux
+`cell_graph_usb_playback` test runs the restart fixture against isolated
+null PCMs. Build `cell_alsa_restart_tests` alongside the demo and callback
+probe when building individual targets for that test.
+
+### Comparing USB playback buffer sizes
+
+```sh
+python3 examples/portable_graph/qualify_usb.py build-trace/cell_graph_callback_probe \
+    stress.cellgraph usb-sweep --output hw:2,0 --usb-id 1234:abcd \
+    --sweep 64 128 256 512 --periods 2 --reserve-us 150 --trials 3
+```
+
+Replace the hardware IDs as above. Use either `--frames` for a single
+period size or `--sweep` for one to eight distinct sizes. The example
+requests 36 passes. Each size gets its own subdirectory, such as `128f`,
+with the usual traces and summary. An unavailable period or failed trial
+still fails the sweep. Check the top-level `summary.json` for valid
+comparisons even when the command exits nonzero.
+
+The `cell.usb-playback-sweep.v1` summary lists `cleanConfigurations` in
+order of observed buffer frames, then period frames and thread count.
+A size must complete its full matrix. A thread count qualifies only if
+all its trials pass. `worstTrialP999Ns` is the largest per-trial p99.9,
+and `graphWorstNs` is the largest observed graph processing time. A
+change of probe, project, PCM coordinates, sample rate, frame total or
+render digest invalidates the comparison. Use the observed buffer size
+to choose candidates for a longer run and physical loopback measurement.
 
 ### Serial CPU diagnostics
 

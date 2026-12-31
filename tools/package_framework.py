@@ -92,7 +92,7 @@ FILES = {
     "examples/auv3_gain/instrument_check.mm",
     "src/portable_graph.cpp", "src/graph_workers.cpp", "examples/portable_graph/processor.hpp", "examples/portable_graph/benchmark_workers.py",
     "examples/portable_graph/callback_probe.cpp", "examples/portable_graph/trace_scheduling.py",
-    "tests/test_graph_callback_probe.py", "tests/test_graph_usb_playback.py",
+    "tests/test_graph_callback_probe.py", "tests/test_graph_usb_playback.py", "tests/alsa_restart_tests.cpp",
     "examples/portable_graph/qualify_usb.py",
     "examples/portable_graph/main.cpp", "examples/portable_graph/example.json", "examples/portable_graph/reordered.json",
     "tests/portable_graph_tests.cpp", "tests/graph_workers_tests.cpp", "src/musical_timeline.cpp", "tests/musical_timeline_tests.cpp", "examples/portable_graph/musical-timeline.json", "framework/PORTABLE-GRAPH.md",

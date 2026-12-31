@@ -184,6 +184,69 @@ def paced_recovery(report):
                 unrecoveredMisses=active["misses"] if active else 0, worstRuns=ranked)
 
 
+def alsa_write_context(report):
+    """Locate reported write errors between actual callbacks, without a release grid."""
+    run, events = report["run"], report["events"]
+    device, rate = run["device"], run["sampleRate"]
+    if (run["schema"] != "cell.graph-callback-trace.v1" or not device or device["backend"] != "ALSA"
+            or type(rate) is not int or rate <= 0 or not events or len(events) > 65536):
+        raise ValueError("Expected an ALSA playback trace")
+    callbacks, total = device["callbacks"], device["alsaWriteEpipeEvents"]
+    if type(total) is not int or total < 0:
+        raise ValueError("ALSA write error monitoring unavailable")
+    if type(callbacks) is not int or callbacks < len(events):
+        raise ValueError("Incomplete device callback count")
+    frames = 0
+    last_end = None
+    for event in events:
+        start, end = event["startNs"], event["endNs"]
+        if (not all(type(event[k]) is int for k in ("firstFrame", "frames", "callbackFrames", "startNs", "endNs"))
+                or event["scheduledNs"] is not None or event["firstFrame"] != frames
+                or not 0 < event["frames"] <= event["callbackFrames"] or end < start
+                or (last_end is not None and start < last_end)):
+            raise ValueError("Invalid ALSA callback timeline")
+        frames += event["frames"]
+        last_end = end
+    if frames != run["frames"]:
+        raise ValueError("Incomplete ALSA callback trace")
+
+    def describe(event):
+        duration = event["endNs"] - event["startNs"]
+        return dict(firstFrame=event["firstFrame"], processingNs=duration,
+                    overBudget=duration * rate > event["callbackFrames"] * 1_000_000_000,
+                    parallelBatches=event["parallelBatches"], workerNodes=event["workerNodes"],
+                    slowJoins=event["slowJoins"], joinWaitNs=event["joinWaitNs"],
+                    callerCpuNs=event["callerCpuNs"], deadlineFallbacks=event["deadlineFallbacks"])
+
+    # A pre-tracing probe may have only the counter. Never guess the time.
+    records = device.get("alsaWriteEpipeTrace")
+    if records is None:
+        return dict(reported=total, unrecorded=total, errors=[])
+    if not isinstance(records, list) or len(records) != min(total, 128):
+        raise ValueError("Invalid ALSA write error count")
+    errors = []
+    last_time, last_count = None, 0
+    for entry in records:
+        at, count = entry["atNs"], entry["callbacksCompleted"]
+        if (type(at) is not int or type(count) is not int or not last_count <= count <= callbacks
+                or (last_time is not None and at < last_time)):
+            raise ValueError("Invalid ALSA write error timeline")
+        # Device callbacks can continue with silence after the graph ends.
+        # Do not attach those writes to the last measured graph callback.
+        before = events[count - 1] if 0 < count <= len(events) else None
+        after = events[count] if count < len(events) else None
+        if ((count and events[min(count, len(events)) - 1]["endNs"] > at)
+                or (after and at > after["startNs"])):
+            raise ValueError("ALSA write timestamp disagrees with callback count")
+        errors.append(dict(atNs=at, callbacksCompleted=count,
+                           previous=describe(before) if before else None,
+                           next=describe(after) if after else None,
+                           sincePreviousEndNs=at - before["endNs"] if before else None,
+                           untilNextStartNs=after["startNs"] - at if after else None))
+        last_time, last_count = at, count
+    return dict(reported=total, unrecorded=total - len(errors), errors=errors)
+
+
 def capture(command):
     if sys.platform != "linux":
         raise SystemExit("The external scheduler sampler requires Linux /proc/stat")
@@ -235,13 +298,17 @@ if __name__ == "__main__":
         try:
             with open(sys.argv[2], encoding="utf-8") as source:
                 report = json.load(source)
-            result = dict(schema="cell.paced-recovery.v1", run=report["run"], recovery=paced_recovery(report))
+            if report["run"]["device"] is None:
+                result = dict(schema="cell.paced-recovery.v1", run=report["run"], recovery=paced_recovery(report))
+            else:
+                result = dict(schema="cell.alsa-write-context.v1", run=report["run"],
+                              writeContext=alsa_write_context(report))
         except (OSError, KeyError, ValueError, TypeError, IndexError) as error:
             raise SystemExit(f"Cannot analyze callback trace: {error}") from error
     elif len(sys.argv) >= 6 and sys.argv[1] != "--analyze":
         result = capture(sys.argv[1:])
     else:
-        raise SystemExit("Usage: trace_scheduling.py --analyze PACED.json or "
+        raise SystemExit("Usage: trace_scheduling.py --analyze TRACE.json or "
                          "trace_scheduling.py PROBE MODE PROJECT THREADS FRAMES [RESERVE_US] [DEVICE OPTIONS]")
     json.dump(result, sys.stdout, separators=(",", ":"))
     print()

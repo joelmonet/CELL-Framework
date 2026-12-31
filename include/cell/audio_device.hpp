@@ -69,6 +69,11 @@ public:
     // Lifecycle thread only, while open and stopped. The first query enables
     // counting ALSA write EPIPE diagnostics for subsequent playback.
     std::optional<LinuxPlaybackInfo> linuxPlaybackInfo() const;
+    // After enabling diagnostics as above, read the first 128 write errors
+    // since open on the stopped lifecycle thread. The timestamp is when
+    // the backend reported the error, in steady_clock nanoseconds.
+    struct AlsaWriteEpipe { std::int64_t atNs; std::uint64_t callbacksCompleted; };
+    std::optional<std::vector<AlsaWriteEpipe>> alsaWriteEpipeTrace() const;
 #endif
     std::string error()const; // lifecycle thread only
 private:struct Impl;std::unique_ptr<Impl> impl_;
