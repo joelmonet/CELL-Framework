@@ -1,5 +1,6 @@
-"""Correlate Linux callback-probe intervals with coarse OS counter changes."""
+"""Analyze paced callback recovery or sample Linux scheduling counters during playback."""
 import bisect
+import heapq
 import json
 import os
 from pathlib import Path
@@ -97,6 +98,92 @@ def correlate(report, windows, sampled_cpus, throttle_available):
         worst=sorted(peaks, key=lambda e: e["processingNs"], reverse=True)[:16])
 
 
+def paced_recovery(report):
+    """Group consecutive missed releases without inventing a device clock."""
+    run, events = report["run"], report["events"]
+    if (run["schema"] != "cell.graph-callback-trace.v1" or run["device"] is not None
+            or not events or len(events) > 65536):
+        raise ValueError("Expected a nonempty paced callback trace")
+    rate, quantum, total = run["sampleRate"], run["blockFrames"], run["frames"]
+    if not all(type(n) is int and n > 0 for n in (rate, quantum, total)):
+        raise ValueError("Invalid sample rate, block size or frame count")
+    # The last, possibly partial, block still has a full callback period.
+    budget = quantum * 1_000_000_000
+    origin = events[0]["scheduledNs"]
+    previous_end = None
+    frames = misses = over = carried = expired = 0
+    no_dispatch = slow = runs = 0
+    worst = []
+    active = None
+
+    def retain(streak):
+        # A sequence number breaks ties without comparing event dictionaries.
+        entry = (streak["misses"], streak["maxLatenessNs"], -runs, streak)
+        if len(worst) < 16:
+            heapq.heappush(worst, entry)
+        else:
+            heapq.heappushpop(worst, entry)
+
+    for event in events:
+        start, end, release = event["startNs"], event["endNs"], event["scheduledNs"]
+        count = min(quantum, total - frames)
+        # Allow 1 us for platform clock precision in the release grid.
+        if (not all(type(t) is int for t in (start, end, release, event["firstFrame"],
+                                             event["frames"], event["callbackFrames"]))
+                or type(event["parallelBatches"]) is not int or type(event["slowJoins"]) is not int
+                or not 0 <= event["slowJoins"] <= event["parallelBatches"]
+                or event["firstFrame"] != frames or event["callbackFrames"] != quantum
+                or count <= 0 or event["frames"] != count or end < start or start < release
+                or (previous_end is not None and start < previous_end)
+                or abs((release - origin) * rate - frames * 1_000_000_000) > 1000 * rate):
+            raise ValueError("Invalid paced callback timeline")
+        frames += count
+        processing = end - start
+        late = (end - release) * rate - budget
+        prior_running = previous_end is not None and previous_end > release
+        previous_end = end
+        if late <= 0:
+            if active is not None:
+                active["recoveredAtFrame"] = event["firstFrame"]
+                active["timeToOnTimeFinishNs"] = end - active["first"]["scheduledNs"]
+                retain(active)
+                active = None
+            continue
+        misses += 1
+        too_long = processing * rate > budget
+        over += too_long
+        no_dispatch += too_long and not event["parallelBatches"]
+        slow += too_long and bool(event["slowJoins"])
+        carried += prior_running
+        expired += (start - release) * rate >= budget
+        if active is None:
+            active = dict(first=event, peak=event, misses=0, overBudget=0,
+                          maxLatenessNs=0, recoveredAtFrame=None, timeToOnTimeFinishNs=None)
+            runs += 1
+        active["misses"] += 1
+        active["overBudget"] += too_long
+        active["maxLatenessNs"] = max(active["maxLatenessNs"], (late + rate - 1) // rate)
+        peak = active["peak"]
+        if processing > peak["endNs"] - peak["startNs"]:
+            active["peak"] = event
+    if frames != total:
+        raise ValueError("Incomplete paced callback trace")
+    # Retain the open run length even if it falls outside the top sixteen.
+    if active is not None:
+        retain(active)
+    ranked = [entry[-1] for entry in sorted(worst, reverse=True)]
+    for streak in ranked:
+        for key in ("first", "peak"):
+            e = streak[key]
+            streak[key] = dict(e, processingNs=e["endNs"] - e["startNs"],
+                               startDelayNs=e["startNs"] - e["scheduledNs"])
+    return dict(deadlineMisses=misses, overBudget=over, lateStartOnly=misses - over,
+                overBudgetWithoutDispatch=no_dispatch, overBudgetWithSlowJoins=slow,
+                expiredAtEntry=expired, previousCallbackActiveAtRelease=carried, missRuns=runs,
+                longestMissRun=ranked[0]["misses"] if ranked else 0,
+                unrecoveredMisses=active["misses"] if active else 0, worstRuns=ranked)
+
+
 def capture(command):
     if sys.platform != "linux":
         raise SystemExit("The external scheduler sampler requires Linux /proc/stat")
@@ -138,11 +225,23 @@ def capture(command):
         raise ValueError("Probe does not share the Linux monotonic clock")
     correlate(report, windows, cpus, available)
     report["scheduling"]["maxSampleWindowNs"] = max_gap
+    if report["run"]["device"] is None:
+        report["scheduling"]["recovery"] = paced_recovery(report)
     return report
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 6:
-        raise SystemExit("Usage: trace_scheduling.py PROBE MODE PROJECT THREADS FRAMES [RESERVE_US] [DEVICE OPTIONS]")
-    json.dump(capture(sys.argv[1:]), sys.stdout, separators=(",", ":"))
+    if len(sys.argv) == 3 and sys.argv[1] == "--analyze":
+        try:
+            with open(sys.argv[2], encoding="utf-8") as source:
+                report = json.load(source)
+            result = dict(schema="cell.paced-recovery.v1", run=report["run"], recovery=paced_recovery(report))
+        except (OSError, KeyError, ValueError, TypeError, IndexError) as error:
+            raise SystemExit(f"Cannot analyze callback trace: {error}") from error
+    elif len(sys.argv) >= 6 and sys.argv[1] != "--analyze":
+        result = capture(sys.argv[1:])
+    else:
+        raise SystemExit("Usage: trace_scheduling.py --analyze PACED.json or "
+                         "trace_scheduling.py PROBE MODE PROJECT THREADS FRAMES [RESERVE_US] [DEVICE OPTIONS]")
+    json.dump(result, sys.stdout, separators=(",", ":"))
     print()

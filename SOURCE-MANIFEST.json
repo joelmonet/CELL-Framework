@@ -405,8 +405,8 @@
     },
     {
       "path": "examples/portable_graph/benchmark_workers.py",
-      "bytes": 13149,
-      "sha256": "75e5823e41df3fd5ef5f8f65302a180edc5bb362af9152a2d595227f8d6d68da"
+      "bytes": 13867,
+      "sha256": "6826f19c001aa4f9994e3c05b24815443a59322a3b1c118221db7af5bda040f6"
     },
     {
       "path": "examples/portable_graph/callback_probe.cpp",
@@ -495,8 +495,8 @@
     },
     {
       "path": "examples/portable_graph/trace_scheduling.py",
-      "bytes": 6433,
-      "sha256": "4d999653f8fa5e58183f70774f2749ddca1d6d950ff0752a439ef9cdfa3abcb6"
+      "bytes": 11560,
+      "sha256": "40a09453530c2967d81b51da03f76379df60a78a96623c2220b547b9e2a21335"
     },
     {
       "path": "examples/portable_graph/tremolo.json",
@@ -885,8 +885,8 @@
     },
     {
       "path": "framework/PORTABLE-GRAPH.md",
-      "bytes": 75949,
-      "sha256": "140f07a8e5069a036dc6d6bc49bae1ec13baa106ed78dfd25720ec1fcabbf1c5"
+      "bytes": 78366,
+      "sha256": "82b4785b73f94eab77d561a68b77907ec1a6ac4f66fc80a083bf6bd19884a739"
     },
     {
       "path": "framework/PREPARED-STATE-AND-RASTER.md",
@@ -3395,8 +3395,8 @@
     },
     {
       "path": "tests/test_graph_callback_probe.py",
-      "bytes": 5577,
-      "sha256": "ad22f2989e756c68f454685a1a0e0cae86ef9842e8fe038f91e01cfa28fd6af7"
+      "bytes": 9873,
+      "sha256": "71c45fc9c03b6f15ec735cd242fa61bbd01d8cdebed3688031289887ee97f497"
     },
     {
       "path": "tests/test_graph_usb_playback.py",

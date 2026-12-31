@@ -13,12 +13,23 @@ import wave
 
 def benchmark(cli, root, uneven=False, baseline=None, adaptive=False, cheap=False, minimum=None,
               previous_adaptive=None, large=False, trials=3, staggered=False, reverse=False,
-              seconds=1, reserve=None, serial_cpu=False, paced=False, pack_only=None):
+              seconds=1, reserve=None, serial_cpu=False, paced=False, pack_only=None, layered=False):
     sizes = (256, 512, 1024, 2048) if large else (64, 128, 256, 512)
     def run(*args):
         return subprocess.check_output([cli, *map(str, args)], cwd=root, text=True)
     graph = dict(schema='cell.graph.v2', sampleRate=48000, nodes=[], connections=[], automation=[])
-    if staggered or reverse:
+    if layered:
+        # Three successive barriers. All four branches have the same cost,
+        # so aligning branches cannot collapse the downstream work.
+        for branch in range(4):
+            source = 'input'
+            for stage in range(3):
+                node = f'b{branch}n{stage}'
+                graph['nodes'].append(dict(id=node, type='saturator', driveDb=3, oversampling=8))
+                graph['connections'].append({'from': source, 'to': node})
+                source = node
+            graph['connections'].append({'from': source, 'to': 'output'})
+    elif staggered or reverse:
         # Four equally expensive branches with zero to three cheap stages.
         # Reversing puts all saturators at the earliest possible level.
         for branch in range(4):
@@ -172,6 +183,7 @@ if __name__ == '__main__':
     parser.add_argument('cli', type=Path)
     workload = parser.add_mutually_exclusive_group()
     workload.add_argument('--cheap', action='store_true', help='eight parallel gain nodes')
+    workload.add_argument('--layered', action='store_true', help='four parallel chains of three 8x saturators')
     workload.add_argument('--uneven', action='store_true', help='use 1x through 16x oversampling across branches')
     workload.add_argument('--staggered', action='store_true', help='16x saturators after unequal gain chains')
     workload.add_argument('--reverse', action='store_true', help='16x saturators before unequal gain chains')
@@ -198,4 +210,4 @@ if __name__ == '__main__':
         benchmark(args.cli.resolve(), Path(directory), args.uneven, args.baseline and args.baseline.resolve(),
                   args.adaptive, args.cheap, args.min_frames,
                   args.previous_adaptive and args.previous_adaptive.resolve(), args.large, args.trials,
-                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu, args.paced, args.pack_only)
+                  args.staggered, args.reverse, args.seconds, args.reserve_us, args.serial_cpu, args.paced, args.pack_only, args.layered)

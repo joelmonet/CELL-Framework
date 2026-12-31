@@ -584,6 +584,8 @@ Omit `--uneven` for equal-cost branches or use `--cheap` for gain-only branches.
 Use `--staggered` for four 16x saturators following zero to three unity gain
 stages. Use `--reverse` to place the saturators first as a control. Both
 graphs automate drive at the same offsets.
+Use `--layered` for four parallel chains of three 8x saturators, with
+three successive synchronization points and no automation.
 Use `--previous-adaptive path/to/older/cell_graph_demo` to compare two
 adaptive implementations. The older executable must support `--adaptive`.
 Add `--large --trials 5` to compare 256, 512, 1024 and 2048 frames over
@@ -802,6 +804,46 @@ or unobserved CPUs. Matching endpoints cannot exclude a migration away
 and back. Throttling is cgroup-wide. Sampling, delayed accounting and
 counter resolution can all affect overlap. These are associations only.
 Compare with direct runs without the sampler and confirm on hardware.
+
+### Measuring recovery after a spike
+
+Reuse an existing `--paced` trace or create a three-level workload.
+The offline analysis needs only Python. It works with raw probe output
+and traces from the optional Linux sampler.
+
+```sh
+python3 examples/portable_graph/benchmark_workers.py build-trace/cell_graph_demo --layered --seconds 10 --pack-only layered.cellgraph
+build-trace/cell_graph_callback_probe --paced layered.cellgraph 4 256 150 > paced.json
+python3 examples/portable_graph/trace_scheduling.py --analyze paced.json > recovery.json
+```
+
+The `cell.paced-recovery.v1` report preserves the run settings and audio
+digest. The Linux sampler also includes the same summary in
+`scheduling.recovery` for paced runs. Analysis happens after playback.
+Device traces lack scheduled releases and cannot be analyzed this way.
+
+- `deadlineMisses` counts callbacks that finished past their scheduled
+  end. `overBudget` counts those whose processing alone took longer than
+  a full period. The rest are `lateStartOnly`. A finish exactly at the
+  deadline is on time. A partial final block gets a full period.
+- Among misses, `expiredAtEntry` counts those that started at or after
+  their deadline. `previousCallbackActiveAtRelease` counts those where
+  processing of the previous block still occupied the caller at the
+  scheduled start. These counters can overlap.
+- `missRuns` counts sequences of consecutive misses. `longestMissRun`
+  and `unrecoveredMisses` give the longest sequence and the length of any
+  sequence still open when the trace ended.
+- `worstRuns` retains at most 16 sequences, ranked first by miss count,
+  then by maximum lateness and finally by earliest occurrence. Compare
+  `first` and `peak` (the longest processing time in that sequence).
+  Each includes the original callback counters, processing duration and
+  start delay. Check `parallelBatches` and `joinWaitNs` before attributing
+  a delay to worker coordination.
+- `recoveredAtFrame` identifies the first subsequent on-time callback.
+  `timeToOnTimeFinishNs` measures from the scheduled start of the first
+  missed callback through that on-time finish. Both are null when the
+  recording ends before recovery. This measures paced playback catch-up.
+  It does not measure device latency or count audible dropouts.
 
 The default PulseAudio path drains the writable area. To compare an
 experimental Linux build, configure a separate build directory with
