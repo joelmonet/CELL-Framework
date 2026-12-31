@@ -2,6 +2,8 @@
 #include <cell/portable_graph.hpp>
 #include <cell/json.hpp>
 #include <cell/realtime.hpp>
+#include <bit>
+#include <cfenv>
 #include <initializer_list>
 #include <limits>
 #include <map>
@@ -12,6 +14,74 @@ namespace cell::graph {
 namespace {
 
 using json::Value;
+
+// Try placing each node immediately before its earliest consumer. The
+// longest chain pins one job to every level. No extra barriers are needed.
+template<class Routing, class Cost, class Curves>
+void alignBranches(std::vector<std::vector<std::size_t>>& levels, const Routing& routing,
+                   std::size_t count, std::size_t threads, Cost cost, Curves curves) {
+    if (levels.size() < 2) return;
+    std::vector<std::size_t> latest(count, levels.size() - 1);
+    for (std::size_t i = count; i-- > 0;)
+        for (const auto& route : routing[i])
+            if (route.source) {
+                auto& producer = latest[route.source - 1];
+                producer = std::min(producer, latest[i] - 1);
+            }
+
+    std::vector<std::vector<std::size_t>> candidate(levels.size());
+    for (std::size_t i = 0; i < count; ++i)
+        candidate[latest[i]].push_back(i);
+    for (auto& jobs : candidate)
+        std::stable_sort(jobs.begin(), jobs.end(),
+            [&](auto a, auto b) { return cost(a) > cost(b); });
+    if (candidate == levels) return;
+
+    // Never add a dispatch opportunity or increase the control scratch
+    // requirement. The original layout may be right at the memory limit.
+    std::size_t widest = 0;
+    const auto resources = [&](const auto& plan) {
+        std::size_t batches = 0, peak = 0;
+        for (const auto& jobs : plan) {
+            widest = std::max(widest, jobs.size());
+            batches += jobs.size() > 1;
+            std::size_t spans = 0;
+            for (auto job : jobs) spans += curves(job);
+            peak = std::max(peak, spans);
+        }
+        return std::pair{batches, peak};
+    };
+    const auto [batches, scratch] = resources(levels);
+    const auto [newBatches, newScratch] = resources(candidate);
+    if (newBatches > batches || newScratch > scratch) return;
+
+    // Approximate longest-job-first dispatch. Compare all usable team
+    // sizes because adaptive scheduling can back off below the pool size.
+    const auto limit = std::min(threads, widest);
+    std::vector<std::size_t> load(limit);
+    const auto score = [&](const auto& plan, std::size_t width) {
+        std::size_t total = 0;
+        for (const auto& jobs : plan) {
+            const auto lanes = std::min(width, jobs.size());
+            std::fill_n(load.begin(), lanes, std::size_t{0});
+            std::size_t peak = 0;
+            for (auto job : jobs) {
+                auto& lane = *std::min_element(load.data(), load.data() + lanes);
+                lane += cost(job);
+                peak = std::max(peak, lane);
+            }
+            total += peak;
+        }
+        return total;
+    };
+    for (std::size_t width = 2; width <= limit; ++width) {
+        const auto before = score(levels, width);
+        const auto after = score(candidate, width);
+        if (after > before) return;
+        if (width == limit && (before - after) * 16 < before) return;
+    }
+    levels.swap(candidate);
+}
 
 void require(bool condition, const char* message) {
     if (!condition)
@@ -665,7 +735,10 @@ Document Document::withMusicalTimeline(const MusicalTimeline& timeline) const {
 }
 
 Player::Player(const Document& document, const ProcessSpec& spec)
-    : spec_(spec), routing_(document.routing_), latency_(document.latency_) {
+    : Player(document, spec, {}) {}
+
+Player::Player(const Document& document, const ProcessSpec& spec, std::shared_ptr<RenderPool> pool)
+    : pool_(std::move(pool)), spec_(spec), routing_(document.routing_), latency_(document.latency_) {
     require(!document.nodes_.empty() && spec.sampleRate == document.sampleRate_ && spec.channels > 0 &&
             spec.channels <= 64 && spec.maxFrames > 0, "Incompatible graph process spec");
     require(document.requiredChannels() == 0 || spec.channels == document.requiredChannels(),
@@ -790,20 +863,87 @@ Player::Player(const Document& document, const ProcessSpec& spec)
             for (const auto route : routes)
                 frames += route.delay;
         const auto yawFrames = document.listenerYaw_ ? spec.maxFrames : 0;
-        const auto azimuthFrames = std::any_of(nodes_.begin(), nodes_.end(),
-            [](const Node& node) { return !node.azimuthKeyframes.empty(); }) ? spec.maxFrames : 0;
-        const auto distanceFrames = std::any_of(nodes_.begin(), nodes_.end(),
-            [](const Node& node) { return !node.distanceKeyframes.empty(); }) ? spec.maxFrames : 0;
-        const auto controlFrames = lfos_.empty() ? 0 : std::uint64_t(spec.maxFrames) * (lfos_.size() + 1);
-        const auto bytes = (frames * spec.channels + yawFrames + azimuthFrames + distanceFrames + controlFrames) * sizeof(float);
-        require(bytes <= scratchLimit, "Parallel graph scratch audio exceeds 64 MiB");
-        if (controlFrames) {
-            lfoFrames_.resize(std::size_t(spec.maxFrames) * lfos_.size());
-            modulationFrames_.resize(spec.maxFrames);
+        const auto controlCurves = [](const Node& node) {
+            return unsigned(!node.azimuthKeyframes.empty()) +
+                unsigned(!node.distanceKeyframes.empty()) + unsigned(!node.modulation.empty());
+        };
+        // A route source is an earlier one-based node or zero for host input.
+        // Prepare barriers once. Summing within each destination still follows
+        // the document's stable route order, independent of completion order.
+        if (pool_ && pool_->threads() > 1 && spec.maxFrames >= pool_->minimumFrames()) {
+            std::vector<std::size_t> depth(nodes_.size() + 1);
+            for (std::size_t i = 0; i < nodes_.size(); ++i) {
+                std::size_t level = 0;
+                for (const auto& route : routing_[i])
+                    level = std::max(level, depth[route.source]);
+                depth[i + 1] = level + 1;
+                if (level == levels_.size()) levels_.emplace_back();
+                levels_[level].push_back(i);
+            }
+            if (levels_.size() == nodes_.size()) levels_.clear();
+            // Longest estimated job first. Only dispatch order changes. Keep
+            // routing_ intact so floating-point fan-in stays deterministic.
+            const auto cost = [&](std::size_t index) {
+                const auto& n = document.nodes_[index];
+                const auto work = [&] {
+                    switch (n.kind) {
+                    case Document::Kind::saturator: return 16u * n.oversampling;
+                    case Document::Kind::azimuth: return 24u;
+                    case Document::Kind::pan:
+                    case Document::Kind::tremolo: return 12u;
+                    case Document::Kind::lowpass: return 4u;
+                    default: return 1u;
+                    }
+                }();
+                return work + routing_[index].size() + nodes_[index].modulation.size();
+            };
+            for (auto& level : levels_)
+                std::stable_sort(level.begin(), level.end(),
+                    [&](auto a, auto b) { return cost(a) > cost(b); });
+            if (pool_->policy() == SchedulingPolicy::adaptive && !levels_.empty()) {
+                alignBranches(levels_, routing_, nodes_.size(), pool_->threads(), cost,
+                              [&](auto i) { return controlCurves(nodes_[i]); });
+                firstSizeClass_ = std::bit_width(pool_->minimumFrames() - 1u);
+                timingStride_ = std::bit_width(spec.maxFrames - 1u) - firstSizeClass_ + 1;
+                timings_.resize(levels_.size() * timingStride_);
+                // Only split a dominant branch with independent channel state.
+                // Delayed routes, sums and modulation need their normal owner.
+                if (spec.channels >= 2 && spec.maxFrames >= 512 && pool_->threads() >= 3) {
+                    for (const auto& level : levels_) {
+                        if (level.size() < 3) continue;
+                        const auto first = level.front();
+                        const auto& n = document.nodes_[first];
+                        const auto& routes = routing_[first];
+                        nodes_[first].splitChannels = n.kind == Document::Kind::saturator &&
+                            n.oversampling >= 4 && nodes_[first].modulation.empty() &&
+                            routes.size() == 1 && !routes[0].delay &&
+                            cost(first) * 2 >= cost(level[1]) * 3;
+                    }
+                }
+            }
         }
+        // Each control curve needs one span. Reuse its space across barriers.
+        std::uint64_t scratch = 0;
+        auto reserveControls = [&](Node& node, std::uint64_t offset) {
+            node.controlOffset = static_cast<std::size_t>(offset);
+            const auto end = offset + std::uint64_t(spec.maxFrames) * controlCurves(node);
+            scratch = std::max(scratch, end);
+            return end;
+        };
+        if (levels_.empty()) {
+            for (auto& node : nodes_) reserveControls(node, 0);
+        } else {
+            for (const auto& level : levels_) {
+                std::uint64_t offset = 0;
+                for (auto i : level) offset = reserveControls(nodes_[i], offset);
+            }
+        }
+        const auto waveFrames = std::uint64_t(spec.maxFrames) * lfos_.size();
+        const auto bytes = (frames * spec.channels + yawFrames + scratch + waveFrames) * sizeof(float);
+        require(bytes <= scratchLimit, "Parallel graph scratch audio exceeds 64 MiB");
+        lfoFrames_.resize(static_cast<std::size_t>(waveFrames));
+        controlScratch_.resize(static_cast<std::size_t>(scratch));
         yawFrames_.resize(yawFrames);
-        azimuthFrames_.resize(azimuthFrames);
-        distanceFrames_.resize(distanceFrames);
         nodeAudio_.reserve(nodes_.size());
         for (std::size_t i = 0; i < nodes_.size(); ++i) {
             nodeAudio_.emplace_back(spec.channels, spec.maxFrames);
@@ -844,6 +984,8 @@ void Player::apply(Node& node, const Setting& setting) noexcept {
 }
 
 void Player::reset() noexcept {
+    stats_ = {};
+    std::fill(timings_.begin(), timings_.end(), detail::LevelTiming{});
     position_ = 0;
     nextEvent_ = 0;
     listener_.reset(initialYaw_);
@@ -1012,19 +1154,7 @@ void Player::processNode(Node& node, AudioBlock<float> block, std::span<const fl
         // held across its oversampled subframes and reused for every channel.
         for (auto& offset : modulation)
             offset = dbToGain(std::clamp(node.gainDb + offset, 0.f, 36.f));
-        std::visit([&](auto& states) {
-            for (unsigned c = 0; c < block.channelCount; ++c) {
-                auto* samples = block.channel(c);
-                for (unsigned i = 0; i < block.frames; ++i) {
-                    const auto drive = double(modulation.empty() ? node.gain : modulation[i]);
-                    const auto saturate = [drive](double input) noexcept { return std::tanh(input * drive); };
-                    if constexpr (std::is_same_v<std::decay_t<decltype(states)>, std::monostate>)
-                        samples[i] = static_cast<float>(saturate(samples[i]));
-                    else
-                        samples[i] = static_cast<float>(states[c].process(samples[i], saturate));
-                }
-            }
-        }, node.oversampling);
+        saturateChannels(node, block, block, 0, block.channelCount, modulation);
     } else {
         for (unsigned c = 0; c < block.channelCount; ++c) {
             auto* samples = block.channel(c);
@@ -1032,6 +1162,24 @@ void Player::processNode(Node& node, AudioBlock<float> block, std::span<const fl
                 samples[i] = node.channels[c].process(samples[i]);
         }
     }
+}
+
+void Player::saturateChannels(Node& node, AudioBlock<float> block, AudioBlock<float> input,
+                              unsigned first, unsigned end, std::span<const float> modulation) noexcept {
+    std::visit([&](auto& states) {
+        for (unsigned c = first; c < end; ++c) {
+            auto* samples = block.channel(c);
+            const auto* source = input.channel(c);
+            for (unsigned i = 0; i < block.frames; ++i) {
+                const auto drive = double(modulation.empty() ? node.gain : modulation[i]);
+                const auto saturate = [drive](double input) noexcept { return std::tanh(input * drive); };
+                if constexpr (std::is_same_v<std::decay_t<decltype(states)>, std::monostate>)
+                    samples[i] = static_cast<float>(saturate(source[i]));
+                else
+                    samples[i] = static_cast<float>(states[c].process(source[i], saturate));
+            }
+        }
+    }, node.oversampling);
 }
 
 void Player::FixedDelay::prepare(unsigned channels, std::uint32_t delay) {
@@ -1202,7 +1350,8 @@ void Player::Lfo::fillFromHost(std::span<float> output, const Transport& host,
     }
 }
 
-void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const Transport* host) noexcept {
+void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const Transport* host,
+                            DispatchCutoff cutoff) noexcept {
     if (routing_.empty()) {
         for (auto& node : nodes_)
             processNode(node, block);
@@ -1226,26 +1375,133 @@ void Player::processSegment(AudioBlock<float> block, std::uint64_t sample, const
             lfo.fill(output, sample);
     }
 
-    for (std::size_t i = 0; i < nodes_.size(); ++i) {
-        const auto scratch = nodeAudio_[i].block().slice(0, block.frames);
-        mix(scratch, block, i);
-        auto& node = nodes_[i];
-        const auto azimuth = std::span(azimuthFrames_).first(node.azimuthKeyframes.empty() ? 0 : block.frames);
-        if (!azimuth.empty())
-            fillKeyframes(node.azimuthKeyframes, azimuth, sample, true);
-        const auto distance = std::span(distanceFrames_).first(node.distanceKeyframes.empty() ? 0 : block.frames);
-        if (!distance.empty())
-            fillKeyframes(node.distanceKeyframes, distance, sample, false);
-        auto modulation = std::span(modulationFrames_).first(node.modulation.empty() ? 0 : block.frames);
-        std::fill(modulation.begin(), modulation.end(), 0.f);
-        for (const auto& route : node.modulation) {
-            const auto* wave = lfoFrames_.data() + route.source * spec_.maxFrames;
-            for (unsigned frame = 0; frame < block.frames; ++frame)
-                modulation[frame] += static_cast<float>(route.depth) * wave[frame];
+    if (levels_.empty() || block.frames < pool_->minimumFrames() || std::fegetround() != FE_TONEAREST) {
+        for (std::size_t i = 0; i < nodes_.size(); ++i)
+            processRoutedNode(i, block, sample);
+    } else {
+        struct Batch {
+            Player& player;
+            AudioBlock<float> block;
+            std::uint64_t sample;
+            const std::vector<std::size_t>& level;
+            bool split{};
+        };
+        for (std::size_t l = 0; l < levels_.size(); ++l) {
+            const auto& level = levels_[l];
+            Batch batch{*this, block, sample, level};
+            const auto task = [](void* context, unsigned index) noexcept {
+                auto& b = *static_cast<Batch*>(context);
+                // Zero belongs to the caller. Other claims count down from N-1.
+                // The additional job is the second half of the first node.
+                // All other job indices keep their original mapping.
+                if (b.split && (!index || index == b.level.size())) {
+                    const auto node = b.level.front();
+                    const auto src = b.player.routing_[node].front().source;
+                    const auto input = src ? b.player.nodeAudio_[src - 1].block() : b.block;
+                    const auto output = b.player.nodeAudio_[node].block().slice(0, b.block.frames);
+                    const auto mid = (b.block.channelCount + 1) / 2;
+                    saturateChannels(b.player.nodes_[node], output, input, index ? mid : 0,
+                                     index ? b.block.channelCount : mid, {});
+                    return;
+                }
+                const auto slot = index ? b.level.size() - index : 0;
+                b.player.processRoutedNode(b.level[slot], b.block, b.sample);
+            };
+            if (level.size() > 1) {
+                using Clock = std::chrono::steady_clock;
+                const bool timed = cutoff != DispatchCutoff::max();
+                const auto now = timed ? Clock::now() : DispatchCutoff::min();
+                if (now >= cutoff) {
+                    // A steady clock cannot reopen this segment's dispatch
+                    // window. Finish in prepared order with no more clock reads.
+                    for (; l < levels_.size(); ++l) {
+                        const auto& remaining = levels_[l];
+                        if (remaining.size() > 1) ++stats_.deadlineFallbacks;
+                        for (auto i : remaining) processRoutedNode(i, block, sample);
+                    }
+                    break;
+                } else if (timingStride_) {
+                    const auto sizeClass = std::bit_width(block.frames - 1u) - firstSizeClass_;
+                    auto& timing = timings_[l * timingStride_ + sizeClass];
+                    if (timing.skipMeasurement(block.frames)) {
+                        ++stats_.skippedMeasurements;
+                        ++stats_.adaptiveSerial;
+                        ++stats_.widthBatches[1];
+                        for (auto i : level) processRoutedNode(i, block, sample);
+                        continue;
+                    }
+                    const auto start = timed ? now : Clock::now();
+                    const auto limit = std::min(pool_->threads(), static_cast<unsigned>(level.size()));
+                    const double headroom = cutoff == DispatchCutoff::max()
+                        ? std::numeric_limits<double>::infinity()
+                        : std::chrono::duration<double, std::nano>(cutoff - start).count();
+                    const auto width = timing.select(block.frames, limit, headroom);
+                    const bool dispatch = width > 1;
+                    if (!dispatch) {
+                        ++stats_.adaptiveSerial;
+                        for (auto i : level) processRoutedNode(i, block, sample);
+                    }
+                    batch.split = width >= 3 && block.frames >= 512 && nodes_[level.front()].splitChannels;
+                    const auto jobs = static_cast<unsigned>(level.size()) + unsigned(batch.split);
+                    const auto before = stats_.workerNodes;
+                    auto waitStart = DispatchCutoff::max();
+                    if (!dispatch || pool_->run(jobs, &batch, task, stats_, width, &waitStart)) {
+                        const auto finish = Clock::now();
+                        using Nanoseconds = std::chrono::duration<double, std::nano>;
+                        const auto elapsed = Nanoseconds(finish - start);
+                        const double joinNs = waitStart == DispatchCutoff::max()
+                            ? 0. : Nanoseconds(finish - waitStart).count();
+                        stats_.joinWaitNanoseconds += joinNs;
+                        ++stats_.widthBatches[width];
+                        if (batch.split) ++stats_.splitBatches;
+                        if (timing.coolingDown()) ++stats_.cooldownBatches;
+                        const auto update = timing.observe(width, block.frames, elapsed.count(),
+                                                           headroom, stats_.workerNodes != before, joinNs);
+                        using Stall = detail::LevelTiming::Stall;
+                        if (update.stall == Stall::checking) ++stats_.joinStallChecks;
+                        if (update.stall == Stall::recovered) ++stats_.joinStallRecoveries;
+                        if (update.stall == Stall::rejected) ++stats_.joinStallBackoffs;
+                        if (update.recurring) ++stats_.recurringBackoffs;
+                        if (update.unassisted) ++stats_.unassistedBackoffs;
+                        if (update.changed) ++stats_.adaptiveSwitches;
+                        if (update.backedOff) ++stats_.adaptiveBackoffs;
+                        continue;
+                    }
+                    // A busy pool doesn't provide a valid timing sample.
+                } else if (pool_->run(static_cast<unsigned>(level.size()), &batch, task, stats_, pool_->threads())) {
+                    continue;
+                }
+            }
+            for (auto i : level) processRoutedNode(i, block, sample);
         }
-        processNode(node, scratch, yaw, azimuth, distance, modulation);
     }
     mix(block, block, nodes_.size());
+}
+
+void Player::processRoutedNode(std::size_t i, AudioBlock<float> block, std::uint64_t sample) noexcept {
+    const auto scratch = nodeAudio_[i].block().slice(0, block.frames);
+    mix(scratch, block, i);
+    auto& node = nodes_[i];
+    auto offset = node.controlOffset;
+    auto curve = [&](bool enabled) {
+        if (!enabled) return std::span<float>{};
+        const auto buffer = std::span(controlScratch_).subspan(offset, block.frames);
+        offset += spec_.maxFrames;
+        return buffer;
+    };
+    const auto azimuth = curve(!node.azimuthKeyframes.empty());
+    if (!azimuth.empty()) fillKeyframes(node.azimuthKeyframes, azimuth, sample, true);
+    const auto distance = curve(!node.distanceKeyframes.empty());
+    if (!distance.empty()) fillKeyframes(node.distanceKeyframes, distance, sample, false);
+    auto modulation = curve(!node.modulation.empty());
+    std::fill(modulation.begin(), modulation.end(), 0.f);
+    for (const auto& route : node.modulation) {
+        const auto* wave = lfoFrames_.data() + route.source * spec_.maxFrames;
+        for (unsigned frame = 0; frame < block.frames; ++frame)
+            modulation[frame] += static_cast<float>(route.depth) * wave[frame];
+    }
+    const auto yaw = std::span(yawFrames_).first(yawFrames_.empty() ? 0 : block.frames);
+    processNode(node, scratch, yaw, azimuth, distance, modulation);
 }
 
 bool Player::process(AudioBlock<float> block) noexcept {
@@ -1253,6 +1509,10 @@ bool Player::process(AudioBlock<float> block) noexcept {
 }
 
 bool Player::process(AudioBlock<float> block, const Transport& transport) noexcept {
+    return process(block, transport, DispatchCutoff::max());
+}
+
+bool Player::process(AudioBlock<float> block, const Transport& transport, DispatchCutoff cutoff) noexcept {
     if (block.channelCount != spec_.channels || block.frames > spec_.maxFrames ||
         block.frames > std::numeric_limits<std::uint64_t>::max() - position_ ||
         block.frames > std::numeric_limits<std::uint32_t>::max() - block.offset)
@@ -1269,7 +1529,7 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         const auto& event = events_[nextEvent_++];
         const auto frame = static_cast<std::uint32_t>(event.sample - position_);
         if (frame != offset)
-            processSegment(block.slice(offset, frame - offset), position_ + offset, host);
+            processSegment(block.slice(offset, frame - offset), position_ + offset, host, cutoff);
         if (event.node == Document::listenerEvent)
             targetAzimuth(listener_, targetYaw_, event.setting.pan);
         else if (event.distance)
@@ -1279,13 +1539,18 @@ bool Player::process(AudioBlock<float> block, const Transport& transport) noexce
         offset = frame;
     }
     if (offset < block.frames)
-        processSegment(block.slice(offset, block.frames - offset), position_ + offset, host);
+        processSegment(block.slice(offset, block.frames - offset), position_ + offset, host, cutoff);
     position_ = end;
     return true;
 }
 
 LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32_t fadeFrames)
-    : document_(std::move(document)), spec_(spec), fadeFrames_(fadeFrames), latency_(document_.latency()) {
+    : LiveSession(std::move(document), spec, fadeFrames, {}) {}
+
+LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32_t fadeFrames,
+                         std::shared_ptr<RenderPool> pool)
+    : pool_(std::move(pool)), document_(std::move(document)), spec_(spec), fadeFrames_(fadeFrames),
+      latency_(document_.latency()) {
     if (!publish(document_))
         throw std::logic_error("Could not publish initial graph");
     exchange_.audioUpdate();
@@ -1296,7 +1561,7 @@ LiveSession::LiveSession(Document document, const ProcessSpec& spec, std::uint32
 
 bool LiveSession::publish(const Document& document) {
     require(document.latency() == latency_, "Changing graph latency requires a new playback session");
-    auto player = std::make_unique<Player>(document, spec_);
+    auto player = std::make_unique<Player>(document, spec_, pool_);
     return exchange_.publishLatest(player, [](Player&, std::uint64_t) noexcept {}) != 0;
 }
 
@@ -1356,6 +1621,10 @@ bool LiveSession::process(AudioBlock<float> block) noexcept {
 }
 
 bool LiveSession::process(AudioBlock<float> block, const Transport& transport) noexcept {
+    return process(block, transport, DispatchCutoff::max());
+}
+
+bool LiveSession::process(AudioBlock<float> block, const Transport& transport, DispatchCutoff cutoff) noexcept {
     const auto position = position_.load(std::memory_order_relaxed);
     if (block.channelCount != spec_.channels || block.frames > spec_.maxFrames ||
         block.frames > std::numeric_limits<std::uint64_t>::max() - position ||
@@ -1384,8 +1653,8 @@ bool LiveSession::process(AudioBlock<float> block, const Transport& transport) n
         const auto oldBlock = scratch_.block().slice(0, count);
         for (unsigned channel = 0; channel < block.channelCount; ++channel)
             std::copy_n(block.channel(channel), count, oldBlock.channel(channel));
-        exchange_.audioPrevious()->process(oldBlock, transport);
-        active->process(block, transport);
+        exchange_.audioPrevious()->process(oldBlock, transport, cutoff);
+        active->process(block, transport, cutoff);
         for (unsigned channel = 0; channel < block.channelCount; ++channel) {
             auto* current = block.channel(channel);
             const auto* old = oldBlock.channel(channel);
@@ -1398,7 +1667,7 @@ bool LiveSession::process(AudioBlock<float> block, const Transport& transport) n
         warming_ -= warm;
         remaining_ -= count - warm;
     } else {
-        active->process(block, transport);
+        active->process(block, transport, cutoff);
     }
     if (warming_ == 0 && remaining_ == 0)
         exchange_.audioReleasePrevious();

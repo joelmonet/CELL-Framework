@@ -8,7 +8,9 @@
 #include <windows.h>
 #include <shobjidl.h>
 #else
-#ifndef __APPLE__
+#ifdef __APPLE__
+#include <functional>
+#else
 #include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
@@ -63,7 +65,7 @@ FileDialog::Response choose(const FileDialog::Request& request,jobs::Context& co
 #endif
 }
 #ifdef __APPLE__
-FileDialog::Response chooseMacFile(const FileDialog::Request&,jobs::Context&);
+std::function<FileDialog::Response(jobs::Context&)> prepareMacFileDialog(FileDialog::Request);
 #endif
 struct FileDialog::Impl {jobs::Owner owner;jobs::Job job;std::shared_ptr<jobs::Pool> pool;};
 FileDialog::FileDialog():impl_(std::make_unique<Impl>()){}
@@ -77,13 +79,18 @@ bool FileDialog::available(){
 }
 bool FileDialog::open(Request request){
     cancel();if(!available()||request.extensions.size()>32)return false;if(!impl_->pool)impl_->pool=std::make_shared<jobs::Pool>(1,4);
-    impl_->job=impl_->pool->submit(impl_->owner.next(),[request=std::move(request)](jobs::Context& context){
 #ifdef __APPLE__
-        return jobs::Result::success(chooseMacFile(request,context));
+    auto chooseFile = prepareMacFileDialog(std::move(request));
+    auto work = [chooseFile=std::move(chooseFile)](jobs::Context& context){
+        return jobs::Result::success(chooseFile(context));
+    };
 #else
+    auto work = [request=std::move(request)](jobs::Context& context){
         return jobs::Result::success(choose(request,context));
+    };
 #endif
-    },jobs::Priority::interactive);return bool(impl_->job);
+    impl_->job=impl_->pool->submit(impl_->owner.next(),std::move(work),jobs::Priority::interactive);
+    return bool(impl_->job);
 }
 void FileDialog::cancel(){impl_->owner.cancel();impl_->job.cancel();impl_->job={};}
 bool FileDialog::pending()const{return bool(impl_->job);}

@@ -32,6 +32,9 @@ For CLAP, set `CELL_PROJECT_CLAP=ON`. The installed SDK supplies pinned headers,
 and `CELL_PROJECT_CLAP_SDK=/path/to/clap` selects an alternate checkout.
 For VST3, set `CELL_PROJECT_VST3=ON`
 and `CELL_PROJECT_VST3_SDK=/path/to/vst3sdk` with its submodules initialized.
+A project generated with `--template banked --format vst3` exposes 36
+factory programs and adds the `banked_vst3_programs_sysex` native CTest.
+Use `-DCELL_PROJECT_DESIGNER=OFF` for a headless native build.
 For LV2, set `CELL_PROJECT_LV2=ON` and `CELL_PROJECT_LV2_SDK` to the SDK root
 or prefix such as `/usr`. On macOS, a project created with `--au-subtype` and
 `--au-manufacturer` can set `CELL_PROJECT_AU=ON` and `CELL_PROJECT_AU_SDK`

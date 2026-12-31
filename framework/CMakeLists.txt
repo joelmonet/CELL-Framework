@@ -3,6 +3,10 @@ project(CellFramework VERSION 0.2.0 LANGUAGES CXX)
 
 # This entry point is deliberately independent of the Sound Cell lab project.
 # It does not configure, fetch or link any product or instrument engine.
+if(CELL_MACOS_ZIG)
+    # A reused build directory may still load the old standalone ranlib path.
+    set(CMAKE_RANLIB "")
+endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 find_package(Threads REQUIRED)
@@ -14,13 +18,21 @@ option(CELL_SDK_EXAMPLES "Build the independent SDK examples" OFF)
 option(CELL_SDK_AUV3_EXAMPLE "Build the Apple AUv3 reference effect and its containing app" OFF)
 option(CELL_SDK_TESTS "Build framework contract/header checks" OFF)
 option(CELL_SDK_REAPER_SESSION_LINK "Build the optional REAPER JSFX Session Link extension" OFF)
-option(CELL_SDK_AUDIO_DEVICE "Build optional device I/O using a supplied miniaudio header" OFF)
+option(CELL_SDK_AUDIO_DEVICE "Build optional native device I/O" OFF)
+option(CELL_SDK_EXPERIMENTAL_PULSE_REMAINDERS "Test deferring small PulseAudio playback writes" OFF)
+option(CELL_SDK_MACOS_IO "Build the narrow native macOS audio and MIDI adapters" OFF)
+set(CELL_MACOS_VIEW_CLASS "" CACHE STRING "Product-specific Objective-C class for the static macOS editor")
 option(CELL_SDK_NETWORK_AUTH "Build authenticated UDP audio sessions with OpenSSL Crypto" OFF)
 option(CELL_SDK_KSP "Build the independent bounded KSP language runtime" ON)
 option(CELL_SDK_ARA_SOURCE "Build direct ARA source access using a separately supplied ARA SDK" OFF)
 set(CELL_ARA_SDK_PATH "" CACHE PATH "Root containing ARA_API/ARAInterface.h")
 set(CELL_FAST_FLOAT_INCLUDE_DIR "" CACHE PATH "Optional fast_float include directory for toolchains without floating-point from_chars")
+set(CELL_SDK_MACOS_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching Cell source ZIP for the installed local macOS builder")
 set(CELL_MINIAUDIO_INCLUDE_DIR "" CACHE PATH "Directory containing the separately licensed miniaudio.h")
+
+if(CELL_MACOS_ZIG AND CELL_SDK_WEBVIEW)
+    message(FATAL_ERROR "The Cell Zig macOS toolchain does not build the WebView component. Use the native macOS SDK build for Designer editors.")
+endif()
 
 if((ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND (CELL_SDK_UI OR CELL_SDK_WEBVIEW))
     message(FATAL_ERROR "Cell's desktop UI and WebView targets are unavailable on ${CMAKE_SYSTEM_NAME}. Provide the presentation layer in your mobile app.")
@@ -35,6 +47,7 @@ add_library(cell_core STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/wavetable.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/files.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/json.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/portable_graph.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/src/graph_workers.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/session_link.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/musical_timeline.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/jobs.cpp"
@@ -177,9 +190,31 @@ if(CELL_SDK_ARA_SOURCE)
     target_link_libraries(cell_ara_source PRIVATE Threads::Threads)
     list(APPEND CELL_SDK_EXPORTS cell_ara_source)
 endif()
+if(CELL_SDK_MACOS_IO OR (CELL_SDK_AUDIO_DEVICE AND CELL_MACOS_ZIG))
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+        message(FATAL_ERROR "CELL_SDK_MACOS_IO requires a macOS target")
+    endif()
+    add_library(cell_macos_io STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/macos/core_audio.cpp"
+        "${CELL_FRAMEWORK_SOURCE_ROOT}/src/macos/core_midi.cpp")
+    add_library(Cell::MacOSIO ALIAS cell_macos_io)
+    set_target_properties(cell_macos_io PROPERTIES EXPORT_NAME MacOSIO POSITION_INDEPENDENT_CODE ON)
+    target_compile_options(cell_macos_io PRIVATE -fblocks)
+    target_link_libraries(cell_macos_io PUBLIC cell_core)
+    list(APPEND CELL_SDK_EXPORTS cell_macos_io)
+    if(CELL_MACOS_ZIG)
+        include(cmake/CellCoreMidiPackets.cmake)
+        cell_add_core_midi_packets()
+        list(APPEND CELL_SDK_EXPORTS cell_core_midi_packets)
+        install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-midi"
+            DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/Cell/toolchains")
+    endif()
+endif()
 if(CELL_SDK_AUDIO_DEVICE)
     include("${CELL_FRAMEWORK_SOURCE_ROOT}/cmake/CellAudioDevice.cmake")
     cell_add_audio_device("${CELL_FRAMEWORK_SOURCE_ROOT}" "${CELL_MINIAUDIO_INCLUDE_DIR}")
+    if(CELL_SDK_EXPERIMENTAL_PULSE_REMAINDERS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_compile_definitions(cell_audio_device PRIVATE CELL_EXPERIMENTAL_PULSE_REMAINDERS)
+    endif()
     list(APPEND CELL_SDK_EXPORTS cell_audio_device)
 endif()
 
@@ -209,7 +244,14 @@ if(CELL_SDK_UI)
     # Consumers choose/install the renderer independently. This path never
     # fetches dependencies or silently configures the Sound Cell products.
     if(NOT TARGET blend2d::blend2d)
-        find_package(blend2d CONFIG REQUIRED)
+        if(CELL_MACOS_ZIG)
+            if(NOT IS_DIRECTORY "${blend2d_DIR}")
+                message(FATAL_ERROR "Set blend2d_DIR to a local Blend2D CMake package built for this macOS slice")
+            endif()
+            find_package(blend2d CONFIG REQUIRED PATHS "${blend2d_DIR}" NO_DEFAULT_PATH)
+        else()
+            find_package(blend2d CONFIG REQUIRED)
+        endif()
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_library(cell_ui STATIC "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/canvas.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/instrument_controller.cpp"
@@ -223,11 +265,39 @@ if(CELL_SDK_UI)
     target_link_libraries(cell_ui PUBLIC cell_core PRIVATE blend2d::blend2d)
     cell_add_native_ui(cell_ui "${CELL_FRAMEWORK_SOURCE_ROOT}")
     if(APPLE)
-        enable_language(OBJCXX)
-        set_target_properties(cell_ui PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
-        target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm")
-        set_source_files_properties("${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-        target_link_libraries(cell_ui PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework Metal" "-framework QuartzCore")
+        if(CELL_MACOS_VIEW_CLASS)
+            if(NOT CELL_MACOS_VIEW_CLASS MATCHES "^[A-Za-z_][A-Za-z0-9_]*$")
+                message(FATAL_ERROR "CELL_MACOS_VIEW_CLASS must be an Objective-C identifier")
+            endif()
+            target_compile_definitions(cell_ui PRIVATE "CELL_MACOS_VIEW_CLASS=${CELL_MACOS_VIEW_CLASS}")
+        endif()
+        set(window_source "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_macos.mm")
+        target_sources(cell_ui PRIVATE "${window_source}")
+        set_source_files_properties("${window_source}" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        if(CELL_MACOS_ZIG)
+            # Zig's Clang frontend compiles these static objects. CMake's
+            # OBJCXX tool discovery also requires Apple's install_name_tool,
+            # which this build does not use.
+            set_source_files_properties("${window_source}" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/file_dialog_macos.mm"
+                PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc -fblocks")
+            set(appkit_abi "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-ui")
+            set(installed_appkit_abi "${CMAKE_INSTALL_LIBDIR}/cmake/Cell/toolchains/macos-ui")
+            target_compile_definitions(cell_ui PRIVATE CELL_MACOS_ZIG_UI=1)
+            target_include_directories(cell_ui PRIVATE "${appkit_abi}")
+            foreach(stub IN ITEMS AppKit Foundation CoreGraphics libobjc)
+                target_link_libraries(cell_ui PRIVATE
+                    "$<BUILD_INTERFACE:${appkit_abi}/${stub}.tbd>"
+                    "$<INSTALL_INTERFACE:$<INSTALL_PREFIX>/${installed_appkit_abi}/${stub}.tbd>")
+            endforeach()
+            install(DIRECTORY "${appkit_abi}/" DESTINATION "${installed_appkit_abi}" FILES_MATCHING PATTERN "*.tbd")
+        else()
+            enable_language(OBJCXX)
+            set_target_properties(cell_ui PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
+            set(metal_source "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_metal.mm")
+            target_sources(cell_ui PRIVATE "${metal_source}")
+            set_source_files_properties("${metal_source}" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+            target_link_libraries(cell_ui PRIVATE "-framework Cocoa" "-framework CoreGraphics" "-framework Metal" "-framework QuartzCore")
+        endif()
     elseif(WIN32)
         target_sources(cell_ui PRIVATE "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/window_windows.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/platform_transfer_windows.cpp"
             "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/presenter_d3d11.cpp" "${CELL_FRAMEWORK_SOURCE_ROOT}/src/ui/uia_bridge.cpp")
@@ -296,6 +366,15 @@ if(CELL_SDK_EXAMPLES)
     add_executable(cell_graph_demo "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/portable_graph/main.cpp")
     target_link_libraries(cell_graph_demo PRIVATE Cell::DSP Cell::AudioFiles)
     if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin|Windows)$")
+        add_executable(cell_graph_callback_probe "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/portable_graph/callback_probe.cpp")
+        target_link_libraries(cell_graph_callback_probe PRIVATE Cell::DSP Cell::AudioFiles Threads::Threads)
+        if(TARGET Cell::AudioDevice)
+            target_link_libraries(cell_graph_callback_probe PRIVATE Cell::AudioDevice)
+            target_compile_definitions(cell_graph_callback_probe PRIVATE CELL_GRAPH_DEVICE)
+            if(CELL_SDK_EXPERIMENTAL_PULSE_REMAINDERS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                target_compile_definitions(cell_graph_callback_probe PRIVATE CELL_EXPERIMENTAL_PULSE_REMAINDERS)
+            endif()
+        endif()
         add_executable(cell_network_audio_loopback "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/network_audio/loopback.cpp")
         target_link_libraries(cell_network_audio_loopback PRIVATE Cell::Core)
         add_executable(cell_network_audio_wave "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/network_audio/wave_stream.cpp")
@@ -413,6 +492,21 @@ if(CELL_SDK_TESTS)
                     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_portable_archive_cli.py" "$<TARGET_FILE:cell_graph_demo>")
                 set_tests_properties(cell_portable_archive_cli PROPERTIES TIMEOUT 30)
             endif()
+            if(TARGET cell_graph_callback_probe)
+                add_test(NAME cell_graph_callback_probe COMMAND "${Python3_EXECUTABLE}"
+                    "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_graph_callback_probe.py"
+                    "$<TARGET_FILE:cell_graph_demo>" "$<TARGET_FILE:cell_graph_callback_probe>")
+                set_tests_properties(cell_graph_callback_probe PROPERTIES TIMEOUT 30)
+                if(TARGET Cell::AudioDevice AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+                    add_executable(cell_alsa_restart_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/alsa_restart_tests.cpp")
+                    target_link_libraries(cell_alsa_restart_tests PRIVATE Cell::AudioDevice)
+                    add_test(NAME cell_graph_usb_playback COMMAND "${Python3_EXECUTABLE}"
+                        "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_graph_usb_playback.py"
+                        "$<TARGET_FILE:cell_graph_demo>" "$<TARGET_FILE:cell_graph_callback_probe>"
+                        "$<TARGET_FILE:cell_alsa_restart_tests>")
+                    set_tests_properties(cell_graph_usb_playback PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
+                endif()
+            endif()
             if(TARGET cell_network_audio_wave)
                 add_test(NAME cell_network_audio_wave COMMAND "${Python3_EXECUTABLE}"
                     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_network_audio_wave.py"
@@ -439,6 +533,8 @@ if(CELL_SDK_TESTS)
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_project_generator.py")
             add_test(NAME cell_doctor COMMAND "${Python3_EXECUTABLE}"
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_cell_doctor.py")
+            add_test(NAME cell_reaper_render COMMAND "${Python3_EXECUTABLE}" -B
+                "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_reaper_qualification.py")
             add_test(NAME cell_jsfx_imports COMMAND "${Python3_EXECUTABLE}" -B
                 "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/test_embed_jsfx.py")
         endif()
@@ -553,7 +649,7 @@ if(CELL_SDK_TESTS)
     target_link_libraries(cell_audio_codec_tests PRIVATE Cell::AudioFiles)
     add_test(NAME cell_audio_codec COMMAND cell_audio_codec_tests)
     set_tests_properties(cell_audio_codec PROPERTIES SKIP_RETURN_CODE 77)
-    foreach(component IN ITEMS midi_message smf tci_format wave_export trg pooled_file parameter_hooks network_audio)
+    foreach(component IN ITEMS midi_message smf tci_format wave_export trg pooled_file parameter_hooks daw_latency network_audio)
         add_executable(cell_${component}_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/${component}_tests.cpp")
         target_link_libraries(cell_${component}_tests PRIVATE Cell::Core)
         add_test(NAME cell_${component} COMMAND cell_${component}_tests)
@@ -739,6 +835,10 @@ if(CELL_SDK_TESTS)
     add_executable(cell_portable_graph_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/portable_graph_tests.cpp")
     target_link_libraries(cell_portable_graph_tests PRIVATE Cell::DSP)
     add_test(NAME cell_portable_graph COMMAND cell_portable_graph_tests)
+    add_executable(cell_graph_workers_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/graph_workers_tests.cpp")
+    target_link_libraries(cell_graph_workers_tests PRIVATE Cell::DSP)
+    add_test(NAME cell_graph_workers COMMAND cell_graph_workers_tests)
+    set_tests_properties(cell_graph_workers PROPERTIES TIMEOUT 60)
     add_executable(cell_musical_timeline_tests "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/musical_timeline_tests.cpp")
     target_link_libraries(cell_musical_timeline_tests PRIVATE Cell::AudioFiles)
     add_test(NAME cell_musical_timeline COMMAND cell_musical_timeline_tests
@@ -870,11 +970,7 @@ if(CELL_SDK_TESTS)
         target_compile_definitions(cell_plugin_host_tests PRIVATE CELL_TEST_X11_EDITOR=1)
     endif()
     add_dependencies(cell_plugin_host_tests cell_host_test_gain_clap)
-    if(APPLE)
-        set(host_test_plugin "$<TARGET_BUNDLE_DIR:cell_host_test_gain_clap>")
-    else()
-        set(host_test_plugin "$<TARGET_FILE:cell_host_test_gain_clap>")
-    endif()
+    get_target_property(host_test_plugin cell_host_test_gain_clap CELL_CLAP_PACKAGE_PATH)
     add_test(NAME cell_plugin_host COMMAND cell_plugin_host_tests "${host_test_plugin}")
     set_tests_properties(cell_plugin_host PROPERTIES RESOURCE_LOCK cell_native_display)
     if(TARGET CellGain_AAX)
@@ -970,6 +1066,9 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/CellConfig.cmake" "${CMAKE_CURRENT_BI
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellWindowsVersion.rc.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellCompilerContract.cmake" DESTINATION "${CELL_SDK_CMAKE_DIR}")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos.cmake"
+    "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/macos-zig.cmake"
+    DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
+install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/cmake/toolchains/vst3-macos"
     DESTINATION "${CELL_SDK_CMAKE_DIR}/toolchains")
 install(FILES "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAAXInfo.plist.in"
     "${CMAKE_CURRENT_LIST_DIR}/cmake/CellAUInfo.plist.in"
@@ -1000,6 +1099,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/clap.cpp" "${CELL_FRAME
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/audio_effect.hpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/ladspa.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/src/formats/reaper_project.hpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/release_vst3.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/tests/allocation_watch.hpp"
     DESTINATION "${CELL_SDK_ADAPTER_DIR}")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/LICENSE" "${CMAKE_CURRENT_LIST_DIR}/THIRD_PARTY_NOTICES.md"
@@ -1038,9 +1138,17 @@ set(CELL_CLI_TEMPLATE_DIR "${CMAKE_INSTALL_DATADIR}/cell/project")
 get_filename_component(cell_cli_template_full "${CELL_CLI_TEMPLATE_DIR}" ABSOLUTE BASE_DIR "${CMAKE_INSTALL_PREFIX}")
 file(RELATIVE_PATH CELL_CLI_TEMPLATE_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${cell_cli_template_full}")
 file(RELATIVE_PATH CELL_CLI_SDK_RELATIVE "${CMAKE_INSTALL_FULL_BINDIR}" "${CMAKE_INSTALL_PREFIX}")
+if(CELL_SDK_MACOS_SOURCE_ARCHIVE)
+    if(NOT EXISTS "${CELL_SDK_MACOS_SOURCE_ARCHIVE}" OR IS_DIRECTORY "${CELL_SDK_MACOS_SOURCE_ARCHIVE}")
+        message(FATAL_ERROR "CELL_SDK_MACOS_SOURCE_ARCHIVE must name a locally available Cell source ZIP")
+    endif()
+    install(FILES "${CELL_SDK_MACOS_SOURCE_ARCHIVE}" DESTINATION "${CMAKE_INSTALL_DATADIR}/cell"
+        RENAME macos-source.zip)
+endif()
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_release.py"
     "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" COPYONLY)
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/cell_release.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell_macos.py"
+    DESTINATION "${CMAKE_INSTALL_BINDIR}")
 configure_file("${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.py" "${CMAKE_CURRENT_BINARY_DIR}/cell.py" @ONLY)
 if(WIN32)
     install(PROGRAMS "${CMAKE_CURRENT_BINARY_DIR}/cell.py" "${CELL_FRAMEWORK_SOURCE_ROOT}/tools/cell.cmd"
@@ -1091,6 +1199,7 @@ install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_instrument/processor.c
     DESTINATION "${CELL_CLI_TEMPLATE_DIR}/instrument")
 install(FILES "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/clap_check.cpp"
+    "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/vst3_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_editor.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/native_check.cpp"
     "${CELL_FRAMEWORK_SOURCE_ROOT}/examples/sdk_banked/layout.json"

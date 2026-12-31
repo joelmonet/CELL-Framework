@@ -1,0 +1,51 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos ]
+install-name: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+exports:
+  - targets: [ x86_64-macos, arm64-macos ]
+    symbols: [
+      _CFAbsoluteTimeGetCurrent,
+      _CFRunLoopAddTimer,
+      _CFRunLoopGetMain,
+      _CFRunLoopRemoveTimer,
+      _CFRunLoopTimerCreate,
+      _kCFRunLoopCommonModes,
+      _CFBundleCopyBundleURL,
+      _CFURLCreateFromFileSystemRepresentation,
+      _CFBundleCreate,
+      _CFBundleLoadExecutable,
+      _CFBundleUnloadExecutable,
+      _CFBundleGetFunctionPointerForName,
+      _CFGetRetainCount,
+      _CFRelease,
+      _CFRetain,
+      _CFStringAppendCString,
+      _CFStringAppendCharacters,
+      _CFStringCompare,
+      _CFStringCompareWithOptions,
+      _CFStringCreateMutable,
+      _CFStringCreateMutableWithExternalCharactersNoCopy,
+      _CFStringCreateWithBytes,
+      _CFStringCreateWithCString,
+      _CFStringCreateWithCharactersNoCopy,
+      _CFStringCreateWithFormat,
+      _CFStringCreateWithFormatAndArguments,
+      _CFStringFindAndReplace,
+      _CFStringGetBytes,
+      _CFStringGetCString,
+      _CFStringGetDoubleValue,
+      _CFStringGetIntValue,
+      _CFStringGetLength,
+      _CFStringGetMaximumSizeForEncoding,
+      _CFStringLowercase,
+      _CFStringNormalize,
+      _CFStringUppercase,
+      _CFURLGetFileSystemRepresentation,
+      _CFUUIDCreate,
+      _CFUUIDGetUUIDBytes,
+      ___CFConstantStringClassReference,
+      _kCFAllocatorDefault,
+      _kCFAllocatorNull
+    ]
+...

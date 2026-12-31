@@ -142,8 +142,19 @@ void automate(int argc, char** argv) {
 }
 
 
-void render(const cell::graph::Project& project, const char* destination) {
-    cell::graph::renderProject(project, cell::File(destination));
+std::shared_ptr<cell::graph::RenderPool> renderPool(int argc, char** argv, int at) {
+    if (at == argc || std::string_view(argv[at]) != "--threads") return {};
+    const auto count = at + 1 < argc ? sampleArgument(argv[at + 1]) : 0;
+    if (count < 1 || count > 64) throw std::invalid_argument("Expected --threads 1..64");
+    const auto policy = at + 2 < argc ? cell::graph::SchedulingPolicy::adaptive
+                                     : cell::graph::SchedulingPolicy::fixed;
+    return std::make_shared<cell::graph::RenderPool>(static_cast<unsigned>(count), 256,
+        cell::graph::WorkerPriority::normal, policy);
+}
+
+void render(const cell::graph::Project& project, const char* destination,
+            std::shared_ptr<cell::graph::RenderPool> pool = {}) {
+    cell::graph::renderProject(project, cell::File(destination), {}, std::move(pool));
     const auto& info = project.source->info();
     std::cout << "Rendered " << info.frames + project.graph.renderFlushFrames() << " frames at "
               << info.sampleRate << " Hz\n";
@@ -186,7 +197,42 @@ int checkRender(const cell::graph::Project& project, std::unique_ptr<cell::Input
 void profile(const cell::graph::Project& project, int argc, char** argv) {
     using cell::json::Value;
     std::vector<std::uint32_t> sizes;
-    for (int i = 3; i < argc; ++i) {
+    unsigned threads = 1, minimum = 256;
+    bool measureSerial = false, paced = false;
+    auto priority = cell::graph::WorkerPriority::normal;
+    auto policy = cell::graph::SchedulingPolicy::fixed;
+    std::optional<std::chrono::microseconds> reserve;
+    int first = 3;
+    while (first < argc && std::string_view(argv[first]).starts_with("--")) {
+        const std::string_view option(argv[first++]);
+        if (option == "--adaptive") {
+            policy = cell::graph::SchedulingPolicy::adaptive;
+            continue;
+        }
+        if (option == "--paced") {
+            paced = true;
+            continue;
+        }
+        if (option == "--serial-cpu") {
+            measureSerial = true;
+            continue;
+        }
+        if (option == "--audio-priority") {
+            priority = cell::graph::WorkerPriority::audio;
+            continue;
+        }
+        if (first == argc) throw std::invalid_argument("Expected a profile option value");
+        const auto value = sampleArgument(argv[first++]);
+        if (option == "--threads" && value >= 1 && value <= 64)
+            threads = static_cast<unsigned>(value);
+        else if (option == "--min-frames" && value > 0 && value <= (1u << 20))
+            minimum = static_cast<unsigned>(value);
+        else if (option == "--reserve-us" && value <= 1000000)
+            reserve = std::chrono::microseconds(value);
+        else throw std::invalid_argument("Invalid graph profile option or value");
+    }
+    const auto pool = std::make_shared<cell::graph::RenderPool>(threads, minimum, priority, policy);
+    for (int i = first; i < argc; ++i) {
         const auto frames = sampleArgument(argv[i]);
         if (frames == 0 || frames > static_cast<unsigned>(std::numeric_limits<int>::max()))
             throw std::invalid_argument("Profile block size must be a positive frame count");
@@ -197,19 +243,90 @@ void profile(const cell::graph::Project& project, int argc, char** argv) {
 
     Value::Array runs;
     for (const auto frames : sizes) {
-        const auto result = cell::graph::profileProject(project, frames);
-        Value slowest;
-        if (result.slowestBlock) {
-            const auto& block = *result.slowestBlock;
-            slowest = Value(Value::Object{{"firstFrame", Value(block.firstFrame)},
-                {"frames", Value(block.frames)}, {"nanoseconds", Value(block.nanoseconds)}});
+        cell::graph::SerialBlockProfile serial;
+        cell::graph::PacedProfile cadence;
+        const auto result = cell::graph::profileProject(project, frames, {}, pool, reserve,
+                                                        measureSerial ? &serial : nullptr, paced ? &cadence : nullptr);
+        Value::Object widths;
+        for (unsigned i = 1; i < result.scheduling.widthBatches.size(); ++i)
+            if (const auto n = result.scheduling.widthBatches[i])
+                widths.emplace(std::to_string(i), Value(n));
+        const auto blockObject = [](const cell::graph::RenderBlockTiming& block) {
+            return Value::Object{{"firstFrame", Value(block.firstFrame)},
+                {"frames", Value(block.frames)}, {"nanoseconds", Value(block.nanoseconds)},
+                {"parallelBatches", Value(block.parallelBatches)}, {"workerNodes", Value(block.workerNodes)},
+                {"busyFallbacks", Value(block.busyFallbacks)}, {"deadlineFallbacks", Value(block.deadlineFallbacks)},
+                {"slowJoins", Value(block.slowJoins)}, {"joinWaitNanoseconds", Value(block.joinWaitNanoseconds)}};
+        };
+        Value slowest = result.slowestBlock ? Value(blockObject(*result.slowestBlock)) : Value{};
+        Value pacing;
+        if (paced) {
+            Value worst;
+            if (const auto& miss = cadence.worstMiss) {
+                auto detail = blockObject(miss->block);
+                detail.emplace("startDelayNanoseconds", Value(miss->startDelayNanoseconds));
+                detail.emplace("lateNanoseconds", Value(miss->lateNanoseconds));
+                detail.emplace("callerCpuNanoseconds", miss->callerCpuNanoseconds
+                    ? Value(*miss->callerCpuNanoseconds) : Value{});
+                worst = Value(std::move(detail));
+            }
+            pacing = Value(Value::Object{
+                {"deadlineMisses", Value(cadence.deadlineMisses)}, {"lateStartOnly", Value(cadence.lateStartOnly)},
+                {"expiredAtEntry", Value(cadence.expiredAtEntry)}, {"longestMissRun", Value(cadence.longestMissRun)},
+                {"missesWithoutDispatch", Value(cadence.missesWithoutDispatch)},
+                {"missesWithSlowJoins", Value(cadence.missesWithSlowJoins)},
+                {"maxStartDelayNanoseconds", Value(cadence.maxStartDelayNanoseconds)},
+                {"worstMiss", std::move(worst)}});
+        }
+        Value serialCpu;
+        if (measureSerial) {
+            const auto sample = [](const std::optional<cell::graph::SerialBlockProfile::Sample>& b) {
+                if (!b) return Value{};
+                return Value(Value::Object{{"firstFrame", Value(b->firstFrame)}, {"frames", Value(b->frames)},
+                    {"nanoseconds", Value(b->nanoseconds)}, {"cpuNanoseconds", Value(b->cpuNanoseconds)}});
+            };
+            serialCpu = Value(Value::Object{{"blocks", Value(serial.blocks)},
+                {"elapsedNanoseconds", Value(serial.elapsedNanoseconds)}, {"cpuNanoseconds", Value(serial.cpuNanoseconds)},
+                {"overBudgetOnCpu", Value(serial.overBudgetOnCpu)}, {"overBudgetPartial", Value(serial.overBudgetPartial)},
+                {"peakBudgetPercent", Value(serial.peakBudgetPercent)}, {"peakBudgetBlock", sample(serial.peakBudgetBlock)},
+                {"slowestBlock", sample(serial.slowestBlock)}});
         }
         runs.emplace_back(Value::Object{
+            {"serialCpu", std::move(serialCpu)}, {"pacing", std::move(pacing)},
             {"frames", Value(result.frames)}, {"channels", Value(result.channels)},
             {"sampleRate", Value(result.sampleRate)}, {"latencyFrames", Value(result.latencyFrames)},
             {"tailFrames", Value(result.tailFrames)},
             {"blockFrames", Value(result.blockFrames)}, {"blocks", Value(result.blocks)},
+            {"threads", Value(result.threads)},
+            {"parallelBatches", Value(result.scheduling.parallelBatches)},
+            {"workerNodes", Value(result.scheduling.workerNodes)},
+            {"minFrames", Value(minimum)},
+            {"audioPriority", Value(priority == cell::graph::WorkerPriority::audio)},
+            {"elevatedWorkers", Value(pool->elevatedWorkers())},
+            {"reserveUs", reserve ? Value(double(reserve->count())) : Value{}},
+            {"deadlineFallbacks", Value(result.scheduling.deadlineFallbacks)},
+            {"slowJoins", Value(result.scheduling.slowJoins)},
+            {"joinWaitNanoseconds", Value(result.scheduling.joinWaitNanoseconds)},
+            {"joinStallChecks", Value(result.scheduling.joinStallChecks)},
+            {"joinStallRecoveries", Value(result.scheduling.joinStallRecoveries)},
+            {"joinStallBackoffs", Value(result.scheduling.joinStallBackoffs)},
+            {"adaptive", Value(policy == cell::graph::SchedulingPolicy::adaptive)},
+            {"adaptiveSerial", Value(result.scheduling.adaptiveSerial)},
+            {"widthBatches", Value(std::move(widths))},
+            {"skippedMeasurements", Value(result.scheduling.skippedMeasurements)},
+            {"splitBatches", Value(result.scheduling.splitBatches)},
+            {"adaptiveSwitches", Value(result.scheduling.adaptiveSwitches)},
+            {"adaptiveBackoffs", Value(result.scheduling.adaptiveBackoffs)},
+            {"cooldownBatches", Value(result.scheduling.cooldownBatches)},
+            {"recurringBackoffs", Value(result.scheduling.recurringBackoffs)},
+            {"unassistedBackoffs", Value(result.scheduling.unassistedBackoffs)},
+            {"p99Nanoseconds", Value(result.p99Nanoseconds)},
+            {"p999Nanoseconds", Value(result.p999Nanoseconds)},
+            {"busyFallbacks", Value(result.scheduling.busyFallbacks)},
             {"overBudgetBlocks", Value(result.overBudgetBlocks)},
+            {"overBudgetWithSlowJoins", Value(result.overBudgetWithSlowJoins)},
+            {"overBudgetWithBusyFallbacks", Value(result.overBudgetWithBusyFallbacks)},
+            {"overBudgetWithoutDispatch", Value(result.overBudgetWithoutDispatch)},
             {"processingNanoseconds", Value(result.processingNanoseconds)},
             {"averageBudgetPercent", Value(result.averageBudgetPercent)},
             {"peakBudgetPercent", Value(result.peakBudgetPercent)}, {"slowestBlock", std::move(slowest)}});
@@ -333,8 +450,10 @@ int main(int argc, char** argv) {
             graph::extractProjectWave(File(argv[2]), File(argv[3]));
             return 0;
         }
-        if (mode == "render-project" && argc == 4) {
-            render(graph::openProject(File(argv[2])), argv[3]);
+        if (mode == "render-project" && (argc == 4 ||
+            ((argc == 6 || (argc == 7 && std::string_view(argv[6]) == "--adaptive")) &&
+             std::string_view(argv[4]) == "--threads"))) {
+            render(graph::openProject(File(argv[2])), argv[3], renderPool(argc, argv, 4));
             return 0;
         }
         if (mode == "check-render" && (argc == 4 || argc == 5))
@@ -370,8 +489,8 @@ int main(int argc, char** argv) {
                 "       cell_graph_demo replace-graph project.cellgraph edited.json revised.cellgraph\n"
                 "       cell_graph_demo extract-graph project.cellgraph graph.json\n"
                 "       cell_graph_demo extract-wave project.cellgraph source.wav\n"
-                "       cell_graph_demo render-project project.cellgraph output.wav\n"
-                "       cell_graph_demo profile-project project.cellgraph [block-frames ...]\n"
+                "       cell_graph_demo render-project project.cellgraph output.wav [--threads N [--adaptive]]\n"
+                "       cell_graph_demo profile-project project.cellgraph [--threads N] [--min-frames N] [--reserve-us N] [--audio-priority] [--serial-cpu] [--paced] [--adaptive] [block-frames ...]\n"
                 "       cell_graph_demo check-render project.cellgraph reference.wav [tolerance]\n"
                 "       cell_graph_demo listener-yaw scene.json output.json sample degrees [sample degrees ...]\n"
                 "       cell_graph_demo intent graph.json output.json id sample value\n"

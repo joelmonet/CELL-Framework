@@ -7,6 +7,7 @@
 #include <array>
 #include <cfenv>
 #include <iostream>
+#include <thread>
 
 namespace {
 using namespace cell;
@@ -171,6 +172,10 @@ void test(const File& root) {
               profile.slowestBlock->frames <= blockFrames &&
               profile.slowestBlock->firstFrame % blockFrames == 0 &&
               profile.slowestBlock->firstFrame + profile.slowestBlock->frames <= profile.frames &&
+              !profile.slowestBlock->parallelBatches && !profile.slowestBlock->workerNodes &&
+              !profile.slowestBlock->slowJoins && profile.slowestBlock->joinWaitNanoseconds == 0 &&
+              profile.overBudgetWithoutDispatch == profile.overBudgetBlocks &&
+              !profile.overBudgetWithSlowJoins && !profile.overBudgetWithBusyFallbacks &&
               profile.slowestBlock->nanoseconds >= 0 &&
               profile.processingNanoseconds >= profile.slowestBlock->nanoseconds &&
               profile.overBudgetBlocks <= profile.blocks &&
@@ -194,6 +199,53 @@ void test(const File& root) {
     check(!failedExtraction.exists(), "Corrupt project published an extracted wave");
     check(corrupted.replaceWithData(bytes.data(), bytes.size() - 1), "Failed to create truncated project");
     rejects([&] { (void)graph::openProject(corrupted); }, "payload sizes");
+}
+
+void pacedProject(const File& root) {
+    const auto graph = graph::Document::parse(R"({
+        "schema":"cell.graph.v2","sampleRate":48000,"automation":[],
+        "nodes":[{"id":"a","type":"gain","gainDb":0},{"id":"b","type":"gain","gainDb":0},
+                 {"id":"sum","type":"gain","gainDb":0},
+                 {"id":"c","type":"gain","gainDb":0},{"id":"d","type":"gain","gainDb":0}],
+        "connections":[{"from":"input","to":"a"},{"from":"input","to":"b"},
+                       {"from":"a","to":"sum"},{"from":"b","to":"sum"},
+                       {"from":"sum","to":"c"},{"from":"sum","to":"d"},
+                       {"from":"c","to":"output"},{"from":"d","to":"output"}]
+    })");
+    const auto wave = root.getChildFile("pacing.wav");
+    audio::WaveFileOptions options;
+    options.channels = 1;
+    {
+        auto writer = audio::createWaveFile(wave, options);
+        std::array<float, 4 * 48> samples{};
+        const float* data[]{samples.data()};
+        check(writer->write(data, 1, static_cast<int>(samples.size())) && writer->finish().wasOk(),
+              "Could not write pacing fixture");
+    }
+    graph::Project project{graph, audio::openAudioFile(wave)};
+    auto pool = std::make_shared<graph::RenderPool>(2, 1);
+    graph::PacedProfile cadence;
+    // Each block lasts 1 ms. Force late reads outside the measured process
+    // interval. Even a fast process cannot restore the original deadline.
+    const auto profile = graph::profileProject(project, 48, [] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(6));
+    }, pool, std::chrono::microseconds(0), nullptr, &cadence);
+    check(profile.blocks == 4 && cadence.expiredAtEntry == 3 && cadence.deadlineMisses >= 3 &&
+          cadence.deadlineMisses == profile.overBudgetBlocks + cadence.lateStartOnly &&
+          cadence.longestMissRun == cadence.deadlineMisses && cadence.missesWithoutDispatch >= 3 &&
+          profile.scheduling.deadlineFallbacks >= 6 && profile.scheduling.parallelBatches <= 2 &&
+          profile.scheduling.parallelBatches + profile.scheduling.deadlineFallbacks == 8 &&
+          cadence.worstMiss && !cadence.worstMiss->callerCpuNanoseconds &&
+          cadence.worstMiss->block.firstFrame == 144 && cadence.worstMiss->lateNanoseconds > 0,
+          "Paced deadlines rebased after a late read or dispatched expired work");
+
+    graph::SerialBlockProfile serial;
+    serial.blocks = 99;
+    rejects([&] {
+        (void)graph::profileProject(project, 48, [] { throw std::runtime_error("cancelled"); },
+                                    pool, {}, &serial, &cadence);
+    }, "cancelled");
+    check(cadence.expiredAtEntry == 3 && serial.blocks == 99, "Cancelled run replaced pacing diagnostics");
 }
 
 void archivalProject(const File& root) {
@@ -368,6 +420,7 @@ int main() {
         root = File::getSpecialLocation(File::tempDirectory).getChildFile("cell-project-" + Uuid().toString());
         check(root.createDirectory().wasOk(), "Could not create private project test workspace");
         test(root);
+        pacedProject(root);
         archivalProject(root);
         legacyProject(root);
         multichannelProject(root);

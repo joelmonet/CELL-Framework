@@ -6,6 +6,7 @@
 #include <cell/midi_delivery.hpp>
 #include <mutex>
 #include <cell/commands.hpp>
+#include <cell/host_latency_preparation.hpp>
 #include <cell/plugin.hpp>
 #include <clap/clap.h>
 #include <clap/ext/context-menu.h>
@@ -218,6 +219,7 @@ struct Instance {
     const clap_host_t* host{};
     const clap_host_params_t* hostParams{};
     const clap_host_context_menu_t* hostContextMenu{};
+    HostLatencyPreparation* latencyPreparation{};
     const clap_host_state_t* hostState{};const clap_host_latency_t* hostLatency{};std::uint32_t reportedLatency{};std::atomic<bool> restartRequested{};
     const clap_host_tail_t* hostTail{};
     std::atomic<std::uint32_t> reportedTail{};
@@ -440,7 +442,11 @@ bool CLAP_ABI init(const clap_plugin_t* p) {
     i.hostLatency=static_cast<const clap_host_latency_t*>(i.host->get_extension(i.host,CLAP_EXT_LATENCY));
     i.hostTail=static_cast<const clap_host_tail_t*>(i.host->get_extension(i.host,CLAP_EXT_TAIL));
     i.presentationSource = dynamic_cast<const ParameterPresentationSource*>(&i.engine.processor());
-    try { refreshPresentation(i, false, false); } catch (...) { return false; }
+    try {
+        i.latencyPreparation = dynamic_cast<HostLatencyPreparation*>(&i.engine.processor());
+        if (i.latencyPreparation) i.latencyPreparation->deferHostLatencyChanges(true);
+        refreshPresentation(i, false, false);
+    } catch (...) { return false; }
     publishTail(i,false);
 #if CELL_HAS_UI || defined(CELL_CLAP_WEB_EDITOR)
     i.timers=static_cast<const clap_host_timer_support_t*>(i.host->get_extension(i.host,CLAP_EXT_TIMER_SUPPORT));
@@ -738,7 +744,7 @@ clap_process_status processBlock(const clap_plugin_t* p,const clap_process_t* bl
 #endif
     publishTail(i,true);
     if (eventCount || midiCount) requestPresentationCheck(i);
-    if(i.engine.processor().latency()!=i.reportedLatency&&!i.restartRequested.exchange(true)&&i.host->request_restart)i.host->request_restart(i.host);
+    if((i.latencyPreparation?i.latencyPreparation->requestedHostLatency():i.engine.processor().latency())!=i.reportedLatency&&!i.restartRequested.exchange(true)&&i.host->request_restart)i.host->request_restart(i.host);
     // CLAP requires nondecreasing timestamps. Any edits queued during a
     // MIDI-output block can be sent at the start of the next block.
     if(!sendsMidi)i.outputEdits(block->out_events);

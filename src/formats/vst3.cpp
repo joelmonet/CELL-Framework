@@ -4,6 +4,14 @@
 #elif defined(CELL_VST3_WEB_EDITOR) && defined(__APPLE__)
 #include "cocoa_web_editor.hpp"
 #endif
+#include <thread>
+#include <cell/host_latency_preparation.hpp>
+#include <cell/detail/latency_notifications.hpp>
+#include "pluginterfaces/gui/iplugview.h"
+#include "base/source/timer.h"
+#ifndef CELL_VST3_ALLOW_UNACKNOWLEDGED_PDC
+#define CELL_VST3_ALLOW_UNACKNOWLEDGED_PDC 0
+#endif
 #include <cell/jobs.hpp>
 #include <cell/midi_delivery.hpp>
 #include <cell/commands.hpp>
@@ -60,6 +68,10 @@ using namespace Steinberg::Vst;
 #endif
 const FUID processorId(CELL_VST3_PROCESSOR_ID);
 const FUID controllerId(CELL_VST3_CONTROLLER_ID);
+constexpr auto latencyPollMessage="Cell.Latency.Poll.v1";
+constexpr auto latencyStateMessage="Cell.Latency.State.v1";
+constexpr auto parameterTitlesPoll="Cell.ParameterTitles.Poll.v1";
+constexpr auto parameterTitlesState="Cell.ParameterTitles.State.v1";
 
 #if defined(CELL_VST3_WEB_EDITOR)
 constexpr auto designerMeterRequest = "Cell.Designer.Meter.Request.v1";
@@ -255,6 +267,50 @@ struct MidiOutput final:cell::midi::Output {
     }
 };
 
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+constexpr ParamID programParameter = 0x7f6f0000u;
+constexpr std::size_t maxFactoryPrograms = 1024;
+struct FactoryProgram {
+    std::string name;
+    std::vector<cell::ParameterEvent> edits;
+};
+
+std::vector<FactoryProgram> factoryPrograms() {
+    // Opt-in for static, parameter-only programs. Resolve the control-thread
+    // callbacks once, in an isolated engine, before the host starts processing.
+    const auto& descriptor = cell::plugin::descriptor();
+    cell::Engine preview(descriptor, cell::plugin::createProcessor());
+    const auto* parameter = preview.parameters().find(programParameter);
+    auto* memory = dynamic_cast<cell::ProgramMemory*>(&preview.processor());
+    if (parameter || !memory) throw std::invalid_argument("VST3 factory program interface");
+    const auto catalog = memory->programs(preview.parameters());
+    std::vector<FactoryProgram> programs;
+    for (const auto& bank : catalog.banks) {
+        for (const auto& slot : bank.programs) {
+            if (programs.size() == maxFactoryPrograms)
+                throw std::invalid_argument("Too many VST3 factory programs");
+            for (const auto& field : descriptor.parameters)
+                preview.parameters().restorePlain(field.id, field.defaultValue);
+            if (!memory->recallProgram(preview, {bank.number, slot.number}))
+                throw std::invalid_argument("VST3 factory program recall failed");
+            FactoryProgram program{bank.name + " / " + slot.name, {}};
+            cell::ParameterEdit edit;
+            while (preview.pollEdit(edit))
+                if (edit.type == cell::EditType::value) program.edits.push_back({0, edit.id, edit.value});
+            if (program.edits.empty())
+                throw std::invalid_argument("VST3 factory program has no parameter edits");
+            programs.push_back(std::move(program));
+        }
+    }
+    if (programs.empty()) throw std::invalid_argument("Empty VST3 factory program list");
+    return programs;
+}
+
+std::size_t programIndex(ParamValue normalized, std::size_t size) {
+    return static_cast<std::size_t>(std::lround(std::clamp(normalized, 0., 1.) * (size - 1)));
+}
+#endif
+
 class Processor final : public AudioEffect {
 public:
     Processor(){setControllerClass(controllerId);analysis_=dynamic_cast<cell::AnalysisSource*>(&engine_.processor());}
@@ -268,7 +324,17 @@ public:
             editorMeter_.setGainReductionSource(dynamic_cast<const cell::GainReductionSource*>(&engine_.processor()));
 #endif
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine_.processor()))extension->nativeHostContext("VST3",context,true);
+        latencyPreparation_ = dynamic_cast<cell::HostLatencyPreparation*>(&engine_.processor());
+        if (latencyPreparation_) {
+            try { latencyPreparation_->deferHostLatencyChanges(true); } catch (...) { return kResultFalse; }
+            controlThread_ = std::this_thread::get_id();
+        const TUID reaperId=INLINE_UID(0x79655E36,0x77EE4267,0xA573FEF7,0x4912C27C);void* reaper{};
+        if(context&&context->queryInterface(reaperId,&reaper)==kResultOk&&reaper){reaperLatencyQuery_=true;static_cast<cell::vst3::ReaperApplication*>(reaper)->release();}
+        }
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine_.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        try { programs_ = factoryPrograms(); } catch (...) { return kResultFalse; }
+#endif
         addAudioInput(STR16("Input"),SpeakerArr::kStereo);addAudioOutput(STR16("Output"),SpeakerArr::kStereo);if(cell::plugin::descriptor().supportsSidechain)addAudioInput(STR16("Sidechain"),SpeakerArr::kStereo,BusTypes::kAux,0);if(cell::plugin::descriptor().acceptsMidi)addEventInput(STR16("MIDI Input"),16);if(cell::plugin::descriptor().producesMidi)addEventOutput(STR16("MIDI Output"),16);return kResultOk;
     }
     tresult PLUGIN_API setBusArrangements(SpeakerArrangement* in,int32 inputs,SpeakerArrangement* out,int32 outputs) override {
@@ -306,7 +372,7 @@ public:
             engine_.reset(); inputNotes_.clear(); openAnalysisQueue();
         }
         const auto result=AudioEffect::setActive(active);
-        if(result==kResultOk){active_=active;if(active)activationPrepared_=false;}
+        if(result==kResultOk){if(active&&!active_)++latencyActivation_;active_=active;if(active)activationPrepared_=false;}
         if(!active&&result==kResultOk){midiDelivery_.reset();closeAnalysisQueue();}
         return result;
     }
@@ -327,6 +393,33 @@ public:
     }
     tresult PLUGIN_API terminate() override {if(!active_)closeAnalysisQueue();if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine_.processor()))extension->nativeHostContext("VST3",nullptr,true);return AudioEffect::terminate();}
     tresult PLUGIN_API notify(IMessage* message) override {
+        if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),parameterTitlesPoll)){
+            auto* source=dynamic_cast<cell::ParameterPresentationSource*>(&engine_.processor());auto* attributes=message->getAttributes();int64 seen{};
+            if(!source||!connected_||!attributes||attributes->getInt("revision",seen)!=kResultOk)return kInvalidArgument;
+            const auto revision=source->parameterPresentationRevision();if(seen>=0&&std::uint64_t(seen)==revision)return kResultOk;
+            auto reply=owned(allocateMessage());if(!reply)return kOutOfMemory;reply->setMessageID(parameterTitlesState);auto* fields=reply->getAttributes();if(!fields)return kResultFalse;
+            fields->setInt("revision",int64(revision));
+            for(const auto& field:cell::plugin::descriptor().parameters){const auto display=source->parameterPresentation(field.id);String128 title;UString(title,128).fromAscii((display?display->field.name:field.name).c_str());const auto key="title."+std::to_string(field.id);if(fields->setString(key.c_str(),title)!=kResultOk)return kResultFalse;}
+            if(source->parameterPresentationRevision()!=revision)return kResultFalse;
+            return sendMessage(reply);
+        }
+        if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),latencyPollMessage)){
+            if(!latencyPreparation_||!connected_)return kResultFalse;
+            int64 request{};if(!message->getAttributes()||message->getAttributes()->getInt("request",request)!=kResultOk||request<=0)return kInvalidArgument;
+#if CELL_VST3_ALLOW_UNACKNOWLEDGED_PDC
+            int64 commit{}, generation{};
+            if (active_ && std::this_thread::get_id()==controlThread_ && !cell::realtime::checking() &&
+                message->getAttributes()->getInt("generation",generation)==kResultOk && generation==latencyActivation_ &&
+                message->getAttributes()->getInt("commit",commit)==kResultOk && commit>=0 && commit<=UINT32_MAX &&
+                latencyPreparation_->requestedHostLatency()==std::uint32_t(commit)) {
+                try { (void)latencyPreparation_->acceptHostLatency(std::uint32_t(commit)); } catch (...) {}
+            }
+#endif
+            auto reply=owned(allocateMessage());if(!reply)return kOutOfMemory;
+            reply->setMessageID(latencyStateMessage);auto* fields=reply->getAttributes();if(!fields)return kResultFalse;
+            fields->setInt("version",1);fields->setInt("request",request);fields->setInt("requested",latencyPreparation_->requestedHostLatency());fields->setInt("activeLatency",engine_.processor().latency());fields->setInt("activation",latencyActivation_);fields->setInt("active",active_?1:0);fields->setInt("queryAdmission",reaperLatencyQuery_?1:0);
+            return sendMessage(reply);
+        }
 #if defined(CELL_VST3_WEB_EDITOR)
         if (message && message->getMessageID() && !std::strcmp(message->getMessageID(), designerCommandRequest)) {
             try { return handleDesignerCommand(message); }
@@ -410,7 +503,14 @@ public:
 #endif
         return kResultOk;
     }
-    uint32 PLUGIN_API getLatencySamples() override {return engine_.processor().latency();}
+    uint32 PLUGIN_API getLatencySamples() override {
+        if(active_&&latencyPreparation_&&!cell::realtime::checking()&&std::this_thread::get_id()==controlThread_){
+            const auto requested=latencyPreparation_->requestedHostLatency();
+            if(requested!=engine_.processor().latency())
+                try{if(latencyPreparation_->acceptHostLatency(requested))return requested;}catch(...){}
+        }
+        return engine_.processor().latency();
+    }
     uint32 PLUGIN_API getTailSamples() override {return engine_.processor().tail();}
     tresult PLUGIN_API getState(IBStream* state) override {try{cell::CallbackGate::PauseScope pause(callbacks_,engine_.stateSaveRequiresStoppedProcessing());return pause&&writeState(state,engine_)?kResultOk:kResultFalse;}catch(...){return kResultFalse;}}
     tresult PLUGIN_API setState(IBStream* state) override {
@@ -427,6 +527,28 @@ public:
             return kResultOk;
         }
         auto& events=events_;std::size_t count{},midiCount{};
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        // Stage factory edits first. Regular automation at the same sample
+        // then wins regardless of the order of parameter queues in the host.
+        if (data.inputParameterChanges && !programs_.empty()) {
+            for (int32 q = 0; q < data.inputParameterChanges->getParameterCount(); ++q) {
+                auto* queue = data.inputParameterChanges->getParameterData(q);
+                if (!queue || queue->getParameterId() != programParameter) continue;
+                for (int32 point = 0; point < queue->getPointCount(); ++point) {
+                    int32 frame{};
+                    ParamValue value{};
+                    if (queue->getPoint(point, frame, value) != kResultOk || frame < 0 ||
+                        frame > data.numSamples || !std::isfinite(value)) continue;
+                    const auto& program = programs_[programIndex(value, programs_.size())];
+                    if (program.edits.size() > events.size() - count) return kResultFalse;
+                    for (auto edit : program.edits) {
+                        edit.frame = static_cast<std::uint32_t>(frame);
+                        events[count++] = edit;
+                    }
+                }
+            }
+        }
+#endif
         if(data.inputParameterChanges)for(int32 q=0;q<data.inputParameterChanges->getParameterCount();++q) {
             auto* queue=data.inputParameterChanges->getParameterData(q);if(!queue)continue;
             const auto id=queue->getParameterId();
@@ -615,6 +737,7 @@ private:
         if(block.data&&block.size>=sizeof(latest)){std::memcpy(block.data,&latest,sizeof(latest));exchange_->freeBlock(queue_,block.blockID,true);reportedLatency_=currentLatency;}
         else exchange_->freeBlock(queue_,block.blockID,false);
     }
+    cell::HostLatencyPreparation* latencyPreparation_{};int64 latencyActivation_{};bool reaperLatencyQuery_{};std::thread::id controlThread_{};
     cell::Engine engine_{cell::plugin::descriptor(),cell::plugin::createProcessor()};
 #if defined(CELL_VST3_WEB_EDITOR)
     cell::web::ParameterBridge designerCommands_{engine_, {}, true
@@ -622,6 +745,9 @@ private:
         , cell::designer::actions
 #endif
     };
+#endif
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+    std::vector<FactoryProgram> programs_;
 #endif
     std::array<cell::ParameterEvent,4096> events_{},eventScratch_{};std::array<cell::MidiEvent,2048> midi_{},midiScratch_{};
     InputNotes inputNotes_;
@@ -638,37 +764,172 @@ private:
 class CellParameter final : public Steinberg::Vst::Parameter {
 public:
     explicit CellParameter(const cell::Parameter& parameter,cell::ParameterPresentationSource* source=nullptr):parameter_(parameter),display_(parameter),source_(source){info.id=parameter.id;refresh();setNormalized(info.defaultNormalizedValue);}
+    void peerTitle(const std::array<char16,128>& title){peerTitle_=title;refresh();}
     void refresh(){display_=parameter_;bool hidden=false;if(source_)if(auto p=source_->parameterPresentation(parameter_.id)){display_=std::move(p->field);hidden=p->hidden;}
-        UString(info.title,128).fromAscii(display_.name.c_str());UString(info.shortTitle,128).fromAscii(display_.name.c_str());UString(info.units,128).fromAscii(display_.unit.c_str());info.defaultNormalizedValue=display_.toNormalized(display_.defaultValue);info.stepCount=display_.step>=1?int32((display_.maximum-display_.minimum)/display_.step):0;info.flags=(display_.automatable?ParameterInfo::kCanAutomate:0)|(parameter_.bypass?ParameterInfo::kIsBypass:0)|(hidden?ParameterInfo::kIsHidden:0);info.unitId=kRootUnitId;
+        UString(info.title,128).fromAscii(display_.name.c_str());UString(info.shortTitle,128).fromAscii(display_.name.c_str());UString(info.units,128).fromAscii(display_.unit.c_str());info.defaultNormalizedValue=display_.toNormalized(display_.defaultValue);info.stepCount=display_.step>=1?int32((display_.maximum-display_.minimum)/display_.step):0;info.flags=(display_.automatable?ParameterInfo::kCanAutomate:0)|(parameter_.bypass?ParameterInfo::kIsBypass:0)|(hidden?ParameterInfo::kIsHidden:0);info.unitId=kRootUnitId;if(peerTitle_){UString(info.title,128).assign(peerTitle_->data());UString(info.shortTitle,128).assign(peerTitle_->data());}
     }
     ParamValue toPlain(ParamValue value)const override{return display_.fromNormalized(value);}
     ParamValue toNormalized(ParamValue value)const override{return display_.toNormalized(value);}
     void toString(ParamValue value,String128 text)const override{if(!display_.choices.empty()){const auto valueText=display_.text(toPlain(value));UString(text,128).fromAscii(valueText.c_str());}else UString(text,128).printFloat(toPlain(value),display_.step>=1?0:2);}
     bool fromString(const TChar* text,ParamValue& value)const override{char ascii[256]{};UString(const_cast<TChar*>(text),128).toAscii(ascii,256);if(!display_.choices.empty())for(unsigned n=0;n<display_.choices.size();++n)if(display_.choices[n]==ascii){value=toNormalized(display_.minimum+n);return true;}double plain{};if(!UString(const_cast<TChar*>(text),128).scanFloat(plain))return false;value=toNormalized(plain);return true;}
-private:const cell::Parameter& parameter_;cell::Parameter display_;cell::ParameterPresentationSource* source_{};
+private:const cell::Parameter& parameter_;cell::Parameter display_;cell::ParameterPresentationSource* source_{};std::optional<std::array<char16,128>> peerTitle_;
 };
 
-class Controller final : public EditController,public IDataExchangeReceiver,public IMidiMapping,public INoteExpressionController {
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+using ControllerBase = EditControllerEx1;
+#else
+using ControllerBase = EditController;
+#endif
+
+class Controller final : public ControllerBase,public IDataExchangeReceiver,public IMidiMapping,public INoteExpressionController,public ITimerCallback
+#if SMTG_OS_LINUX
+    ,public Linux::ITimerHandler
+#endif
+{
 public:
-    Controller(){if(auto* source=analysis())source->setAnalysisConnection(cell::AnalysisConnection::waiting);}
+    Controller(){managedLatency_=dynamic_cast<cell::HostLatencyPreparation*>(&engine.processor())!=nullptr;if(auto* source=analysis())source->setAnalysisConnection(cell::AnalysisConnection::waiting);}
     static FUnknown* create(void*){
         return cell::plugin::descriptor().channels ? static_cast<IEditController*>(new Controller) : nullptr;
     }
+    ~Controller()override{stopLatencyTimer();}
+    void stopLatencyTimer() {
+        latencyTimer_=nullptr;
+#if SMTG_OS_LINUX
+        if(loopRegistered_ && hostLoop_){
+            loopRegistered_=false;
+            hostLoop_->unregisterTimer(this);
+        }
+#endif
+    }
+    void startLatencyTimer() {
+        if(!latencyConnected_ || !componentHandler || latencyTimer_ ||
+           (!managedLatency_ && !dynamic_cast<cell::ParameterPresentationSource*>(&engine.processor()))) return;
+#if SMTG_OS_LINUX
+        if(loopRegistered_)return;
+        if(hostLoop_ && hostLoop_->registerTimer(this,25)==kResultOk){loopRegistered_=true;return;}
+#endif
+        latencyTimer_=owned(Timer::create(this,25));
+    }
+#if SMTG_OS_LINUX
+    IPtr<Linux::IRunLoop> hostLoop_;
+    bool loopRegistered_{};
+    void PLUGIN_API onTimer()override{onTimer(nullptr);}
+#endif
+    void onTimer(Timer*)override{IPtr<Controller> alive(this);pollHostLatency(true);pollParameterTitles();}
+    tresult PLUGIN_API connect(IConnectionPoint* other)override{const auto result=ControllerBase::connect(other);if(result==kResultOk){latencyConnected_=true;peerTitleRevision_=-1;lastTitlePoll_={};lastLatencyReply_=latencyRequest_;lastLatencyActivation_=-1;feedback_.reset();latencyCommit_=-1;startLatencyTimer();}return result;}
+    tresult PLUGIN_API disconnect(IConnectionPoint* other)override{latencyConnected_=false;stopLatencyTimer();lastLatencyActivation_=-1;feedback_.reset();latencyCommit_=-1;return ControllerBase::disconnect(other);}
+    tresult PLUGIN_API setComponentHandler(IComponentHandler* handler)override{const bool changed=componentHandler.get()!=handler;const auto result=ControllerBase::setComponentHandler(handler);if(result==kResultOk){if(handler){if(changed){lastLatencyReply_=latencyRequest_;lastLatencyActivation_=-1;feedback_.reset();latencyCommit_=-1;}startLatencyTimer();}else stopLatencyTimer();}return result;}
+    void pollParameterTitles(bool force=false){
+        if(!latencyConnected_||!componentHandler||!dynamic_cast<cell::ParameterPresentationSource*>(&engine.processor()))return;
+        const auto now=std::chrono::steady_clock::now();if(!force&&now-lastTitlePoll_<std::chrono::milliseconds(250))return;lastTitlePoll_=now;
+        if(auto message=owned(allocateMessage())){message->setMessageID(parameterTitlesPoll);message->getAttributes()->setInt("revision",peerTitleRevision_);sendMessage(message);}
+    }
+    tresult receiveParameterTitles(IAttributeList* fields){
+        int64 revision{};if(!fields||fields->getInt("revision",revision)!=kResultOk||revision<0)return kInvalidArgument;if(revision<=peerTitleRevision_)return kResultOk;
+        std::vector<std::pair<CellParameter*,std::array<char16,128>>> updates;
+        for(const auto& field:cell::plugin::descriptor().parameters){auto* parameter=dynamic_cast<CellParameter*>(parameters.getParameter(field.id));if(!parameter)return kResultFalse;std::array<char16,128> title{};const auto key="title."+std::to_string(field.id);if(fields->getString(key.c_str(),title.data(),uint32(sizeof(title)))!=kResultOk)return kInvalidArgument;title.back()=0;updates.emplace_back(parameter,title);}
+        for(auto& update:updates)update.first->peerTitle(update.second);peerTitleRevision_=revision;
+        if(componentHandler)componentHandler->restartComponent(kParamTitlesChanged);return kResultOk;
+    }
+
+    void pollHostLatency(bool force=false) {
+        if(!managedLatency_ || !latencyConnected_ || !componentHandler || latencyRequest_==INT64_MAX) return;
+        const auto now=std::chrono::steady_clock::now();
+        if(!force && now-lastLatencyPoll_<std::chrono::milliseconds(25)) return;
+        lastLatencyPoll_=now;
+        IPtr<Controller> alive(this);
+        auto msg=owned(allocateMessage());
+        if(!msg || !msg->getAttributes())return;
+        msg->setMessageID(latencyPollMessage);
+        auto* fields=msg->getAttributes();
+        fields->setInt("request",++latencyRequest_);
+        if(latencyCommit_>=0) {
+            fields->setInt("commit",latencyCommit_);
+            fields->setInt("generation",commitGeneration_);
+            latencyCommit_=-1;
+        }
+        sendMessage(msg);
+    }
+    tresult receiveLatencyState(IAttributeList* fields) {
+        int64 version{},request{},wanted{},actual{},activation{},active{},query{};
+        if(!fields || fields->getInt("version",version)!=kResultOk || version!=1 ||
+           fields->getInt("request",request)!=kResultOk || request<=0 || request>latencyRequest_ ||
+           fields->getInt("requested",wanted)!=kResultOk || wanted<0 || wanted>UINT32_MAX ||
+           fields->getInt("activeLatency",actual)!=kResultOk || actual<0 || actual>UINT32_MAX ||
+           fields->getInt("activation",activation)!=kResultOk || activation<0 ||
+           fields->getInt("active",active)!=kResultOk || (active!=0 && active!=1))return kInvalidArgument;
+        if(!managedLatency_ || !latencyConnected_ || !componentHandler)return kResultFalse;
+        if(request<=lastLatencyReply_ || activation<lastLatencyActivation_)return kResultOk;
+        lastLatencyReply_=request;lastLatencyActivation_=activation;
+        knownLatency_=std::uint32_t(actual);
+        if(!active || wanted==actual || wanted!=latencyCommit_ || activation!=commitGeneration_)latencyCommit_=-1;
+        const bool reaper=fields->getInt("queryAdmission",query)==kResultOk && query==1;
+        const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        using Sync=cell::detail::LatencyNotifications;
+        const auto action=feedback_.observe(request,activation,active!=0,std::uint32_t(wanted),
+            std::uint32_t(actual),reaper,ms,CELL_VST3_ALLOW_UNACKNOWLEDGED_PDC!=0);
+        if(action==Sync::Action::restart)componentHandler->restartComponent(kLatencyChanged);
+        if(action==Sync::Action::requestCommit){latencyCommit_=wanted;commitGeneration_=activation;}
+        return kResultOk;
+    }
     tresult PLUGIN_API initialize(FUnknown* context)override {
-        const auto result=EditController::initialize(context);if(result!=kResultOk)return result;
+        const auto result=ControllerBase::initialize(context);if(result!=kResultOk)return result;
+#if SMTG_OS_LINUX
+        if(context)hostLoop_=FUnknownPtr<Linux::IRunLoop>(context);
+#endif
         if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",context,false);
         if(auto* extension=dynamic_cast<cell::HostProjectContext*>(&engine.processor()))if(!extension->hostProjectContext(cell::vst3::projectIdentity(context)))return kResultFalse;
         for(const auto& p:cell::plugin::descriptor().parameters){if(cell::plugin::descriptor().acceptsMidi&&(p.id&0xfffff000u)==0x7f700000u)return kResultFalse;parameters.addParameter(new CellParameter(p,dynamic_cast<cell::ParameterPresentationSource*>(&engine.processor())));}
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        try {
+            programs_ = factoryPrograms();
+            auto list = owned(new ProgramList(STR16("Factory Presets"), programParameter, kRootUnitId));
+            for (const auto& program : programs_) {
+                String128 name{};
+                UString(name, 128).fromAscii(program.name.c_str());
+                list->addProgram(name);
+            }
+            addUnit(new Unit(STR16("Root"), kRootUnitId, kNoParentUnitId, programParameter));
+            if (!addProgramList(list.get())) return kResultFalse;
+            list->addRef();
+            auto* parameter = list->getParameter();
+            parameters.addParameter(parameter);
+            syncProgramSelection();
+            parameter->getInfo().defaultNormalizedValue = parameter->getNormalized();
+        } catch (...) {
+            return kResultFalse;
+        }
+#endif
         if(cell::plugin::descriptor().acceptsMidi)for(unsigned channel=0;channel<16;++channel)for(unsigned cc=0;cc<130;++cc){String128 title;const auto text="MIDI "+std::to_string(channel+1)+" / "+(cc<128?"CC "+std::to_string(cc):cc==128?"AFTERTOUCH":"PITCH BEND");UString(title,128).fromAscii(text.c_str());ParameterInfo info{};info.id=0x7f700000u|(channel<<8)|cc;UString(info.title,128).fromAscii(text.c_str());info.stepCount=cc==129?16383:127;info.defaultNormalizedValue=cc==129?.5:0;info.flags=ParameterInfo::kIsHidden;parameters.addParameter(info);}
         return kResultOk;
     }
-    tresult PLUGIN_API terminate()override{if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",nullptr,false);return EditController::terminate();}
+    tresult PLUGIN_API terminate()override{latencyConnected_=false;stopLatencyTimer();
+#if SMTG_OS_LINUX
+        hostLoop_=nullptr;
+#endif
+        if(auto* extension=dynamic_cast<cell::NativeHostContext*>(&engine.processor()))extension->nativeHostContext("VST3",nullptr,false);return ControllerBase::terminate();}
     tresult PLUGIN_API setComponentState(IBStream* state)override {
         try{if(!readState(state,engine))return kResultFalse;productQueries_.clear();refreshParameterPresentation();
-            for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));
+            for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));pollParameterTitles(true);
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+            syncProgramSelection();
+#endif
             return kResultOk;}catch(...){return kResultFalse;}
     }
     tresult PLUGIN_API setParamNormalized(ParamID id,ParamValue value)override {
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+        if (id == programParameter) {
+            if (programs_.empty() || !std::isfinite(value)) return kInvalidArgument;
+            const auto& program = programs_[programIndex(value, programs_.size())];
+            for (const auto& edit : program.edits)
+                if (const auto* field = engine.parameters().find(edit.id)) {
+                    engine.parameters().set(edit.id, edit.value);
+                    EditController::setParamNormalized(edit.id, field->toNormalized(edit.value));
+                }
+            return EditController::setParamNormalized(id, value);
+        }
+#endif
         if(cell::plugin::descriptor().acceptsMidi&&(id&0xfffff000u)==0x7f700000u&&(id&255)<130)return EditController::setParamNormalized(id,value);
         const auto* p=engine.parameters().find(id);if(!p)return kInvalidArgument;
         engine.parameters().set(id,p->fromNormalized(value));return EditController::setParamNormalized(id,value);
@@ -771,7 +1032,7 @@ public:
         return cell::web::OutputMeter::snapshot(meterLevels_);
     }
 #endif
-    bool command(std::span<const std::byte> bytes){if(bytes.empty()||bytes.size()>16384)return false;auto message=owned(allocateMessage());if(!message)return false;message->setMessageID(cell::productCommandMessage);message->getAttributes()->setBinary("command",bytes.data(),uint32(bytes.size()));if(sendMessage(message)!=kResultOk)return false;if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);return true;}
+    bool command(std::span<const std::byte> bytes){if(bytes.empty()||bytes.size()>16384)return false;auto message=owned(allocateMessage());if(!message)return false;message->setMessageID(cell::productCommandMessage);message->getAttributes()->setBinary("command",bytes.data(),uint32(bytes.size()));if(sendMessage(message)!=kResultOk)return false;pollParameterTitles(true);if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);return true;}
     bool input(std::span<const std::byte> bytes){if(bytes.empty()||bytes.size()>cell::maxProductQueryBytes)return false;auto message=owned(allocateMessage());if(!message)return false;message->setMessageID(cell::productInputMessage);message->getAttributes()->setBinary("command",bytes.data(),uint32(bytes.size()));return sendMessage(message)==kResultOk;}
     std::vector<std::byte> query(std::span<const std::byte> bytes,bool fresh){
         if(fresh)productQueries_.invalidate(bytes);
@@ -792,7 +1053,7 @@ public:
         if(auto receipt=restoreAcks_.consume(token)){
             bool applied=false;try{applied=receipt->accepted&&engine.loadState(*receipt->request.bytes);}catch(...){applied=false;}
             restoreAcks_.finish(token,applied);
-            if(applied){productQueries_.clear();refreshParameterPresentation();for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));if(componentHandler)componentHandler->restartComponent(kParamValuesChanged);if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);}
+            if(applied){productQueries_.clear();refreshParameterPresentation();for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));pollParameterTitles(true);if(componentHandler)componentHandler->restartComponent(kParamValuesChanged);if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);}
         }
         return restoreAcks_.status(token);
     }
@@ -801,12 +1062,12 @@ public:
         message->setMessageID(cell::productAcknowledgedCommandMessage);message->getAttributes()->setInt("token",int64(request.token));message->getAttributes()->setBinary("command",request.bytes->data(),uint32(request.bytes->size()));
         if(sendMessage(message)!=kResultOk)commandAcks_.acknowledge(request.token,false);return request.token;
     }
-    cell::RestoreStatus commandStatus(std::uint64_t token){if(auto receipt=commandAcks_.consume(token)){commandAcks_.finish(token,receipt->accepted);if(receipt->accepted)if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);}return commandAcks_.status(token);}
+    cell::RestoreStatus commandStatus(std::uint64_t token){if(auto receipt=commandAcks_.consume(token)){commandAcks_.finish(token,receipt->accepted);if(receipt->accepted)pollParameterTitles(true);if(receipt->accepted)if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);}return commandAcks_.status(token);}
     bool restoreProduct(std::span<const std::byte> bytes){
         if(bytes.size()>128*1024*1024)return false;auto previous=engine.saveState();if(!engine.loadState(bytes))return false;
         auto message=owned(allocateMessage());if(!message){engine.loadState(previous);return false;}message->setMessageID("Cell.State.Restore.v1");message->getAttributes()->setBinary("state",bytes.data(),uint32(bytes.size()));
         if(sendMessage(message)!=kResultOk){engine.loadState(previous);return false;}productQueries_.clear();
-        refreshParameterPresentation();for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));
+        refreshParameterPresentation();for(const auto& p:cell::plugin::descriptor().parameters)EditController::setParamNormalized(p.id,p.toNormalized(engine.parameters().get(p.id)));pollParameterTitles(true);
         if(componentHandler)componentHandler->restartComponent(kParamValuesChanged);
         if(FUnknownPtr<IComponentHandler2> handler{componentHandler.get()})handler->setDirty(true);return true;
     }
@@ -816,15 +1077,19 @@ public:
         if(auto message=owned(allocateMessage())){message->setMessageID(cell::analysisEnableMessage);message->getAttributes()->setInt("enabled",enabled?1:0);sendMessage(message);}
     }
     void pollAnalysis(){
+        pollHostLatency();
+        pollParameterTitles();
         if(!analysisVisible_||!pollingAnalysis_)return;const auto now=std::chrono::steady_clock::now();if(now-lastPoll_<std::chrono::milliseconds(25))return;lastPoll_=now;
         if(auto message=owned(allocateMessage())){message->setMessageID("Cell.Analysis.Poll.v4");sendMessage(message);}
     }
     void receiveFrame(const cell::AnalysisFrame& frame){
         if(frame.version!=cell::analysisVersion||frame.count!=cell::analysisSize||frame.flags>1||!std::isfinite(frame.sampleRate)||frame.sampleRate<1000||frame.sampleRate>768000)return;
-        if(frame.latency!=knownLatency_){knownLatency_=frame.latency;if(componentHandler)componentHandler->restartComponent(kLatencyChanged);}
+        if(frame.latency!=knownLatency_){knownLatency_=frame.latency;if(!managedLatency_&&componentHandler)componentHandler->restartComponent(kLatencyChanged);}
         if(!frame.flags)if(auto* source=analysis())source->receiveAnalysis(frame);
     }
     tresult PLUGIN_API notify(IMessage* message)override{
+        if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),parameterTitlesState))return receiveParameterTitles(message->getAttributes());
+        if(message&&message->getMessageID()&&!std::strcmp(message->getMessageID(),latencyStateMessage))return receiveLatencyState(message->getAttributes());
 #if defined(CELL_VST3_WEB_EDITOR)
         if (message && message->getMessageID() && !std::strcmp(message->getMessageID(), designerCommandReply)) {
             try { return receiveDesignerReply(message); }
@@ -950,16 +1215,42 @@ public:
             (id >= registeredStart && id < registeredStart + controllersPerKind) ||
             (id >= assignableStart && id < assignableStart + controllersPerKind));
     }
-    OBJ_METHODS(Controller,EditController)
+#if defined(CELL_VST3_EXPOSE_PROGRAMS)
+private:
+    void syncProgramSelection() {
+        for (std::size_t index = 0; index < programs_.size(); ++index) {
+            const auto& edits = programs_[index].edits;
+            if (std::ranges::all_of(edits, [this](const auto& edit) {
+                   return std::abs(engine.parameters().get(edit.id) - edit.value) < 1e-8;
+               })) {
+                const auto normalized = programs_.size() > 1 ? double(index) / (programs_.size() - 1) : 0.;
+                EditController::setParamNormalized(programParameter, normalized);
+                return;
+            }
+        }
+    }
+    std::vector<FactoryProgram> programs_;
+public:
+#endif
+    OBJ_METHODS(Controller,ControllerBase)
     DEFINE_INTERFACES
         DEF_INTERFACE(IDataExchangeReceiver)
         DEF_INTERFACE(IMidiMapping)
         DEF_INTERFACE(INoteExpressionController)
-    END_DEFINE_INTERFACES(EditController)
-    REFCOUNT_METHODS(EditController)
+#if SMTG_OS_LINUX
+        DEF_INTERFACE(Linux::ITimerHandler)
+#endif
+    END_DEFINE_INTERFACES(ControllerBase)
+    REFCOUNT_METHODS(ControllerBase)
     IPlugView* PLUGIN_API createView(FIDString type)override;
     cell::Engine engine{cell::plugin::descriptor(),cell::plugin::createProcessor()};
     std::uint64_t presentationRevision_{};
+    int64 peerTitleRevision_=-1;std::chrono::steady_clock::time_point lastTitlePoll_{};
+    IPtr<Timer> latencyTimer_;
+    bool managedLatency_{},latencyConnected_{};
+    int64 latencyCommit_=-1,commitGeneration_=-1,lastLatencyActivation_=-1,latencyRequest_{},lastLatencyReply_{};
+    std::chrono::steady_clock::time_point lastLatencyPoll_{};
+    cell::detail::LatencyNotifications feedback_;
     cell::OperationAck restoreAcks_,commandAcks_;
     cell::ProductQueries productQueries_;unsigned views{};std::uint32_t knownLatency_{};bool analysisVisible_{},pollingAnalysis_{};std::chrono::steady_clock::time_point lastPoll_{};
 #if defined(CELL_VST3_WEB_EDITOR)

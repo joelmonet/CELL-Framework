@@ -80,6 +80,7 @@ jobs:
               -DCELL_SDK_EXAMPLES=ON
               -DCELL_SDK_TESTS=ON
               -DCELL_SDK_AUDIO_DEVICE=ON
+              -DCELL_SDK_MACOS_IO=ON
               "-DCELL_MINIAUDIO_INCLUDE_DIR=$GITHUB_WORKSPACE/ci-miniaudio"
               "-DCELL_GAIN_AU_SDK=$GITHUB_WORKSPACE/ci-audio-unit-sdk"
             )
@@ -126,6 +127,10 @@ jobs:
               -B "$RUNNER_TEMP/cell-transport" "${cmake_args[@]}" \
               "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
             cmake --build "$RUNNER_TEMP/cell-transport" --config Release --parallel 3
+            cmake -S "$RUNNER_TEMP/cell-source/Cell-Framework/tests/macos_io_consumer" \
+              -B "$RUNNER_TEMP/cell-macos-io" "${cmake_args[@]}" \
+              "-DCell_DIR=$RUNNER_TEMP/cell-sdk/lib/cmake/Cell"
+            cmake --build "$RUNNER_TEMP/cell-macos-io" --config Release --parallel 3
           fi
       - name: Run native macOS contracts
         if: matrix.sdk == 'macosx'
@@ -156,6 +161,17 @@ jobs:
           PY
           fi
           exit "$result"
+      - name: Smoke test the installed Core Audio and Core MIDI adapters
+        if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cell-results"
+          xcrun --sdk macosx clang++ -arch "$APPLE_ARCH" "-mmacosx-version-min=$APPLE_DEPLOYMENT" \
+            -std=c++20 -fblocks -I"$RUNNER_TEMP/cell-sdk/include" -fsyntax-only \
+            "$RUNNER_TEMP/cell-source/Cell-Framework/tests/macos_io_consumer/abi.cpp"
+          "$RUNNER_TEMP/cell-macos-io/Release/cell-macos-io-check" --smoke 2>&1 \
+            | tee "$RUNNER_TEMP/cell-results/macos-io.txt"
       - name: Qualify a generated release on macOS
         if: "!cancelled() && matrix.sdk == 'macosx' && steps.build_sdk.outcome == 'success'"
         run: |

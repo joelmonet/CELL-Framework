@@ -79,6 +79,8 @@ struct RenderComparison {
 // Render to a new float32 WAVE file. Both operations run on a worker/control
 // thread and flush the graph's declared latency and finite tail.
 void renderProject(const Project&, const File& destination, const audio::FileWorkCheck& = {});
+void renderProject(const Project&, const File& destination, const audio::FileWorkCheck&,
+                   std::shared_ptr<RenderPool>);
 // Compare decoded float32 samples. Zero tolerance uses bitwise comparison.
 // A positive tolerance is an absolute per-sample threshold.
 RenderComparison compareProjectRender(const Project&, audio::AudioFileReader& reference,
@@ -90,6 +92,9 @@ struct RenderBlockTiming {
     std::int64_t firstFrame;
     std::uint32_t frames;
     double nanoseconds;
+    // Per-block deltas, not the cumulative totals at this frame.
+    std::uint64_t parallelBatches{}, workerNodes{}, slowJoins{}, busyFallbacks{}, deadlineFallbacks{};
+    double joinWaitNanoseconds{};
 };
 
 struct RenderProfile {
@@ -99,11 +104,66 @@ struct RenderProfile {
     std::uint64_t blocks{}, overBudgetBlocks{};
     double processingNanoseconds{}, averageBudgetPercent{}, peakBudgetPercent{};
     std::optional<RenderBlockTiming> slowestBlock;
+    unsigned threads = 1;
+    RenderStats scheduling{};
+    // Conservative histogram estimates, in ns, clamped to the observed peak.
+    double p99Nanoseconds{}, p999Nanoseconds{};
+    // Overlapping subsets of overBudgetBlocks. Correlation does not imply cause.
+    std::uint64_t overBudgetWithSlowJoins{}, overBudgetWithBusyFallbacks{}, overBudgetWithoutDispatch{};
 };
 
 // Time only Player::process on a worker thread. The cost is elapsed time,
 // including scheduler preemption, and is independent of file I/O timings.
 RenderProfile profileProject(const Project&, std::uint32_t blockFrames = 512,
                              const audio::FileWorkCheck& = {});
+
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>);
+
+// Simulate an absolute per-block dispatch cutoff using the sample rate.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve);
+
+// Optional offline diagnostics for blocks with no parallel dispatch.
+// CPU time belongs to the calling thread. Elapsed time also includes waits
+// and preemption. Resolution and timer overhead depend on the operating system.
+struct SerialBlockProfile {
+    struct Sample {
+        std::int64_t firstFrame{};
+        std::uint32_t frames{};
+        double nanoseconds{}, cpuNanoseconds{};
+    };
+    std::uint64_t blocks{}, overBudgetOnCpu{}, overBudgetPartial{};
+    double elapsedNanoseconds{}, cpuNanoseconds{}, peakBudgetPercent{};
+    std::optional<Sample> slowestBlock, peakBudgetBlock;
+};
+
+// A non-null output requests a per-thread clock and throws if unavailable.
+// The output is replaced only after a successful pass.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile*);
+
+// Optional offline playback at the source rate. Deadlines stay anchored to
+// the first block through late starts. No device or driver is involved.
+struct PacedProfile {
+    struct Miss {
+        RenderBlockTiming block;
+        double startDelayNanoseconds{}, lateNanoseconds{};
+        std::optional<double> callerCpuNanoseconds;
+    };
+    std::uint64_t deadlineMisses{}, lateStartOnly{}, expiredAtEntry{}, longestMissRun{};
+    std::uint64_t missesWithoutDispatch{}, missesWithSlowJoins{};
+    double maxStartDelayNanoseconds{};
+    std::optional<Miss> worstMiss;
+};
+
+// A non-null PacedProfile requests pacing. CPU clocks are still opt-in.
+// Both output objects are replaced only after a successful pass.
+RenderProfile profileProject(const Project&, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck&, std::shared_ptr<RenderPool>,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile*,
+                             PacedProfile*);
 
 } // namespace cell::graph

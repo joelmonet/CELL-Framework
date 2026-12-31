@@ -5,11 +5,21 @@
 #include <cell/json.hpp>
 #include <cell/realtime.hpp>
 #include <cell/uuid.hpp>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <cfenv>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
 
 namespace cell::graph {
 namespace {
@@ -476,15 +486,59 @@ private:
     std::fenv_t caller_{};
 };
 
+// Fixed memory regardless of project length. Keep the six highest bits of
+// each integral nanosecond duration (at most 1/32 relative bin width).
+struct BlockTimes {
+    std::array<std::uint64_t, 60 * 32> counts{};
+    void add(double nanoseconds) noexcept {
+        const auto ns = static_cast<std::uint64_t>(std::ceil(nanoseconds));
+        const auto shift = std::max(6u, static_cast<unsigned>(std::bit_width(ns))) - 6;
+        ++counts[shift * 32 + (ns >> shift)];
+    }
+    double upperBound(std::uint64_t rank, double peak) const noexcept {
+        for (std::size_t i = 0; i < counts.size(); ++i) {
+            if (rank <= counts[i]) {
+                const auto shift = i < 64 ? 0 : i / 32 - 1;
+                return std::min(peak, std::ldexp(double(i - 32 * shift + 1), int(shift)) - 1);
+            }
+            rank -= counts[i];
+        }
+        return peak;
+    }
+};
+
+// Read outside the elapsed-time interval. Never substitute process time,
+// which would count workers and unrelated threads in the same host.
+std::uint64_t threadCpuNanoseconds() {
+#if defined(_WIN32)
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        const auto ticks = [](FILETIME v) {
+            return (std::uint64_t(v.dwHighDateTime) << 32) | v.dwLowDateTime;
+        };
+        return (ticks(kernel) + ticks(user)) * 100;
+    }
+#elif defined(CLOCK_THREAD_CPUTIME_ID) && !defined(__EMSCRIPTEN__)
+    timespec t{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0)
+        return std::uint64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+#endif
+    throw std::runtime_error("Graph profiling requires a working per-thread CPU clock for --serial-cpu");
+}
+
 template<bool Measure = false, class Sink>
-void renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
+RenderStats renderBlocks(const Project& project, const audio::AudioFileInfo& info, std::int64_t frames,
                   const audio::FileWorkCheck& check, Sink sink,
-                  std::uint32_t blockFrames = renderBlockFrames) {
+                  std::uint32_t blockFrames = renderBlockFrames, std::shared_ptr<RenderPool> pool = {},
+                  std::optional<std::chrono::microseconds> reserve = {}, bool measureCpu = false,
+                  bool paced = false) {
     const OfflineFloatEnvironment floatEnvironment;
     const ScopedNoDenormals noDenormals;
     const ProcessSpec spec{info.sampleRate, blockFrames, info.channels};
-    Player player(project.graph, spec);
+    Player player(project.graph, spec, std::move(pool));
     AudioBuffer<float> buffer(spec.channels, spec.maxFrames);
+    using Clock = std::chrono::steady_clock;
+    [[maybe_unused]] Clock::time_point origin{};
     for (std::int64_t offset = 0; offset < frames;) {
         if (check)
             check();
@@ -498,23 +552,62 @@ void renderBlocks(const Project& project, const audio::AudioFileInfo& info, std:
             block.clear();
         }
         if constexpr (Measure) {
-            using Clock = std::chrono::steady_clock;
+            Clock::time_point release{};
+            if (paced && offset) {
+                // Convert the absolute frame position once per block. Rounding
+                // each interval separately would accumulate clock drift.
+                release = origin + std::chrono::duration_cast<Clock::duration>(
+                    std::chrono::duration<double>(double(offset) / spec.sampleRate));
+                if (check) {
+                    while (release - Clock::now() > std::chrono::milliseconds(50)) {
+                        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                        check();
+                    }
+                }
+                std::this_thread::sleep_until(release);
+            }
+            const auto budget = std::chrono::duration<double>(double(count) / spec.sampleRate);
+            const auto allowance = reserve ? std::chrono::duration_cast<Clock::duration>(
+                std::max(std::chrono::duration<double>::zero(), budget - std::chrono::duration<double>(*reserve))) : Clock::duration::zero();
+            const auto cpuStart = measureCpu ? threadCpuNanoseconds() : 0;
             const auto start = Clock::now();
-            const bool processed = player.process(block);
+            if (!paced || !offset)
+                release = start;
+            const bool processed = player.process(block, {}, reserve ? release + allowance : DispatchCutoff::max());
             const auto end = Clock::now();
+            const auto cpuEnd = measureCpu ? threadCpuNanoseconds() : 0;
+            require(cpuEnd >= cpuStart, "Thread CPU clock moved backwards");
             require(processed, "Graph player rejected its render block");
-            sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count());
+            if (paced && !offset) {
+                origin = start;
+                // Check before converting a potentially large frame position
+                // to the platform's integer clock ticks.
+                using Seconds = std::chrono::duration<double>;
+                const double available = Seconds(Clock::duration::max()).count() -
+                    std::max(0., Seconds(origin.time_since_epoch()).count());
+                require(double(frames) / spec.sampleRate + 1 < available,
+                        "Paced graph duration exceeds steady clock range");
+            }
+            sink(offset, block.frames, std::chrono::duration<double, std::nano>(end - start).count(),
+                 player.renderStats(), double(cpuEnd - cpuStart),
+                 std::chrono::duration<double, std::nano>(start - release).count());
         } else {
             require(player.process(block), "Graph player rejected its render block");
             sink(buffer, block, offset, count);
         }
         offset += count;
     }
+    return player.renderStats();
 }
 
 } // namespace
 
 void renderProject(const Project& project, const File& destination, const audio::FileWorkCheck& check) {
+    renderProject(project, destination, check, {});
+}
+
+void renderProject(const Project& project, const File& destination, const audio::FileWorkCheck& check,
+                   std::shared_ptr<RenderPool> pool) {
     const auto& info = sourceInfo(project);
     const auto frames = renderLength(project, info);
     require(!destination.exists(), "Choose a new output path");
@@ -530,7 +623,7 @@ void renderProject(const Project& project, const File& destination, const audio:
     renderBlocks(project, info, frames, check, [&](const auto& buffer, AudioBlock<float>, std::int64_t, int count) {
         if (!writer->write(buffer.getArrayOfReadPointers(), info.channels, count, check))
             throw std::runtime_error(writer->status().getErrorMessage().toStdString());
-    });
+    }, renderBlockFrames, std::move(pool));
     const auto finished = writer->finish();
     if (!finished)
         throw std::runtime_error(finished.getErrorMessage().toStdString());
@@ -593,6 +686,35 @@ RenderComparison compareProjectReference(const Project& project, const audio::Fi
 
 RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
                              const audio::FileWorkCheck& check) {
+    return profileProject(project, blockFrames, check, {});
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool) {
+    return profileProject(project, blockFrames, check, std::move(pool), {});
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
+                             std::optional<std::chrono::microseconds> reserve) {
+    return profileProject(project, blockFrames, check, std::move(pool), reserve, nullptr);
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile* serial) {
+    return profileProject(project, blockFrames, check, std::move(pool), reserve, serial, nullptr);
+}
+
+RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
+                             const audio::FileWorkCheck& check, std::shared_ptr<RenderPool> pool,
+                             std::optional<std::chrono::microseconds> reserve, SerialBlockProfile* serial,
+                             PacedProfile* paced) {
+    SerialBlockProfile local;
+    PacedProfile cadence;
+    std::uint64_t consecutiveMisses = 0;
+    require(!reserve || reserve->count() >= 0, "Negative dispatch reserve");
+    BlockTimes timings;
     require(blockFrames > 0 && blockFrames <= (1u << 20),
             "Profile block size must be in [1, 1048576]");
     const auto& info = sourceInfo(project);
@@ -605,21 +727,82 @@ RenderProfile profileProject(const Project& project, std::uint32_t blockFrames,
     result.tailFrames = project.graph.tail();
     const auto nanosecondsPerFrame = 1e9 / info.sampleRate;
 
-    renderBlocks<true>(project, info, result.frames, check,
-        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds) {
+    result.threads = pool ? pool->threads() : 1;
+    RenderStats previous{};
+    result.scheduling = renderBlocks<true>(project, info, result.frames, check,
+        [&](std::int64_t firstFrame, std::uint32_t frames, double nanoseconds,
+            const RenderStats& total, double cpuNs, double delayNs) {
+            // Sample only after the timer stops. No per-job clocks or history.
+            const RenderBlockTiming block{firstFrame, frames, nanoseconds,
+                total.parallelBatches - previous.parallelBatches,
+                total.workerNodes - previous.workerNodes,
+                total.slowJoins - previous.slowJoins,
+                total.busyFallbacks - previous.busyFallbacks,
+                total.deadlineFallbacks - previous.deadlineFallbacks,
+                total.joinWaitNanoseconds - previous.joinWaitNanoseconds};
+            previous = total;
             const auto budget = frames * nanosecondsPerFrame;
+            const auto percent = 100 * nanoseconds / budget;
+            if (paced) {
+                cadence.maxStartDelayNanoseconds = std::max(cadence.maxStartDelayNanoseconds, delayNs);
+                const double late = delayNs + nanoseconds - budget;
+                if (late > 0) {
+                    ++cadence.deadlineMisses;
+                    if (nanoseconds <= budget) ++cadence.lateStartOnly;
+                    if (delayNs >= budget) ++cadence.expiredAtEntry;
+                    if (!block.parallelBatches) ++cadence.missesWithoutDispatch;
+                    if (block.slowJoins) ++cadence.missesWithSlowJoins;
+                    cadence.longestMissRun = std::max(cadence.longestMissRun, ++consecutiveMisses);
+                    if (!cadence.worstMiss || late > cadence.worstMiss->lateNanoseconds)
+                        cadence.worstMiss = PacedProfile::Miss{block, delayNs, late,
+                            serial ? std::optional<double>(cpuNs) : std::nullopt};
+                } else {
+                    consecutiveMisses = 0;
+                }
+            }
+            if (serial && !block.parallelBatches) {
+                ++local.blocks;
+                local.elapsedNanoseconds += nanoseconds;
+                local.cpuNanoseconds += cpuNs;
+                if (nanoseconds > budget) {
+                    if (cpuNs > budget) ++local.overBudgetOnCpu;
+                    if (frames < blockFrames) ++local.overBudgetPartial;
+                }
+                const SerialBlockProfile::Sample sample{firstFrame, frames, nanoseconds, cpuNs};
+                if (!local.slowestBlock || nanoseconds > local.slowestBlock->nanoseconds)
+                    local.slowestBlock = sample;
+                // A short final block can use more of its budget than the
+                // longest single call. Preserve both locations and clocks.
+                if (!local.peakBudgetBlock || percent > local.peakBudgetPercent) {
+                    local.peakBudgetBlock = sample;
+                    local.peakBudgetPercent = percent;
+                }
+            }
+            timings.add(nanoseconds);
             ++result.blocks;
-            if (nanoseconds > budget)
+            if (nanoseconds > budget) {
                 ++result.overBudgetBlocks;
+                if (block.slowJoins) ++result.overBudgetWithSlowJoins;
+                if (block.busyFallbacks) ++result.overBudgetWithBusyFallbacks;
+                if (!block.parallelBatches) ++result.overBudgetWithoutDispatch;
+            }
             result.processingNanoseconds += nanoseconds;
-            result.peakBudgetPercent = std::max(result.peakBudgetPercent, 100 * nanoseconds / budget);
+            result.peakBudgetPercent = std::max(result.peakBudgetPercent, percent);
             if (!result.slowestBlock || nanoseconds > result.slowestBlock->nanoseconds)
-                result.slowestBlock = RenderBlockTiming{firstFrame, frames, nanoseconds};
-        }, blockFrames);
+                result.slowestBlock = block;
+        }, blockFrames, std::move(pool), reserve, serial != nullptr, paced != nullptr);
+
+    if (result.slowestBlock) {
+        const auto peak = result.slowestBlock->nanoseconds;
+        result.p99Nanoseconds = timings.upperBound(result.blocks - result.blocks / 100, peak);
+        result.p999Nanoseconds = timings.upperBound(result.blocks - result.blocks / 1000, peak);
+    }
 
     if (result.frames)
         result.averageBudgetPercent = 100 * result.processingNanoseconds /
                                       (double(result.frames) * nanosecondsPerFrame);
+    if (serial) *serial = local;
+    if (paced) *paced = cadence;
     return result;
 }
 

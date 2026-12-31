@@ -314,6 +314,17 @@ void Engine::process(AudioBlock<float> block, std::span<const ParameterEvent> ev
 }
 
 bool Engine::publishUiEdits(std::span<const ParameterEdit> edits) noexcept {
+    // Map only GUI edits. Host playback already uses public IDs. Preserve
+    // batch admission and the SDK's existing observer notification order.
+    std::array<ParameterEdit, 2048> projected;
+    if (auto* mapping = dynamic_cast<EditorAutomationMapping*>(processor_.get())) {
+        if (edits.size() > projected.size() || edits_.freeCapacity() < edits.size()) return false;
+        std::size_t count = 0;
+        for (const auto& source : edits)
+            if (const auto edit = mapping->hostEditorEdit(source)) projected[count++] = *edit;
+        if (!count) return true;
+        edits = {projected.data(), count};
+    }
     if (!edits_.pushBatch(edits)) return false;
     if (uiEditObserver_) uiEditObserver_(uiEditContext_, edits);
     return true;

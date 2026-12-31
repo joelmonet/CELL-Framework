@@ -16,9 +16,30 @@ local names = {
     jsfx = "JS: Cell Gain",
 }
 
+names[format] = os.getenv("CELL_REAPER_PLUGIN_NAME") or names[format]
+local expected_module = os.getenv("CELL_REAPER_PLUGIN_MODULE")
+local banked_preset = os.getenv("CELL_REAPER_BANKED_PRESET")
+
+local function check_loaded_module()
+    if not expected_module then return end
+    local listing = io.open("/proc/self/maps", "r")
+    local linux = listing ~= nil
+    if not linux then
+        listing = assert(io.popen('/usr/sbin/lsof -a -p "$PPID" -d txt -Fn 2>/dev/null', "r"))
+    end
+    local loaded = false
+    for line in listing:lines() do
+        local path = linux and line:match(" (/.+)$") or line:match("^n(.+)$")
+        if path == expected_module then loaded = true end
+    end
+    listing:close()
+    assert(loaded, "REAPER did not map the plug-in executable from " .. expected_module)
+end
+
 local function effect_name(track, fx)
     local ok, name = reaper.TrackFX_GetFXName(track, fx)
     assert(ok and name == names[format], "Loaded the wrong effect: " .. name)
+    check_loaded_module()
     local _, parameter = reaper.TrackFX_GetParamName(track, fx, 0)
     assert(parameter:lower():find("gain", 1, true), "Unexpected parameter: " .. parameter)
     return name
@@ -92,7 +113,11 @@ local function create_project()
     local fx = reaper.TrackFX_AddByName(track, assert(names[format]), false, -1)
     assert(fx >= 0, "Could not instantiate " .. names[format])
     local name = effect_name(track, fx)
-    if format == "jsfx" then
+    if banked_preset then
+        assert(reaper.TrackFX_SetPreset(track, fx, banked_preset), "Could not recall factory preset " .. banked_preset)
+        local ok, preset = reaper.TrackFX_GetPreset(track, fx)
+        assert(ok and preset == banked_preset, "REAPER selected an unexpected factory preset: " .. preset)
+    elseif format == "jsfx" then
         assert(reaper.TrackFX_SetParam(track, fx, 0, gain_db), "Could not set JSFX gain in dB")
     else
         local normalized = (gain_db + 60) / 72 -- Reference gain ranges from -60 to +12 dB.
@@ -101,7 +126,7 @@ local function create_project()
     return track, fx, name
 end
 
-local function save_project(name)
+local function set_render_options(pattern)
     reaper.GetSetProjectInfo(0, "RENDER_SRATE", rate, true)
     reaper.GetSetProjectInfo(0, "RENDER_CHANNELS", 2, true)
     reaper.GetSetProjectInfo(0, "RENDER_BOUNDSFLAG", 0, true)
@@ -111,7 +136,11 @@ local function save_project(name)
     reaper.GetSetProjectInfo(0, "RENDER_DITHER", 0, true)
     assert(reaper.GetSetProjectInfo_String(0, "RENDER_FORMAT", "ZXZhdxgAAA==", true))
     assert(reaper.GetSetProjectInfo_String(0, "RENDER_FILE", root, true))
-    assert(reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", format, true))
+    assert(reaper.GetSetProjectInfo_String(0, "RENDER_PATTERN", pattern, true))
+end
+
+local function save_project(name)
+    set_render_options(format)
     -- Assign the filename, then perform a normal host save to refresh plug-in state.
     reaper.Main_SaveProjectEx(0, root .. "/" .. format .. ".rpp", 8)
     reaper.MarkProjectDirty(0)
@@ -127,7 +156,16 @@ local function finish(ok, result)
         reaper.OnStopButton()
         reaper.Main_SaveProjectEx(0, root .. "/" .. format .. "-failed.rpp", 8)
     end
-    reaper.Main_OnCommand(40004, 0) -- File: Quit REAPER
+    local function quit()
+        reaper.Main_OnCommand(40004, 0) -- File: Quit REAPER
+    end
+    if os.getenv("CELL_REAPER_OFFLINE_SETUP") == "1" then
+        -- Return from the Mac startup script before asking the host to tear
+        -- down its project. The parent still requires a clean process exit.
+        reaper.defer(quit)
+    else
+        quit()
+    end
 end
 
 if inspect then
@@ -141,6 +179,29 @@ if not ok then
     return
 end
 
+local function save_with_automation()
+    if #steps > 0 then write_gain_envelope(track, fx) end
+    return save_project(name)
+end
+
+-- The isolated Mac profile runs with Core Audio inputs and outputs disabled.
+if os.getenv("CELL_REAPER_OFFLINE_SETUP") == "1" then
+    if banked_preset and os.getenv("CELL_REAPER_PRIME_PRESET") == "1" then
+        -- With no audio device, let the offline render deliver the preset edit to the processor.
+        local function apply_preset_and_save()
+            local pattern = format .. "-preset-prime"
+            set_render_options(pattern)
+            reaper.Main_OnCommand(42230, 0) -- Render using current settings and close the render dialog.
+            assert(reaper.file_exists(root .. "/" .. pattern .. ".wav"), "Preset priming render did not complete")
+            return save_with_automation()
+        end
+        finish(xpcall(apply_preset_and_save, debug.traceback))
+    else
+        finish(xpcall(save_with_automation, debug.traceback))
+    end
+    return
+end
+
 -- Let REAPER deliver the host edit to the processor before saving its state.
 reaper.OnPlayButton()
 local deadline = reaper.time_precise() + 3
@@ -150,10 +211,7 @@ local function wait_for_gain()
     if position >= 0.1 and math.abs(observed - gain_db) < 0.005 then
         reaper.OnStopButton()
         reaper.defer(function()
-            finish(xpcall(function()
-                if #steps > 0 then write_gain_envelope(track, fx) end
-                return save_project(name)
-            end, debug.traceback))
+            finish(xpcall(save_with_automation, debug.traceback))
         end)
     elseif reaper.time_precise() < deadline then
         reaper.defer(wait_for_gain)
